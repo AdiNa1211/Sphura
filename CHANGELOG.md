@@ -6,6 +6,7 @@ The full development history of SPHURA, phase by phase. This was the project REA
 
 - **Lore scripts:** a story idea becomes a cited narration script in one of 6 styles. Facts need a source, theories must be hedged, quotes must be in the footage, and an AI pass checks each line against its sources. Lines can be edited, rewritten by the AI or kept after review; a script must be approved before it's voiced.
 - **Lore Shorts:** an approved script becomes a 9:16 Short cut from one recording: lines voiced first and footage cut to their length, quotes played from the game's audio, game sound lowered under the narrator, captions, music and a description with source credits. It opens in the timeline editor.
+- **Lore long videos:** 16:9 videos of about 3, 5 or 8 minutes, written chapter by chapter from an outline, with chapter title cards and YouTube chapters in the description.
 - **Storage Manager (step 1):** a read-only scan of SPHURA's data, exports and download folders, grouped by category, with which project uses each file.
 - **Voices:** a stress test for the Qwen engines (29 clips, checked by listening back), clearing a rating, one preview playing at a time, choosing the default narrator voice, and an in-app confirm dialog.
 

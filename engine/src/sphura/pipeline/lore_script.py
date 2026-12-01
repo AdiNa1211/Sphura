@@ -5,6 +5,7 @@ script waits for the creator's review."""
 
 from __future__ import annotations
 
+import math
 import re
 from typing import Any
 
@@ -139,6 +140,52 @@ def _ids(ids: list[str], fwd: dict[str, str]) -> str:
     return ", ".join(fwd[x] for x in ids if x in fwd)
 
 
+def _footage(idea: dict[str, Any], scenes: dict[str, Any], fwd: dict[str, str]) -> str:
+    return "\n".join(
+        f"{fwd[s]} [{sc['kind']}] {_mmss(sc['start_s'])}-{_mmss(sc['end_s'])} · "
+        f"{', '.join(sc['characters']) or 'no named characters'} · {' / '.join(sc['what'][:2])}"
+        + "".join(f'\n    "{d["text"]}"' for d in sc["dialogue"][:4])
+        for s in idea["scenes"]
+        if (sc := scenes.get(s))
+    )
+
+
+def _sources(idea: dict[str, Any], passages: dict[str, Any], fwd: dict[str, str]) -> str:
+    return "\n".join(
+        f"{fwd[p]} ({pa['kind']}, {pa['site']}: {pa['page']} > {pa['section']}) {pa['text']}"
+        for p in idea["passages"]
+        if (pa := passages.get(p))
+    )
+
+
+def _head(idea: dict[str, Any], passages: dict[str, Any], scenes: dict[str, Any]) -> str:
+    fwd, _ = names_for(idea)
+    beats = "\n".join(
+        f"{i}. {b['says']} (sources {_ids(b['sources'], fwd) or 'footage'}"
+        f"; shows {_ids(b['scenes'], fwd) or '-'})"
+        for i, b in enumerate(idea["beats"], 1)
+    )
+    return (
+        f"Game: {GAMES[idea.get('game') or 'gow']['name']}.\nVideo idea: {idea['title']}\n"
+        f"Pitch: {idea['pitch']}\n\nOUTLINE:\n{beats}\n\nFOOTAGE (scene ids, time, who, speech):\n"
+        f"{_footage(idea, scenes, fwd)}\n\nSOURCES (cite their ids):\n"
+        f"{_sources(idea, passages, fwd)}\n\n"
+    )
+
+
+RULES = (
+    "Rules:\n"
+    "- kind 'fact': state only what its 'sources' say. Cite the S ids.\n"
+    "- kind 'theory': only from theory sources, and say it's a theory ('fans believe', "
+    "'one theory says').\n"
+    "- kind 'quote': repeat words actually spoken in a cited F scene; sources may be [].\n"
+    "- kind 'opinion': a reaction (no facts in it); sources [].\n"
+    "- 'scenes': the F ids that should be on screen while the line is said.\n"
+    "- Spoken English: contractions, short sentences, numbers in words, no lists, no "
+    "brackets, no emojis. Don't open with 'Did you know'.\n"
+)
+
+
 def script_prompt(
     idea: dict[str, Any],
     passages: dict[str, Any],
@@ -146,48 +193,110 @@ def script_prompt(
     style: str,
     target_s: int,
 ) -> str:
-    fwd, _ = names_for(idea)
     label, how, _p = STYLES[style]
-    foot = "\n".join(
-        f"{fwd[s]} [{sc['kind']}] {_mmss(sc['start_s'])}-{_mmss(sc['end_s'])} · "
-        f"{', '.join(sc['characters']) or 'no named characters'} · {' / '.join(sc['what'][:2])}"
-        + "".join(f'\n    "{d["text"]}"' for d in sc["dialogue"][:4])
-        for s in idea["scenes"]
-        if (sc := scenes.get(s))
-    )
-    src = "\n".join(
-        f"{fwd[p]} ({pa['kind']}, {pa['site']}: {pa['page']} > {pa['section']}) {pa['text']}"
-        for p in idea["passages"]
-        if (pa := passages.get(p))
-    )
-    beats = "\n".join(
-        f"{i}. {b['says']} (sources {_ids(b['sources'], fwd) or 'footage'}"
-        f"; shows {_ids(b['scenes'], fwd) or '-'})"
-        for i, b in enumerate(idea["beats"], 1)
-    )
     n = int(target_s * WORDS_PER_S)
     return (
-        f"Game: {GAMES[idea.get('game') or 'gow']['name']}.\nVideo idea: {idea['title']}\n"
-        f"Pitch: {idea['pitch']}\n\nOUTLINE:\n{beats}\n\nFOOTAGE (scene ids, time, who, speech):\n"
-        f"{foot}\n\nSOURCES (cite their ids):\n{src}\n\n"
-        f"Write the narration in the style '{label}': {how}\n"
+        _head(idea, passages, scenes) + f"Write the narration in the style '{label}': {how}\n"
         f"Length: about {n} words in total ({target_s} s spoken), 6 to 12 lines.\n"
-        "Rules:\n"
         "- Line 1 is a hook (kind 'hook'): a question or tension, no unsupported fact.\n"
-        "- kind 'fact': state only what its 'sources' say. Cite the S ids.\n"
-        "- kind 'theory': only from theory sources, and say it's a theory ('fans believe', "
-        "'one theory says').\n"
-        "- kind 'quote': repeat words actually spoken in a cited F scene; sources may be [].\n"
-        "- kind 'opinion': a reaction (no facts in it); sources [].\n"
-        "- 'scenes': the F ids that should be on screen while the line is said.\n"
-        "- Spoken English: contractions, short sentences, numbers in words, no lists, no "
-        "brackets, no emojis. Don't open with 'Did you know'.\n"
-        "- Title: a curiosity hook for a Short, max 70 characters, no clickbait lies."
+        + RULES
+        + "- Title: a curiosity hook for a Short, max 70 characters, no clickbait lies."
     )
+
+
+# ---------- long-form (16:9, chapters): an outline first, then one call per chapter ----------
+
+LONG_MINUTES = (3, 5, 8)
+OUTLINE_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "title": {"type": "string"},
+        "chapters": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string"},
+                    "goal": {"type": "string"},
+                    "sources": {"type": "array", "items": {"type": "string"}},
+                },
+                "required": ["title", "goal", "sources"],
+            },
+        },
+    },
+    "required": ["title", "chapters"],
+}
+
+
+def chapters_for(minutes: int) -> int:
+    return min(6, max(3, minutes))
+
+
+def outline_prompt(idea: dict[str, Any], passages: dict[str, Any], scenes: dict[str, Any],
+                   style: str, minutes: int) -> str:  # fmt: skip
+    label, how, _p = STYLES[style]
+    n = chapters_for(minutes)
+    return (
+        _head(idea, passages, scenes)
+        + f"Plan a {minutes}-minute YouTube video (16:9) on this idea in the style '{label}' "
+        f"({how}). Split it into exactly {n} chapters that build on each other: an opening "
+        "that sets up the question, then the story in order, then what it means. For each "
+        "chapter give a short title (max 5 words, no numbering), its goal in one sentence and "
+        "the S ids it will use. Use every source at most twice across chapters. Only plan "
+        "what the sources support.\nTitle: a curiosity hook, max 70 characters, no clickbait lies."
+    )
+
+
+def chapter_prompt(idea: dict[str, Any], passages: dict[str, Any], scenes: dict[str, Any],
+                   style: str, chapters: list[dict[str, Any]], i: int, words_each: int,
+                   last: str) -> str:  # fmt: skip
+    label, how, _p = STYLES[style]
+    fwd, _ = names_for(idea)
+    ch = chapters[i]
+    plan = "\n".join(f"{k + 1}. {c['title']}: {c['goal']}" for k, c in enumerate(chapters))
+    where = ("This is the first chapter: line 1 is a hook (kind 'hook'), a question or "
+             "tension with no unsupported fact." if i == 0 else
+             f"The previous chapter ended with: \"{last}\". Carry on from it naturally; "
+             "don't repeat it or re-introduce the topic.")  # fmt: skip
+    end = ("This is the last chapter: end with a short closing thought (kind 'opinion')."
+           if i == len(chapters) - 1 else "")  # fmt: skip
+    uses = _ids(ch.get("sources") or [], fwd) or "the sources"
+    lo, hi = max(4, words_each // 22), max(6, words_each // 12)
+    return (
+        _head(idea, passages, scenes)
+        + f"The video has these chapters:\n{plan}\n\nWrite ONLY chapter {i + 1}, "
+        f"'{ch['title']}' ({ch['goal']}), mainly from {uses}, in the style '{label}': {how}\n"
+        f"Length: about {words_each} words, {lo} to {hi} lines.\n{where} {end}\n"
+        + RULES
+        + "- Title: repeat the video title."
+    )
+
+
+def extra_passages(
+    idea: dict[str, Any],
+    passages: dict[str, Any],
+    by_entity: dict[str, list[dict[str, Any]]],
+    cap: int = 32,
+) -> list[str]:
+    """More passages about the same subjects, so a long video has enough to say."""
+    have = set(idea["passages"])
+    out: list[str] = []
+    for p in idea["passages"]:
+        ent = (passages.get(p) or {}).get("entity")
+        for q in by_entity.get(ent or "", []):
+            if len(have) + len(out) >= cap:
+                return out
+            if q["id"] not in have and q["id"] not in out:
+                out.append(q["id"])
+    return out
 
 
 def validate_script(
-    raw: dict[str, Any], idea: dict[str, Any], passages: dict[str, Any], scenes: dict[str, Any]
+    raw: dict[str, Any],
+    idea: dict[str, Any],
+    passages: dict[str, Any],
+    scenes: dict[str, Any],
+    chapter: int | None = None,
 ) -> list[dict[str, Any]]:
     """Lines with their checks. Nothing is dropped: problems are flagged for the review."""
     _, back = names_for(idea)
@@ -200,13 +309,15 @@ def validate_script(
         srcs = [back[x] for x in ln.get("sources") or [] if back.get(x) in passages]
         scs = [back[x] for x in ln.get("scenes") or [] if back.get(x) in scenes]
         seg = {
-            "id": f"l{i + 1}",
+            "id": f"l{i + 1}" if chapter is None else f"c{chapter + 1}l{i + 1}",
             "text": text,
             "kind": kind,
             "sources": srcs,
             "scenes": scs,
             "owner": "ai",
         }
+        if chapter is not None:
+            seg["chapter"] = chapter
         seg["check"] = rule_check(seg, passages, scenes)
         out.append(seg)
     return out
@@ -322,7 +433,7 @@ def _named(text: str, sc: dict[str, Any]) -> int:
 
 def cut_short(segs: list[dict[str, Any]], spans: list[tuple[float, float] | None],
               durations: list[float | None], scenes: dict[str, Any], pool: list[dict[str, Any]],
-              asset: str, src_s: float) -> dict[str, Any]:  # fmt: skip
+              asset: str, src_s: float, max_shot: float = 5.0) -> dict[str, Any]:  # fmt: skip
     """Footage per line: narrated lines run over their own scenes (or the closest match in
     this video); quotes play from the footage. Returns parts, narration starts, warnings."""
     used: dict[str, float] = {}  # scene id -> next unused second
@@ -350,8 +461,8 @@ def cut_short(segs: list[dict[str, Any]], spans: list[tuple[float, float] | None
         if not own and not rest:
             warns.append(f"Line {i + 1}: no footage to show")
             continue
-        # A long line is shown over two scenes when it has them
-        n = 2 if need > 5 and len(own) + len(rest) > 1 else 1
+        # A new shot at least every max_shot seconds, when there's footage for it
+        n = max(1, min(math.ceil(need / max_shot), len(own) + len(rest)))
         each = need / n
 
         def start(sc: dict[str, Any], each: float = each) -> float:
@@ -376,3 +487,17 @@ def cut_short(segs: list[dict[str, Any]], spans: list[tuple[float, float] | None
             used[sc["id"]] = a + each
         t += need
     return {"parts": parts, "starts": starts, "warnings": warns, "duration_s": round(t, 2)}
+
+
+def chapter_marks(chapters: list[dict[str, Any]], starts: dict[int, float]) -> list[str]:
+    """YouTube chapter lines: the first at 0:00, at least 3, each 10 s or longer."""
+    rows = sorted((t, i) for i, t in starts.items() if i < len(chapters))
+    out: list[tuple[float, str]] = []
+    for t, i in rows:
+        t = 0.0 if not out else t
+        if out and t - out[-1][0] < 10:
+            continue
+        out.append((t, chapters[i]["title"]))
+    if len(out) < 3:
+        return []
+    return [f"{int(t // 60)}:{int(t % 60):02d} {title}" for t, title in out]

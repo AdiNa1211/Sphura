@@ -56,6 +56,7 @@ class LoreDiscover(BaseModel):
 class LoreScriptNew(BaseModel):
     idea_id: str
     style: str = "storyteller"
+    minutes: int = 0
 
 
 class LoreScriptPatch(BaseModel):
@@ -954,7 +955,7 @@ def build_router(dependencies: list[Any]) -> APIRouter:
 
     @r.post("/v1/lore/{game}/scripts", dependencies=dependencies)
     def lore_script_new(game: str, body: LoreScriptNew, engine: Engine) -> dict[str, Any]:
-        return engine.lore_scripts.create(game, body.idea_id, body.style)
+        return engine.lore_scripts.create(game, body.idea_id, body.style, body.minutes)
 
     @r.get("/v1/lore/scripts/{sid}", dependencies=dependencies)
     def lore_script(sid: str, engine: Engine) -> dict[str, Any]:

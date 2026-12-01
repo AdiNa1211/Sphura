@@ -23,16 +23,19 @@ async function lsNew(ideaId) {
   const def = localStorage.getItem("sphura_lore_style") || "storyteller";
   const body = `<div class="lsstyles">${LS.styles.map(s => `<label class="lsstyle"><input type="radio" name="lsst" value="${s.id}" ${s.id === def ? "checked" : ""}>
     <div><b>${esc(s.label)}</b><div class="small muted">${esc(s.how)}</div></div></label>`).join("")}</div>
-    <div class="small faint" style="margin-top:8px">The AI writes from the idea's sources, then checks each line against them. Takes about a minute.</div>`;
-  let pick = def;
-  const watch = e => { if (e.target.name === "lsst") pick = e.target.value; };
+    <div class="row small" style="gap:8px;margin-top:10px"><span class="muted">Video</span>
+      <select id="lsmin" style="width:auto" aria-label="Video length">${[[0, "Short (9:16, under a minute)"], [3, "Long video, ~3 min (16:9)"], [5, "Long video, ~5 min (16:9)"], [8, "Long video, ~8 min (16:9)"]]
+        .map(([m, l]) => `<option value="${m}" ${String(m) === (localStorage.getItem("sphura_lore_min") || "0") ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+    <div class="small faint" style="margin-top:8px">The AI writes from the idea's sources, then checks each line against them. About a minute for a Short; a long video is written chapter by chapter (several minutes).</div>`;
+  let pick = def, minutes = +(localStorage.getItem("sphura_lore_min") || 0);
+  const watch = e => { if (e.target.name === "lsst") pick = e.target.value; if (e.target.id === "lsmin") minutes = +e.target.value; };
   document.addEventListener("change", watch);
   const ok = await askBox({ title: "Write the narration", body, ok: "Write script" });
   document.removeEventListener("change", watch);
   if (!ok) return;
-  localStorage.setItem("sphura_lore_style", pick);
+  localStorage.setItem("sphura_lore_style", pick); localStorage.setItem("sphura_lore_min", String(minutes));
   try {
-    LS.script = await api(`/v1/lore/${LS.game}/scripts`, { method: "POST", body: { idea_id: ideaId, style: pick } });
+    LS.script = await api(`/v1/lore/${LS.game}/scripts`, { method: "POST", body: { idea_id: ideaId, style: pick, minutes } });
     LS.tab = "scripts"; loreLoad();
   } catch (e) { toast(e.message); }
 }
@@ -54,14 +57,14 @@ function lsBody(el) {
     : s.status === "failed" ? `<span class="badge b-bad">Failed</span>` : `<span class="badge b-warn">${s.open_issues.length ? `${s.open_issues.length} to review` : "Ready to approve"}</span>`;
   el.innerHTML = `<div class="lib">${list.map(s => `<div class="lrow" style="cursor:pointer" tabindex="0" onclick="lsOpen('${s.id}')" onkeydown="if(event.key==='Enter')lsOpen('${s.id}')">
     <div class="grow" style="min-width:0"><div class="name">${esc(s.title)}</div>
-    <div class="small faint">${esc((LS.styles.find(x => x.id === s.style) || {}).label || s.style)} · ~${Math.round(s.seconds)} s · ${new Date(s.updated_at).toLocaleString()}</div></div>${st(s)}</div>`).join("")}</div>`;
+    <div class="small faint">${s.format === "long" ? `Long video (${s.minutes} min)` : "Short"} · ${esc((LS.styles.find(x => x.id === s.style) || {}).label || s.style)} · ${lsDur(s.seconds)} · ${new Date(s.updated_at).toLocaleString()}</div></div>${st(s)}</div>`).join("")}</div>`;
 }
 
 function lsEditor(el, s) {
   const back = `<button class="ghost small" onclick="LS.script=null;loreBody()">${ic("back")} All scripts</button>`;
   if (s.status === "writing") {
     el.innerHTML = `${back}<div class="card" style="margin-top:10px"><span class="spin"></span> <b>Writing “${esc(s.title)}”</b>
-      <div class="small muted" style="margin-top:6px">Writing from ${Object.keys(s.passages).length} sources, then checking each line against them. About a minute.</div></div>`;
+      <div class="small muted" style="margin-top:6px">${s.step ? esc(s.step) + " · " : ""}Writing from ${Object.keys(s.passages).length} sources, then checking each line against them. ${s.format === "long" ? "A long video takes several minutes." : "About a minute."}</div></div>`;
     return;
   }
   if (s.status === "failed") {
@@ -76,11 +79,13 @@ function lsEditor(el, s) {
       <button class="ghost small danger" onclick="lsDelete()">Delete</button></div>
     <div class="card lshead"><input class="lstitle" value="${esc(s.title)}" maxlength="100" aria-label="Title" onchange="lsSave({ title: this.value })">
       <div class="row small" style="gap:14px;margin-top:6px">
-        <span class="${off ? "" : "muted"}" style="${off ? "color:var(--accent2)" : ""}" title="At a normal narration pace, before the voice speed setting">${s.words} words · ~${Math.round(secs)} s spoken (aim ${tgt} s)</span>
+        <span class="${off ? "" : "muted"}" style="${off ? "color:var(--accent2)" : ""}" title="At a normal narration pace, before the voice speed setting">${s.words} words · ${lsDur(secs)} spoken (aim ${lsDur(tgt)})</span>
+        <span class="badge">${s.format === "long" ? `16:9 · ${s.chapters.length} chapters` : "Short · 9:16"}</span>
         <span class="muted">From: ${esc(s.idea.title)}</span><span class="grow"></span>
         ${s.status === "approved" ? `<span class="badge b-lic">${ic("check")} Approved</span>` : s.open_issues.length ? `<span class="badge b-warn">${s.open_issues.length} line${s.open_issues.length > 1 ? "s" : ""} to review</span>` : `<span class="badge b-lic">All lines checked</span>`}
       </div></div>`;
-  const lines = s.segments.map((x, i) => lsLine(x, i, s, num)).join("");
+  const lines = s.segments.map((x, i) => (s.format === "long" && x.chapter !== s.segments[i - 1]?.chapter && s.chapters[x.chapter]
+    ? `<div class="lschap">Chapter ${x.chapter + 1} · ${esc(s.chapters[x.chapter].title)}</div>` : "") + lsLine(x, i, s, num)).join("");
   const foot = `<div class="row" style="margin-top:12px;gap:8px">
       <button class="ghost small" onclick="lsAdd(${s.segments.length})">${ic("plus")} Add line</button><span class="grow"></span>
       <button onclick="lsCheck(this)" title="Checks every changed line against its sources">${ic("refresh")} Check again</button>
@@ -98,20 +103,21 @@ function lsEditor(el, s) {
 function lsShortBox(s) {
   if (s.status !== "approved") return "";
   const sh = s.short || {};
-  if (sh.status === "working") return `<div class="card lsshort"><span class="spin"></span> <b>Making the Short</b> · ${esc(sh.step || "")}
+  const long = s.format === "long", noun = long ? "video" : "Short";
+  if (sh.status === "working") return `<div class="card lsshort"><span class="spin"></span> <b>Making the ${noun}</b> · ${esc(sh.step || "")}
     <div class="small muted" style="margin-top:4px">Voicing every line, cutting your footage to it, then rendering. A few minutes; you can keep working.</div></div>`;
   const vs = (LS.voices?.voices || []).filter(v => v.ready);
   const pick = sh.voice && vs.some(v => v.id === sh.voice) ? sh.voice : LS.voices?.default;
   const sel = vs.length ? `<select id="lsvoice" style="width:auto" aria-label="Narrator voice">${vs.map(v => `<option value="${v.id}" ${v.id === pick ? "selected" : ""}>${esc(v.label)}</option>`).join("")}</select>`
     : LS.voices ? `<span class="small err">No narrator voice installed: set one up in Voice Intelligence</span>` : `<span class="spin"></span>`;
-  const make = `<button class="primary" ${vs.length ? "" : "disabled"} onclick="lsMakeShort(this)">${ic("video")} ${sh.clip_id ? "Make it again" : "Make the Short"}</button>`;
+  const make = `<button class="primary" ${vs.length ? "" : "disabled"} onclick="lsMakeShort(this)">${ic("video")} ${sh.clip_id ? "Make it again" : `Make the ${noun}`}</button>`;
   const done = sh.status === "ready" ? `<div class="row" style="gap:8px;margin-top:8px"><span style="color:var(--good)">${ic("check")}</span>
-      <span class="grow small">Short made: ~${Math.round(sh.seconds || 0)} s, rendering in the background. Fine-tune it in the editor.</span>
+      <span class="grow small">${long ? "Video" : "Short"} made: ${lsDur(sh.seconds || 0)}, rendering in the background. Fine-tune it in the editor.</span>
       <button onclick="openEditor('${sh.clip_id}')">${ic("edit")} Open in editor</button></div>
       ${(sh.warnings || []).length ? `<div class="small" style="color:var(--accent2);margin-top:6px">${sh.warnings.map(esc).join("<br>")}</div>` : ""}`
-    : sh.status === "failed" ? `<div class="small err" style="margin-top:8px">The Short couldn't be made: ${esc(sh.error || "")}</div>` : "";
-  return `<div class="card lsshort"><div class="row" style="gap:8px"><div class="grow"><b>Make the Short</b>
-      <div class="small muted">9:16, narrated line by line over your footage. Quotes play from the game itself.</div></div>${sel}${make}</div>${done}</div>`;
+    : sh.status === "failed" ? `<div class="small err" style="margin-top:8px">The ${noun} couldn't be made: ${esc(sh.error || "")}</div>` : "";
+  return `<div class="card lsshort"><div class="row" style="gap:8px"><div class="grow"><b>Make the ${noun}</b>
+      <div class="small muted">${long ? "16:9 with chapter titles and YouTube chapters in the description" : "9:16"}, narrated line by line over your footage. Quotes play from the game itself.</div></div>${sel}${make}</div>${done}</div>`;
 }
 async function lsMakeShort(btn) {
   btn.disabled = true;
@@ -164,7 +170,8 @@ async function lsRemove(i) {
   const s = lsSegs(); s.splice(i, 1); lsSave({ segments: s });
 }
 function lsAdd(i) {
-  const s = lsSegs(); s.splice(i, 0, { id: "", text: "New line: say what happens.", kind: "opinion", sources: [], scenes: [] });
+  const s = lsSegs(), ch = s[i - 1]?.chapter;
+  s.splice(i, 0, { id: "", text: "New line: say what happens.", kind: "opinion", sources: [], scenes: [], ...(ch !== undefined ? { chapter: ch } : {}) });
   lsSave({ segments: s });
 }
 function lsJump(p) { const d = $(".lssrcs"); if (d) d.open = true; $("#lsrc-" + p)?.scrollIntoView({ behavior: "smooth", block: "center" }); }
@@ -193,3 +200,4 @@ async function lsDelete() {
   if (!await askBox({ title: "Delete this script?", body: "The story idea stays; you can write a new script from it.", ok: "Delete", danger: true })) return;
   try { await api(`/v1/lore/scripts/${LS.script.id}`, { method: "DELETE" }); LS.script = null; loreLoad(); } catch (e) { toast(e.message); }
 }
+function lsDur(sec) { sec = Math.round(sec || 0); return sec >= 90 ? `~${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")} min` : `~${sec} s`; }

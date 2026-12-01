@@ -116,7 +116,8 @@ class LoreScriptService:
 
     # ---------- writing ----------
 
-    def create(self, game: str, idea_id: str, style: str) -> dict[str, Any]:
+    def create(self, game: str, idea_id: str, style: str, minutes: int = 0) -> dict[str, Any]:
+        """minutes 0: a Short; 3/5/8: a long 16:9 video in chapters."""
         if self._llm is None:
             raise SphuraError("Start Ollama, then restart SPHURA, to write scripts")
         if style not in LS.STYLES:
@@ -124,8 +125,17 @@ class LoreScriptService:
         idea = next((i for i in self._repo.ideas(game) if i["id"] == idea_id), None)
         if idea is None:
             raise NotFoundError("That idea is gone: discovery has run again since")
+        if minutes and minutes not in LS.LONG_MINUTES:
+            raise SphuraError("unknown video length")
+        idea = {**idea, "game": game}
         scenes = self._repo.scenes_by_id(idea["scenes"])
         passages = self._repo.passages_by_id(idea["passages"])
+        if minutes:  # a long video needs more to say: other passages on the same subjects
+            ents = {p.get("entity") for p in passages.values() if p.get("entity")}
+            by_ent = {e: self._repo.passages(game, e) for e in ents if e}
+            more = LS.extra_passages(idea, passages, by_ent)
+            passages |= self._repo.passages_by_id(more)
+            idea["passages"] = [*idea["passages"], *more]
         s = {
             "id": uuid.uuid4().hex,
             "game": game,
@@ -133,8 +143,11 @@ class LoreScriptService:
             "title": idea["title"],
             "style": style,
             "status": "writing",
-            "target_s": LS.target_seconds(idea),
-            "idea": {**idea, "game": game},
+            "target_s": minutes * 60 if minutes else LS.target_seconds(idea),
+            "format": "long" if minutes else "short",
+            "minutes": minutes,
+            "chapters": [],
+            "idea": idea,
             "scenes": scenes,
             "passages": passages,
             "segments": [],
@@ -167,6 +180,12 @@ class LoreScriptService:
     def _write(self, s: dict[str, Any]) -> None:
         assert self._llm is not None
         try:
+            if s.get("format") == "long":
+                self._write_long(s)
+                self._verify(s)
+                s.update(status="draft", error=None, step="")
+                self._save(s)
+                return
             prompt = LS.script_prompt(
                 s["idea"], s["passages"], s["scenes"], s["style"], s["target_s"]
             )
@@ -189,6 +208,43 @@ class LoreScriptService:
             s.update(status="failed", error=str(e) or type(e).__name__)
         self._save(s)
 
+    def _ask(self, system: str, prompt: str, schema: dict[str, Any], n: int) -> dict[str, Any]:
+        assert self._llm is not None
+        with self._lock:  # one Gemma request at a time from here
+            return _parse(self._llm.complete(LLMRequest(system, prompt, [], schema, n)).text)
+
+    def _write_long(self, s: dict[str, Any]) -> None:
+        """Outline, then one chapter at a time, each picking up where the last ended."""
+        idea, P, S, style = s["idea"], s["passages"], s["scenes"], s["style"]
+        raw = self._ask(LS.SCRIPT_SYSTEM, LS.outline_prompt(idea, P, S, style, s["minutes"]),
+                        LS.OUTLINE_SCHEMA, 1200)  # fmt: skip
+        _, back = LS.names_for(idea)
+        chapters = [{"title": LS.short(c.get("title"), 60) or f"Part {i + 1}",
+                     "goal": LS.short(c.get("goal"), 200),
+                     "sources": [x for x in c.get("sources") or [] if x in back]}
+                    for i, c in enumerate(raw.get("chapters") or [])][:8]  # fmt: skip
+        if len(chapters) < 2:
+            raise SphuraError("The AI didn't return a usable outline. Try again.")
+        if t := LS.short(raw.get("title"), 80):
+            s["title"] = t
+        words_each = int(s["target_s"] * LS.WORDS_PER_S / len(chapters))
+        segs: list[dict[str, Any]] = []
+        last = ""
+        for i in range(len(chapters)):
+            s["step"] = f"Writing chapter {i + 1} of {len(chapters)}"
+            self._save(s)
+            prompt = LS.chapter_prompt(idea, P, S, style, chapters, i, words_each, last)
+            part = LS.validate_script(self._ask(LS.SCRIPT_SYSTEM, prompt, LS.SCRIPT_SCHEMA, 2200),
+                                      idea, P, S, chapter=i)  # fmt: skip
+            segs += part
+            last = part[-1]["text"] if part else last
+        if not segs:
+            raise SphuraError("The AI didn't return a usable script. Try again.")
+        s["chapters"] = [{"title": c["title"]} for c in chapters]
+        s["segments"] = segs
+        s["step"] = "Checking every line against its sources"
+        self._save(s)
+
     def _verify(self, s: dict[str, Any], only_changed: bool = False) -> None:
         """Second pass: each cited line is checked against its own sources. A re-check
         only looks at lines changed since the last one."""
@@ -197,16 +253,10 @@ class LoreScriptService:
             if not only_changed or x["check"]["status"] in ("edited", "unchecked"):
                 x["check"] = LS.rule_check(x, s["passages"], s["scenes"])
         todo = [x for x in s["segments"] if x["check"]["status"] == "unchecked"]
-        if not todo:
-            return
-        prompt = LS.verify_prompt(todo, s["passages"], s["scenes"])
-        with self._lock:
-            data = _parse(
-                self._llm.complete(
-                    LLMRequest(LS.VERIFY_SYSTEM, prompt, [], LS.VERIFY_SCHEMA, 1500)
-                ).text
-            )
-        LS.apply_verdicts(todo, data)
+        for k in range(0, len(todo), 12):  # long scripts are checked 12 lines at a time
+            batch = todo[k : k + 12]
+            prompt = LS.verify_prompt(batch, s["passages"], s["scenes"])
+            LS.apply_verdicts(batch, self._ask(LS.VERIFY_SYSTEM, prompt, LS.VERIFY_SCHEMA, 1500))
 
     # ---------- editing and review ----------
 
@@ -236,6 +286,8 @@ class LoreScriptService:
                     "owner": old.get(sid_, {}).get("owner", "user"),
                     "keep": bool(x.get("keep")),
                 }
+                if isinstance(x.get("chapter"), int):
+                    seg["chapter"] = x["chapter"]
                 prev = old.get(sid_)
                 same = prev is not None and (prev["text"], prev["kind"], prev["sources"]) == (
                     text,
@@ -366,16 +418,18 @@ class LoreScriptService:
         durs = iter(self._vo.durations(said, voice, s["game"]))
         dur_per = [None if sp is not None else next(durs) for sp in spans]
         self._step(s, "Cutting the footage")
+        long = s.get("format") == "long"
         cut = LS.cut_short(segs, spans, dur_per, scenes, self._repo.scenes(asset_id=aid), aid,
-                           src_s)  # fmt: skip
+                           src_s, max_shot=7.0 if long else 5.0)  # fmt: skip
         if not cut["parts"]:
             raise SphuraError("No footage could be matched to the script")
         old_id = (s.get("short") or {}).get("clip_id")
         clip = self._clip_repo.get(old_id) if old_id else None
+        aspect = AspectRatio.LANDSCAPE if long else AspectRatio.VERTICAL
         if clip is None or clip.asset_id != aid:
             clip = Clip(project_id=pid, asset_id=aid, title=s["title"], segments=[],
-                        aspect=AspectRatio.VERTICAL, candidate_id=f"lore:{s['id']}")  # fmt: skip
-        clip.title = s["title"]
+                        aspect=aspect, candidate_id=f"lore:{s['id']}")  # fmt: skip
+        clip.title, clip.aspect = s["title"], aspect
         clip.segments = [TimeRange(p["start_s"], p["end_s"]) for p in cut["parts"]]
         # Game sound low under the narrator, full when a quote is heard from the game
         clip.segment_audio = [{"gain_db": 0.0 if p["game"] else -9.0, "mute": False}
@@ -383,17 +437,27 @@ class LoreScriptService:
         clip.effects, clip.captions, clip.crop_path = [], [], []
         first = cut["starts"][0] + 2.5 if cut["starts"] else 3.0
         clip.overlays = [TextOverlay(s["title"], 0.1, round(min(3.0, first), 2), "hook")]
-        t = 0.0
+        t, marks = 0.0, {}
         for p in cut["parts"]:
             d = p["end_s"] - p["start_s"]
+            ch = segs[p["line"]].get("chapter")
+            if long and isinstance(ch, int) and ch not in marks:
+                marks[ch] = t
+                if ch > 0:  # chapter title card
+                    title = s["chapters"][ch]["title"] if ch < len(s["chapters"]) else ""
+                    clip.overlays.append(TextOverlay(title.upper(), round(t + 0.1, 2),
+                                                     round(t + 2.6, 2), "caps"))  # fmt: skip
             if p["game"]:
-                clip.overlays.append(TextOverlay(segs[p["line"]]["text"], round(t, 2),
-                                                 round(t + d, 2), "plain", y=0.62))  # fmt: skip
+                text = segs[p["line"]]["text"]
+                y = 0.86 if long else 0.62
+                clip.overlays.append(TextOverlay(text, round(t, 2), round(t + d, 2), "plain", y=y))
             t += d
+        chapters = LS.chapter_marks(s.get("chapters") or [], marks) if long else []
         name = self._queries.project(pid).name
         # Narration-led: no punch-ins, shakes or cold open unless switched on in the editor
         fx_off = clip.publish.get("fx_off") if clip.publish.get("lore_script") else sorted(TOGGLES)
-        clip.publish = {**_copy(s), "export_dir": str(shorts_folder(name) / "lore"),
+        folder = shorts_folder(name) / ("lore-long" if long else "lore")
+        clip.publish = {**_copy(s, chapters), "export_dir": str(folder),
                         "lore_script": s["id"], "fx_off": fx_off}  # fmt: skip
         self._clip_repo.save(clip)
         self._step(s, "Laying the narration")
@@ -409,7 +473,7 @@ class LoreScriptService:
                 "seconds": cut["duration_s"], "made_at": _now()}  # fmt: skip
 
 
-def _copy(s: dict[str, Any]) -> dict[str, Any]:
+def _copy(s: dict[str, Any], chapters: list[str] | None = None) -> dict[str, Any]:
     """Title, description with source credits (CC BY-SA asks for them) and hashtags."""
     seen, credits = set(), []
     for p in s["passages"].values():
@@ -420,8 +484,10 @@ def _copy(s: dict[str, Any]) -> dict[str, Any]:
     desc = s["idea"].get("pitch", "")
     if any(x["kind"] == "theory" for x in s["segments"]):
         desc += "\n\nParts of this are fan theories, not confirmed lore."
+    if chapters:
+        desc += "\n\n" + "\n".join(chapters)
     if credits:
-        desc += "\n\nSources:\n" + "\n".join(credits[:8])
+        desc += "\n\nSources:\n" + "\n".join(credits[:12])
     return {
         "title": s["title"][:100],
         "description": desc.strip(),

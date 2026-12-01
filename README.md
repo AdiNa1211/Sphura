@@ -55,6 +55,7 @@ Development history: [CHANGELOG.md](CHANGELOG.md) · Technical design: [docs/ARC
 | **Lore Studio** | Indexes your footage once (a frame every 10 s plus the speech) into scenes with characters and places, collects facts from Fandom and Wikipedia with sources, and suggests lore and story Shorts that use your own clips. |
 | **Lore scripts** | Turns a story idea into a narration script in one of 6 styles (Cinematic storyteller, Lore expert, Documentary, Dark & mysterious, Gaming hype, Casual & funny). Every fact cites its sources, fan theories must be said to be theories, quotes must really be spoken in your footage, and a second AI pass checks each line against its sources. You edit, rewrite or keep each line, then approve the script. |
 | **Lore Shorts** | An approved script becomes a 9:16 Short: every line is voiced, the footage is cut to each line's length from its own scenes, quotes play from the game itself, the game sound dips under the narrator, and captions, music and a description with source credits are added. It opens in the timeline editor like any Short. |
+| **Lore long videos** | The same, as a 16:9 video of about 3, 5 or 8 minutes: the AI plans chapters first and writes them one by one, each chapter gets a title card, and YouTube chapter timestamps go in the description. |
 
 **Everything else**
 
@@ -197,7 +198,7 @@ Then:
 
 **Voice-overs:** on a Short, press the 🎙 button, pick a voice, **Write script with AI**, edit the lines (each has a mood), then **Apply & re-render**. The **Voice quality** report appears underneath; **Redo** re-records one line. Names, personality and delivery are set in **Voice Intelligence**.
 
-**Lore Studio:** pick the game, index your footage on the **Footage** tab (runs in the background, about 20–30 min per hour of footage), then **Discover story ideas**. Every fact links to its source on the **Sources** tab. On an idea, press **Write script** and pick a style. On the **Scripts** tab, fix or **Keep** the flagged lines, press **Approve script**, then choose a narrator and press **Make the Short**. When it's ready, **Open in editor** to fine-tune and export.
+**Lore Studio:** pick the game, index your footage on the **Footage** tab (runs in the background, about 20–30 min per hour of footage), then **Discover story ideas**. Every fact links to its source on the **Sources** tab. On an idea, press **Write script** and pick a style and a length (a Short, or a 3, 5 or 8 minute 16:9 video). On the **Scripts** tab, fix or **Keep** the flagged lines, press **Approve script**, then choose a narrator and press **Make the Short** (or **Make the video**). When it's ready, **Open in editor** to fine-tune and export.
 
 **Storage:** open **Storage** in the sidebar and press **Scan now** to see what uses space. Click a category to list its files.
 

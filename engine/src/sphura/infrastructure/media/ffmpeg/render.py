@@ -465,10 +465,9 @@ def _narration_captions(clip: Clip) -> list[TextOverlay]:
     voice = next((e for e in clip.effects if e["type"] == "voiceover"), None)
     if not voice:
         return []
+    y = 0.86 if clip.aspect == AspectRatio.LANDSCAPE else 0.62  # 16:9: subtitles at the bottom
     return [
-        TextOverlay(
-            str(ln.get("caption") or ln.get("text")), ln["start"], ln["end"], "plain", y=0.62
-        )
+        TextOverlay(str(ln.get("caption") or ln.get("text")), ln["start"], ln["end"], "plain", y=y)
         for ln in voice.get("lines", [])
         if not ln.get("dropped") and "start" in ln
     ]

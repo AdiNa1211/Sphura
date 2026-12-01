@@ -5,6 +5,7 @@ The full development history of SPHURA, phase by phase. This was the project REA
 ## 2026-12-02
 
 - **Editor captions (M3):** a Captions track for dialogue and narration captions: edit text, speaker and timing, add and delete; "Fix a name everywhere" with suggestions from the Voice Intelligence dictionary and a preview of every change; re-transcribe one part; caption looks (Classic, Bold yellow, Boxed, Minimal). Captions are drawn live in the preview. Fixed: captions disappeared after a re-cut.
+- **Editor audio and voice-over (M4):** a Voice-over track (drag a line to move it; change its words, mood or take; delete; place lines that didn't fit; quality warnings per line; undo), a mixer (game, music, voice) and music in the editor (change the song, move it by beats).
 - **Editor framing and export (M7):** per-part framing (Auto, Left, Centre, Right, Custom position); export quality 1080p up to 60 fps, 1080p 30 fps or 720p (fastest); time left while exporting.
 
 ## 2026-12-01

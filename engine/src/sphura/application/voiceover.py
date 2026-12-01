@@ -370,6 +370,27 @@ class VoiceoverService:
         self._clips.save(clip)
         return effect
 
+    def edit_lines(self, clip: Clip, lines: list[dict[str, Any]],
+                   voice: str | None = None) -> dict[str, Any]:  # fmt: skip
+        """The editor's voice-over track: lines with their spot (start), mood and take. Moving
+        a line pins every line where it is; unchanged lines reuse their audio."""
+        old = next((e for e in clip.effects if e["type"] == "voiceover"), None)
+        voice = voice or (old or {}).get("voice") or ""
+        keep = [x for x in lines if str(x.get("text", "")).strip()]
+        for x in keep:
+            if x.get("mood"):
+                x["direction"] = {**(x.get("direction") or {}), "mood": str(x["mood"])}
+        starts = [x.get("start") for x in keep]
+        fixed = bool(keep) and all(isinstance(t, (int, float)) for t in starts)
+        effect = self.apply(clip, voice, keep, [float(t) for t in starts] if fixed else None)  # type: ignore[arg-type]
+        # The shown caption stays as edited while the words are the same
+        for ln, x in zip(effect.get("lines") or [], keep, strict=False):
+            if x.get("caption") and x.get("text", "").strip() == ln.get("text"):
+                ln["caption"] = x["caption"]
+        if effect:
+            self._clips.save(clip)
+        return effect
+
     def durations(self, lines: list[dict[str, Any]], voice: str, game: str | None) -> list[float]:
         """Seconds each line takes when spoken (voiced now and cached, so apply is instant)."""
         if voice not in VOICES:

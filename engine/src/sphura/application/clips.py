@@ -747,6 +747,8 @@ class ClipService:
             "caption_style": caption_preset(clip.caption_style),
             "layout": clip.layout,
             "export_preset": str(clip.publish.get("export_preset") or "1080p60"),
+            "mix": _mix(clip.publish.get("mix")),
+            "voice": _voice_view(clip),
             "caption_styles": {k: v[0] for k, v in CAPTION_PRESETS.items()},
         }  # fmt: skip
 
@@ -862,6 +864,7 @@ class ClipService:
         narration: list[dict[str, Any]] | None = None,
         caption_style: str | None = None,
         export_preset: str | None = None,
+        mix: dict[str, Any] | None = None,
     ) -> Clip:  # fmt: skip
         """Save a timeline edit. New cuts or effect switches re-plan the effects and
         re-sync the music; text placed by hand is kept from then on. plan=False (editor
@@ -939,6 +942,8 @@ class ClipService:
                 clip.publish["overlays_edited"] = True
         elif bar_was and not bar_now:
             clip.overlays = [o for o in clip.overlays if o.style != "bar"]
+        if mix is not None:
+            clip.publish = {**clip.publish, "mix": _mix(mix)}
         if export_preset in ("1080p60", "1080p30", "720p"):
             clip.publish = {**clip.publish, "export_preset": export_preset}
         if captions is not None or narration is not None or caption_style is not None:
@@ -1403,6 +1408,8 @@ def draft_key(clip: Clip) -> str:
     d = clip_to_dict(clip)
     keep = ("segments", "effects", "audio", "crop_path", "layout", "style", "aspect")
     pub = {k: clip.publish.get(k) for k in ("caption_bar", "fx_off", "replan_pending")}
+    if clip.publish.get("mix"):
+        pub["mix"] = clip.publish["mix"]
     sel = {k: d.get(k) for k in keep}
     sel["effects"] = _no_captions(clip.effects)  # captions are drawn live too
     sel["v"] = 2  # drafts before this burned the captions in
@@ -1460,3 +1467,37 @@ def _set_captions(clip: Clip, captions: list[dict[str, Any]] | None,
             for i, ln in enumerate(vo["lines"]):
                 if shown.get(i):
                     ln["caption"] = shown[i]
+
+
+def _mix(m: dict[str, Any] | None) -> dict[str, float]:
+    m = m or {}
+
+    def db(k: str, lo: float, hi: float) -> float:
+        return round(min(max(float(m.get(k) or 0.0), lo), hi), 1)
+
+    return {
+        "game_db": db("game_db", -30, 12),
+        "music_db": db("music_db", -30, 12),
+        "voice_db": db("voice_db", -20, 12),
+        "music_shift_s": db("music_shift_s", -30, 30),
+    }
+
+
+def _voice_view(clip: Clip) -> dict[str, Any] | None:
+    e = next((e for e in clip.effects if e["type"] == "voiceover"), None)
+    if not e:
+        return None
+    lines = [
+        {
+            "text": ln.get("text", ""),
+            "caption": ln.get("caption", ""),
+            "kind": ln.get("kind", ""),
+            "start": ln.get("start"),
+            "end": ln.get("end"),
+            "dropped": bool(ln.get("dropped")),
+            "take": int(ln.get("take") or 0),
+            "mood": (ln.get("direction") or {}).get("mood", ""),
+        }
+        for ln in e["lines"]
+    ]
+    return {"voice": e.get("voice", ""), "fixed": bool(e.get("fixed")), "lines": lines}

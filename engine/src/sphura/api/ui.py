@@ -129,6 +129,7 @@ class EditorSave(BaseModel):
     narration: list[dict[str, Any]] | None = None  # narration captions shown: i, text
     caption_style: str | None = None
     export_preset: str | None = None  # 1080p60 | 1080p30 | 720p
+    mix: dict[str, Any] | None = None  # game_db, music_db, voice_db, music_shift_s
 
 
 class EditorAudio(BaseModel):
@@ -541,6 +542,15 @@ def build_router(dependencies: list[Any]) -> APIRouter:
         _report_later(engine, clip_id)
         return {"voiceover": effect, "job_id": job.id if job else None}
 
+    @r.post("/v1/clips/{clip_id}/voiceover/edit", dependencies=dependencies)
+    def clip_voiceover_edit(clip_id: str, body: dict[str, Any], engine: Engine) -> dict[str, Any]:
+        """The editor's voice-over track; the editor re-renders its preview itself."""
+        clip = engine.voiceover.get(clip_id)
+        engine.voiceover.edit_lines(clip, list(body.get("lines") or []), body.get("voice"))
+        _report_later(engine, clip_id)
+        state = engine.clips.editor_state(clip_id)
+        return {k: state[k] for k in ("voice", "narration", "version", "draft_fresh")}
+
     @r.get("/v1/clips/{clip_id}/voiceover/report", dependencies=dependencies)
     def clip_voiceover_report(
         clip_id: str, engine: Engine, refresh: bool = False
@@ -810,6 +820,10 @@ def build_router(dependencies: list[Any]) -> APIRouter:
         threading.Thread(target=work, daemon=True, name=f"music-{clip_id[:8]}").start()
         return {"started": True}
 
+    @r.get("/v1/clips/{clip_id}/music/work", dependencies=dependencies)
+    def music_progress(clip_id: str) -> dict[str, Any]:
+        return music_work.get(clip_id) or {"busy": False}
+
     @r.get("/v1/clips/{clip_id}/editor", dependencies=dependencies)
     def editor(clip_id: str, engine: Engine) -> dict[str, Any]:
         state = engine.clips.editor_state(clip_id)
@@ -848,7 +862,7 @@ def build_router(dependencies: list[Any]) -> APIRouter:
             plan=body.render != "none", base_version=body.base_version,
             speed=body.speed, segment_audio=body.segment_audio, markers=body.markers,
             captions=body.captions, narration=body.narration, caption_style=body.caption_style,
-            export_preset=body.export_preset,
+            export_preset=body.export_preset, mix=body.mix,
         )  # fmt: skip
         if body.render == "none":
             return {"job_id": None, "version": clip.version}

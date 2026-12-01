@@ -134,7 +134,8 @@ class FFmpegRenderer:
             sfx_in, extra = extra, extra + 1
         music = next((e for e in clip.effects if e["type"] == "music"), None)
         if music and Path(music["path"]).is_file():
-            cmd += ["-ss", f"{music['offset_s']:.3f}", "-i", music["path"]]
+            off = max(0.0, music["offset_s"] + _user_mix(clip)["music_shift_s"])
+            cmd += ["-ss", f"{off:.3f}", "-i", music["path"]]
             music_in, extra = extra, extra + 1
         voice = next((e for e in clip.effects if e["type"] == "voiceover"), None)
         voice_in = None
@@ -413,12 +414,14 @@ def _audio_mix(
 ) -> list[str]:
     """[as] game audio (+ generated SFX, + music ducked under the game, + narration with
     everything else ducked under it) -> [aout]."""
-    parts = [f"[as]volume={clip.audio.game_gain:.3f}[g0]"]
+    um = _user_mix(clip)
+    game = clip.audio.game_gain * 10 ** (um["game_db"] / 20)
+    parts = [f"[as]volume={game:.3f}[g0]"]
     mix = ["[g0]"]
     if music_in is not None and music is not None:
-        parts[0] = f"[as]volume={clip.audio.game_gain:.3f},asplit=2[g0][gsc]"
+        parts[0] = f"[as]volume={game:.3f},asplit=2[g0][gsc]"
         dur = clip.output_duration_s
-        gain = 10 ** (music["gain_db"] / 20)
+        gain = 10 ** ((music["gain_db"] + um["music_db"]) / 20)
         env = _music_envelope(music, dur)
         parts.append(
             f"[{music_in}:a]aresample=48000,aformat=channel_layouts=stereo,apad,"
@@ -447,7 +450,8 @@ def _audio_mix(
         parts.append(bed)
         parts.append(
             f"[{voice_in}:a]aresample=48000,aformat=channel_layouts=stereo,apad,"
-            f"atrim=duration={dur:.3f},volume=1.6,asplit=2[vo][vsc]"
+            f"atrim=duration={dur:.3f},volume={1.6 * 10 ** (um['voice_db'] / 20):g},"
+            "asplit=2[vo][vsc]"
         )
         # The game and music back off while the narrator speaks
         parts.append("[bed][vsc]sidechaincompress=threshold=0.015:ratio=10:attack=20:"
@@ -458,6 +462,12 @@ def _audio_mix(
     else:
         parts.append(f"{''.join(mix)}amix=inputs={len(mix)}:duration=first:normalize=0,{tail}")
     return parts
+
+
+def _user_mix(clip: Clip) -> dict[str, float]:
+    """The editor's mixer, on top of what the style planned (all 0 = as planned)."""
+    m = clip.publish.get("mix") or {}
+    return {k: float(m.get(k) or 0.0) for k in ("game_db", "music_db", "voice_db", "music_shift_s")}
 
 
 def _dialogue_captions(clip: Clip) -> list[TextOverlay]:

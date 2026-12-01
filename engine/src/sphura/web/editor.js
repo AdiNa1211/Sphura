@@ -22,13 +22,13 @@ window.addEventListener("beforeunload", e => {
 // ---------- History (undo/redo) and autosave ----------
 // Every change is detected by comparing the editable state after a pointer release, a field
 // change or a typing pause, so no edit can skip the history. Sites only name the step.
-const ED_KEYS = ["segments", "overlays", "fx_off", "caption_bar", "speed", "seg_audio", "markers", "captions", "narration", "caption_style", "export_preset"];
+const ED_KEYS = ["segments", "overlays", "fx_off", "caption_bar", "speed", "seg_audio", "markers", "captions", "narration", "caption_style", "export_preset", "mix"];
 function edSnap() {
   const s = ed.st;
   return JSON.stringify({ segments: s.segments, overlays: s.overlays, fx_off: s.fx_off, caption_bar: !!s.caption_bar,
-    speed: s.speed, seg_audio: s.seg_audio, markers: s.markers, captions: s.captions, narration: s.narration, caption_style: s.caption_style, export_preset: s.export_preset });
+    speed: s.speed, seg_audio: s.seg_audio, markers: s.markers, captions: s.captions, narration: s.narration, caption_style: s.caption_style, export_preset: s.export_preset, mix: s.mix });
 }
-function edDefaults(st) { st.export_preset ??= "1080p60"; st.captions ??= []; st.narration ??= []; st.caption_style ??= "classic"; st.speed ??= []; st.seg_audio ??= st.segments.map(() => ({ gain_db: 0, mute: false })); st.markers ??= []; st.teaser_s ??= st.teaser_out; return st; }
+function edDefaults(st) { st.mix ??= { game_db: 0, music_db: 0, voice_db: 0, music_shift_s: 0 }; st.export_preset ??= "1080p60"; st.captions ??= []; st.narration ??= []; st.caption_style ??= "classic"; st.speed ??= []; st.seg_audio ??= st.segments.map(() => ({ gain_db: 0, mute: false })); st.markers ??= []; st.teaser_s ??= st.teaser_out; return st; }
 function edKeys() { for (const o of [...ed.st.overlays, ...ed.st.speed, ...ed.st.markers, ...ed.st.captions]) if (o._k == null) o._k = ++ed.k; }
 function edFlags() {
   // What the preview shows vs what's edited: unrendered cuts play live from the recording
@@ -64,10 +64,12 @@ function edRestore(state) {
 }
 function edUndo() {
   edCommit(); const step = ed.undo.pop(); if (!step) return;
+  if (step.voice) { ed.redo.push({ name: step.name, voice: edVoiceLines() }); edVoiceApply(step.voice, null); toast(`Undone: ${step.name}`); edHistUI(); return; }
   ed.redo.push({ name: step.name, state: edSnap() }); edRestore(step.state); toast(`Undone: ${step.name}`);
 }
 function edRedo() {
   edCommit(); const step = ed.redo.pop(); if (!step) return;
+  if (step.voice) { ed.undo.push({ name: step.name, voice: edVoiceLines() }); edVoiceApply(step.voice, null); toast(`Redone: ${step.name}`); edHistUI(); return; }
   ed.undo.push({ name: step.name, state: edSnap() }); edRestore(step.state); toast(`Redone: ${step.name}`);
 }
 function edHistUI() {
@@ -87,7 +89,7 @@ function edBody(v) {
   return { segments: v.segments, overlays: v.overlays, fx_off: v.fx_off, caption_bar: v.caption_bar,
     speed: v.speed, segment_audio: v.seg_audio, markers: v.markers,
     captions: v.captions.map(({ start, end, speaker, text }) => ({ start, end, speaker, text })),
-    narration: v.narration.map(({ i, text }) => ({ i, text })), caption_style: v.caption_style, export_preset: v.export_preset };
+    narration: v.narration.map(({ i, text }) => ({ i, text })), caption_style: v.caption_style, export_preset: v.export_preset, mix: v.mix };
 }
 async function edSave(leaving) {
   // Stores the edit list only (no render); the effects re-plan at the next preview or export
@@ -158,6 +160,7 @@ async function openEditor(id) {
     edKeys(); ed.base = ed.saved = edSnap(); ed.rendered = st.draft_fresh ? ed.base : null; edFlags();
     renderEditor();
     if (!st.draft_fresh && !st.source_missing) edRender("draft", true);
+    if (st.voice) edVoReport();
   } catch (e) { $("#main").innerHTML = `<div class="empty"><b>Couldn't open the editor</b><span class="err">${esc(e.message)}</span><div class="row"><button onclick="openEditor('${id}')">${ic("refresh")} Try again</button></div></div>`; }
 }
 
@@ -808,12 +811,18 @@ function edDraw() {
     + s.narration.map((n, k) => `<div class="edblk nar ${edIsSel("nar", k) ? "on" : ""}" data-nar="${k}" style="transform:translateX(${n.start * pps}px);width:${Math.max(8, (n.end - n.start) * pps)}px;top:32px"
       title="Narration caption (timed to the voice): ${esc(n.text)}"><span>🎙 ${esc(n.text)}</span></div>`).join("")
     + (s.captions.length || s.narration.length ? "" : `<span class="ednone">No captions: add one at the playhead from the inspector</span>`);
+  const vl = s.voice?.lines || [], drop = vl.filter(l => l.dropped).length;
+  const vo = vl.map((l, k) => l.dropped || l.start == null ? "" : `<div class="edblk vo ${edIsSel("vo", k) ? "on" : ""} ${ed.voBad?.has(k) ? "warn" : ""}" data-vo="${k}" style="transform:translateX(${l.start * pps}px);width:${Math.max(8, (l.end - l.start) * pps)}px"
+      title="${esc(l.text)}${l.mood ? " · " + l.mood : ""} · drag to move"><span>${ed.voBad?.has(k) ? "⚠ " : ""}${esc(l.text)}</span></div>`).join("")
+    + (drop ? `<button class="edvodrop" onclick="edSelect('vo',${vl.findIndex(l => l.dropped)})" title="Lines that didn't fit between the dialogue: select one to place it">${drop} line${drop > 1 ? "s" : ""} didn't fit</button>` : "")
+    + (vl.length ? "" : `<span class="ednone">No voice-over: add one from the Shorts page</span>`);
   const th = { video: edTrackH("video", 48), audio: edTrackH("audio", 34), music: edTrackH("music", 34), text: Math.max(ed.th.closed.text ? 12 : 0, edTrackH("text", 0), ed.th.closed.text ? 0 : Math.max(1, lanes.length) * 28 + 8) };
   $("#edtl").innerHTML = `<div class="edinner" style="width:${W}px">
     <div class="edruler"><div class="edticks">${edRuler(total, pps)}</div>${loop}${mks}<span id="edhov" class="edhov" hidden></span></div>
     ${edTrack("video", "Video", th.video, teaser + segs + spd, ed.dirtyCuts && s.speed.length ? ` <span class="faint">· speed shows after Update preview</span>` : "")}
     ${edTrack("audio", "Game audio", th.audio, tzA + aud + `<canvas id="edcv-audio" class="edcv"></canvas>`)}
     ${edTrack("music", "Music", th.music, mus + `<canvas id="edcv-music" class="edcv"></canvas>`)}
+    ${s.voice ? edTrack("vo", "Voice-over", ed.th.closed.vo ? 12 : 30, vo) : ""}
     ${edTrack("text", "Text", th.text, txt)}
     ${edTrack("caps", "Captions", capH, caps)}
     <div id="edph" class="edph" style="transform:translateX(${edNow() * pps}px)"><i class="edphh" title="Drag to move through the Short"></i></div>
@@ -840,6 +849,7 @@ function edLayout() {
   });
   tl.querySelectorAll(".edblk.teaser, .edblk.aud.tz").forEach(el => el.style.width = edOut(edLead()) * pps + "px");
   tl.querySelectorAll("[data-txt]").forEach(el => { const o = s.overlays[+el.dataset.txt]; if (o) edPos(el, o.start_s * pps, Math.max(8, (Math.min(o.end_s, total) - o.start_s) * pps)); });
+  tl.querySelectorAll("[data-vo]").forEach(el => { const l = s.voice?.lines[+el.dataset.vo]; if (l && l.start != null) edPos(el, l.start * pps, Math.max(8, (l.end - l.start) * pps)); });
   tl.querySelectorAll("[data-cap]").forEach(el => { const c = s.captions[+el.dataset.cap]; if (c) edPos(el, c.start * pps, Math.max(8, (Math.min(c.end, total) - c.start) * pps)); });
   tl.querySelectorAll("[data-nar]").forEach(el => { const n = s.narration[+el.dataset.nar]; if (n) edPos(el, n.start * pps, Math.max(8, (n.end - n.start) * pps)); });
   tl.querySelectorAll("[data-spd]").forEach(el => { const p = s.speed[+el.dataset.spd]; if (!p) return; const [a, b] = edSpeedOut(p); edPos(el, a * pps, Math.max(26, (b - a) * pps)); el.textContent = edSpdLabel(p); });
@@ -855,7 +865,7 @@ function edSelValid(x) {
   if (!x) return false;
   const s = ed.st;
   return x.kind === "seg" ? !!s.segments[x.i] : x.kind === "txt" ? !!s.overlays[x.i] : x.kind === "spd" ? !!s.speed[x.i] && !ed.dirtyCuts
-    : x.kind === "mk" ? !!s.markers[x.i] : x.kind === "cap" ? !!s.captions[x.i] : x.kind === "nar" ? !!s.narration[x.i] : true;
+    : x.kind === "mk" ? !!s.markers[x.i] : x.kind === "vo" ? !!s.voice?.lines[x.i] : x.kind === "cap" ? !!s.captions[x.i] : x.kind === "nar" ? !!s.narration[x.i] : true;
 }
 function edSelAll() { return [ed.sel, ...ed.multi].filter(x => x && edSelValid(x)); }
 function edIsSel(kind, i) { return edSelAll().some(x => x.kind === kind && x.i === i); }
@@ -876,6 +886,7 @@ function edMarkSel() {
   tl.querySelectorAll("[data-spd]").forEach(el => el.classList.toggle("on", edIsSel("spd", +el.dataset.spd)));
   tl.querySelectorAll("[data-mk]").forEach(el => el.classList.toggle("on", edIsSel("mk", +el.dataset.mk)));
   tl.querySelectorAll("[data-cap]").forEach(el => el.classList.toggle("on", edIsSel("cap", +el.dataset.cap)));
+  tl.querySelectorAll("[data-vo]").forEach(el => el.classList.toggle("on", edIsSel("vo", +el.dataset.vo)));
   tl.querySelectorAll("[data-nar]").forEach(el => el.classList.toggle("on", edIsSel("nar", +el.dataset.nar)));
   tl.querySelector(".edblk.mus")?.classList.toggle("on", ed.sel?.kind === "music");
   edFab();
@@ -888,6 +899,7 @@ function edSelRange(x) {
   if (x.kind === "spd") return edSpeedOut(s.speed[x.i]);
   if (x.kind === "mk") { const t = edSrcToOut(s.markers[x.i].src_s); return t == null ? null : [t, t]; }
   if (x.kind === "cap") return [s.captions[x.i].start, s.captions[x.i].end];
+  if (x.kind === "vo") { const l = s.voice?.lines[x.i]; return l && l.start != null ? [l.start, l.end] : null; }
   if (x.kind === "nar") return [s.narration[x.i].start, s.narration[x.i].end];
   return null;
 }
@@ -907,6 +919,7 @@ function edFab() {
       : x.kind === "txt" ? edBtn(ic("copy"), true, "", "edDuplicate()", "", "Duplicate the text") + edBtn("↦", true, "", `edJump(${ed.st.overlays[x.i].start_s})`, "", "Go to the text") + edBtn(ic("trash"), true, "", "edDelete()", "", "Delete the text")
       : x.kind === "spd" ? [0.5, 1, 2].map(f => edBtn(f + "×", true, "", `edSetFactor(${x.i},${f})`, "", `Make it ${f}×`)).join("") + edBtn(ic("trash"), true, "", "edDelete()", "", "Delete the speed change")
       : x.kind === "mk" ? edBtn("↦", true, "", `edJump(${r[0]})`, "", "Go to the marker") + edBtn(ic("trash"), true, "", "edDelete()", "", "Delete the marker")
+      : x.kind === "vo" ? edBtn("▶", true, "", "edVoListen()", "", "Listen") + edBtn("↻", true, "", "edVoRetake()", "", "New take") + edBtn(ic("trash"), true, "", "edDelete()", "", "Delete the line")
       : x.kind === "cap" ? edBtn(ic("edit"), true, "", "edCapFocus()", "", "Edit the caption") + edBtn("Aa", true, "", "edFixNames()", "", "Fix a name everywhere") + edBtn(ic("trash"), true, "", "edDelete()", "", "Delete the caption")
       : x.kind === "nar" ? edBtn(ic("edit"), true, "", "edCapFocus()", "", "Edit the caption") + edBtn("Aa", true, "", "edFixNames()", "", "Fix a name everywhere") : "";
   }
@@ -936,6 +949,7 @@ function edDown(ev) {
   const sg = t.closest("[data-seg]"); if (sg) return edDragSeg(ev, +sg.dataset.seg);
   const tx = t.closest("[data-txt]"); if (tx) return edDragTxt(ev, +tx.dataset.txt);
   const cp = t.closest("[data-cap]"); if (cp) return edDragCap(ev, +cp.dataset.cap);
+  const vb = t.closest("[data-vo]"); if (vb) return edDragVo(ev, +vb.dataset.vo);
   const nr = t.closest("[data-nar]"); if (nr) { ev.preventDefault(); return edSelect("nar", +nr.dataset.nar); }
   if (t.closest(".edblk.mus")) { ev.preventDefault(); return edSelect("music", 0); }
   if (t.closest(".edblk.teaser, .edblk.tz")) return edScrub(ev);
@@ -967,6 +981,7 @@ function edTargets(skip = {}) {
   s.overlays.forEach((o, i) => { if (skip.txt !== i) out.push(o.start_s, o.end_s); });
   s.captions.forEach((c, i) => { if (skip.cap !== i) out.push(c.start, c.end); });
   s.narration.forEach(n => out.push(n.start, n.end));
+  (s.voice?.lines || []).forEach((l, k) => { if (skip.vo !== k && l.start != null && !l.dropped) out.push(l.start, l.end); });
   s.markers.forEach((m, k) => { if (skip.mk !== k) { const x = edSrcToOut(m.src_s); if (x != null) out.push(x); } });
   if (!ed.dirtyCuts) { s.speed.forEach((p, k) => { if (skip.spd !== k) out.push(...edSpeedOut(p)); }); if (ed.audio?.music) out.push(...ed.audio.music.beats); }
   return out;
@@ -1208,6 +1223,92 @@ async function edRetranscribe(i, btn) {
     toast(lines.length ? `${lines.length} caption${lines.length > 1 ? "s" : ""} for part ${i + 1}` : `No speech heard in part ${i + 1}`);
   } catch (e) { toast(e.message); btn.disabled = false; btn.textContent = "Re-transcribe"; }
 }
+// ---------- voice-over track (M4): every change is re-mixed on the server; unchanged lines reuse their audio
+const ED_MOODS = ["neutral", "calm", "warm", "reflective", "sad", "tense", "mysterious", "excited", "epic", "angry", "playful", "urgent"];
+function edVoiceLines() { return (ed.st.voice?.lines || []).map(l => ({ text: l.text, caption: l.caption, kind: l.kind, start: l.dropped ? null : l.start, mood: l.mood, take: l.take })); }
+async function edVoiceApply(lines, name) {
+  if (ed.voBusy) return toast("Still working on the last voice-over change");
+  const prev = edVoiceLines(); ed.voBusy = true;
+  edSaveUI(`<span class="spin"></span> Updating the voice-over…`, "muted");
+  try {
+    await edSave(); // your other edits first, so versions stay in step
+    const r = await api(`/v1/clips/${ed.st.id}/voiceover/edit`, { method: "POST", body: { lines, voice: ed.st.voice?.voice } });
+    ed.st.voice = r.voice; ed.st.narration = r.narration;
+    const snap = edSnap(); ed.saved = snap; ed.base = snap; if (ed.rendered) ed.rendered = null;
+    if (name) { ed.undo.push({ name, voice: prev }); ed.redo = []; if (ed.undo.length > 100) ed.undo.shift(); }
+    ed.audioKey = null; ed.voReport = null; setTimeout(edVoReport, 8000);
+    if (!edSelValid(ed.sel)) ed.sel = null;
+    edFlags(); edDraw(); edInspector(); edDrawText(edNow()); edHistUI();
+    edSaveUI(`${ic("check")} Saved · voice-over shows after Update preview`, "muted");
+  } catch (e) { toast(e.message); edSaveUI(`<span class="err">${esc(e.message)}</span>`); edDraw(); }
+  finally { ed.voBusy = false; }
+}
+function edDragVo(ev, k) {
+  if (!edIsSel("vo", k)) edSelect("vo", k);
+  const l = ed.st.voice.lines[k], s0 = l.start, len = l.end - l.start, total = edTotal(); let moved = false;
+  edDrag(ev, (d, e) => {
+    let a = Math.max(0, Math.min(total - len, s0 + d)); a = Math.max(0, Math.min(total - len, a + edSnapShift([a, a + len], e, { vo: k })));
+    l.start = +a.toFixed(2); l.end = +(a + len).toFixed(2); moved = Math.abs(a - s0) > 0.02; edReq();
+  }, () => {
+    if (!moved) return;
+    const ls = edVoiceLines(); ls[k].start = l.start; l.start = s0; l.end = s0 + len; // shown again from the server's answer
+    edVoiceApply(ls, `Move voice line ${k + 1}`);
+  });
+}
+function edVoRetake() { const k = ed.sel?.i, ls = edVoiceLines(); ls[k].take = (ls[k].take || 0) + 1; edVoiceApply(ls, `New take of line ${k + 1}`); }
+function edVoMood(k, mood) { const ls = edVoiceLines(); ls[k].mood = mood; edVoiceApply(ls, `Mood of line ${k + 1}`); }
+function edVoText(k) {
+  const t = ($("#edvotext")?.value || "").trim(); if (!t) return;
+  const ls = edVoiceLines(); if (ls[k].text === t) return; ls[k].text = t; ls[k].caption = ""; edVoiceApply(ls, `Rewrite line ${k + 1}`);
+}
+function edVoPlace(k) {
+  // A line that didn't fit goes at the playhead; every line keeps its spot from then on
+  const ls = edVoiceLines(); ls[k].start = +edNow().toFixed(2); edVoiceApply(ls, `Place line ${k + 1}`);
+}
+function edVoListen() {
+  const l = ed.st.voice?.lines[ed.sel?.i]; if (!l || l.start == null) return;
+  edJump(l.start); if (!ed.rendered) toast("Update the preview to hear voice-over changes"); setTimeout(() => $("#edvid")?.play(), 120);
+}
+async function edVoReport() {
+  if (!ed?.st.voice || ed.voReport) return;
+  try {
+    const r = await api(`/v1/clips/${ed.st.id}/voiceover/report`); ed.voReport = r; ed.voBad = new Set();
+    for (const ln of r.lines || []) if ((ln.names || []).some(n => n.status && n.status !== "ok") || ln.missing) ed.voBad.add(ln.index);
+    for (const f of [...(r.estimates || []), ...(r.measured?.flags || [])]) if (Number.isInteger(f.line)) { const li = (r.lines || [])[f.line]; if (li) ed.voBad.add(li.index); }
+    edDraw(); if (ed.sel?.kind === "vo") edInspector();
+  } catch { ed.voReport = { lines: [] }; }
+}
+function edVoIssues(k) {
+  const r = ed.voReport; if (!r) return "";
+  const li = (r.lines || []).findIndex(x => x.index === k); const ln = (r.lines || [])[li]; if (!ln) return "";
+  const out = (ln.names || []).filter(n => n.status !== "ok").map(n => `“${esc(n.term)}” may not sound right (heard “${esc(n.heard || "?")}”)`);
+  for (const f of [...(r.estimates || []), ...(r.measured?.flags || [])]) if (f.line === li) out.push(esc(f.message));
+  return out.length ? `<div class="small" style="color:var(--accent2);margin-top:6px">⚠ ${out.join("<br>⚠ ")}</div>` : `<div class="small" style="color:var(--good);margin-top:6px">✓ No problems found in the quality check</div>`;
+}
+// ---------- mixer and music (M4)
+function edMix(k, v, typing) { ed.st.mix = { ...ed.st.mix, [k]: +v }; ed.pending = { game_db: "Game volume", music_db: "Music volume", voice_db: "Voice volume", music_shift_s: "Move the song" }[k]; edFlags(); if (!typing) edInspector(); }
+function edShiftSong(beats) {
+  const bpm = ed.audio?.music?.bpm; if (!bpm) return toast("This song's tempo isn't known");
+  edMix("music_shift_s", +((ed.st.mix.music_shift_s || 0) + beats * 60 / bpm).toFixed(3));
+}
+async function edPickSong(choice) {
+  if (!choice) return;
+  await edSave();
+  edSaveUI(`<span class="spin"></span> Changing the music…`, "muted");
+  try {
+    await api(`/v1/clips/${ed.st.id}/music`, { method: "PATCH", body: { choice, render: false } });
+    for (let n = 0; n < 600; n++) {
+      await new Promise(r => setTimeout(r, 1000));
+      const w = await api(`/v1/clips/${ed.st.id}/music/work`);
+      if (w.error) throw new Error(w.error);
+      if (!w.busy) break;
+    }
+    const st = edDefaults(await api(`/v1/clips/${ed.st.id}/editor`));
+    for (const k of ["version", "draft_fresh", "voice", "narration", "captions"]) ed.st[k] = st[k];
+    ed.saved = ed.base = edSnap(); ed.rendered = null; ed.audioKey = null; edFlags(); edDraw(); edInspector();
+    edSaveUI(`${ic("check")} Music changed · hear it after Update preview`, "muted");
+  } catch (e) { toast(e.message); edSaveUI(`<span class="err">${esc(e.message)}</span>`); }
+}
 function edDragSpeed(ev, k) {
   edSelect("spd", k);
   const p = ed.st.speed[k], a0 = p.start_s, len = p.end_s - p.start_s, others = ed.st.speed.filter((x, j) => j !== k);
@@ -1233,8 +1334,8 @@ function edContext(ev) {
   ev.preventDefault(); if (!ed) return;
   const t = ev.target, inner = $("#edtl .edinner"), at = (ev.clientX - inner.getBoundingClientRect().left) / (ed.orig ? ed.spps : ed.pps);
   const pick = (kind, i) => { if (!edIsSel(kind, i)) edSelect(kind, i); };
-  const mk = t.closest("[data-mk]"), sp = t.closest("[data-spd]"), sg = t.closest("[data-seg]"), tx = t.closest("[data-txt]") || t.closest("[data-cap]") || t.closest("[data-nar]");
-  if (tx?.dataset.cap) pick("cap", +tx.dataset.cap); else if (tx?.dataset.nar) pick("nar", +tx.dataset.nar);
+  const mk = t.closest("[data-mk]"), sp = t.closest("[data-spd]"), sg = t.closest("[data-seg]"), tx = t.closest("[data-txt]") || t.closest("[data-cap]") || t.closest("[data-nar]") || t.closest("[data-vo]");
+  if (tx?.dataset.vo) pick("vo", +tx.dataset.vo); else if (tx?.dataset.cap) pick("cap", +tx.dataset.cap); else if (tx?.dataset.nar) pick("nar", +tx.dataset.nar);
   else if (mk) pick("mk", +mk.dataset.mk); else if (sp) pick("spd", +sp.dataset.spd); else if (sg) pick("seg", +sg.dataset.seg); else if (tx) pick("txt", +tx.dataset.txt);
   else if (t.closest(".edblk.mus")) edSelect("music", 0); else if (!ed.orig) edSelect(null);
   edMenu(ev.clientX, ev.clientY, edMenuItems(mk || sp || sg || tx ? null : at));
@@ -1266,6 +1367,7 @@ function edMenuItems(at) {
     { label: "Loop this text", fn: () => { ed.loop = null; edLoopToggle(); } }, "-", { label: "Delete text", kbd: "Del", fn: edDelete }];
   if (x?.kind === "spd") return [...[0.25, 0.5, 0.75, 1.5, 2].map(f => ({ label: `Make it ${f}×`, fn: () => edSetFactor(x.i, f) })), "-", { label: "Delete speed change", kbd: "Del", fn: edDelete }];
   if (x?.kind === "mk") return [{ label: "Go to", fn: () => edJump(edSrcToOut(s.markers[x.i].src_s)) }, { label: "Delete marker", kbd: "Del", fn: edDelete }];
+  if (x?.kind === "vo") return [{ label: "Listen", fn: edVoListen }, { label: "New take", fn: edVoRetake }, { label: "Go to", fn: () => edJump(s.voice.lines[x.i].start ?? 0) }, "-", { label: "Delete line", kbd: "Del", fn: edDelete }];
   if (x?.kind === "cap") return [{ label: "Edit caption", fn: edCapFocus }, { label: "Fix a name everywhere…", fn: edFixNames }, { label: "Go to", fn: () => edJump(s.captions[x.i].start) }, "-", { label: "Delete caption", kbd: "Del", fn: edDelete }];
   if (x?.kind === "nar") return [{ label: "Edit what the caption shows", fn: edCapFocus }, { label: "Fix a name everywhere…", fn: edFixNames }, { label: "Go to", fn: () => edJump(s.narration[x.i].start) }];
   if (x?.kind === "music") return [{ label: "Change the song on the Shorts page", fn: () => toast("Use Change under this Short on the Shorts page") }];
@@ -1360,6 +1462,15 @@ function edInspector() {
       <div class="row" style="margin-top:10px"><button class="primary" onclick="edAddPick()">＋ Add to Short</button>
         <button onclick="$('#edvid').currentTime=ed.pick[0];$('#edvid').play()">▶ Play it</button><div class="grow"></div>
         <button onclick="edSetMarks(null,null);ed.sel=null;edDraw();edInspector()">Clear marks</button></div>`;
+  } else if (ed.sel?.kind === "vo" && s.voice?.lines[ed.sel.i]) {
+    const k = ed.sel.i, l = s.voice.lines[k];
+    html = `<h2>Voice line ${k + 1}${l.dropped ? "" : ` · ${(l.end - l.start).toFixed(1)} s`}</h2>
+      ${l.dropped ? `<div class="small" style="color:var(--bad)">This line didn't fit between the dialogue, so it isn't in the Short. Place it at the playhead to use it.</div><div class="row" style="margin-top:6px"><button class="primary" onclick="edVoPlace(${k})">Place at playhead</button></div>` : `<div class="small muted">Says it at ${l.start.toFixed(1)} s. Drag it on the Voice-over track to move it.</div>`}
+      <textarea id="edvotext" rows="3" style="width:100%;margin-top:8px" aria-label="What the narrator says">${esc(l.text)}</textarea>
+      <div class="row"><button onclick="edVoText(${k})">Say this instead</button><span class="small faint grow">Records the new words (other lines keep their audio).</span></div>
+      <div class="edrow"><label>Mood</label><select aria-label="Mood" onchange="edVoMood(${k},this.value)">${["", ...ED_MOODS].map(m => `<option value="${m}" ${m === (l.mood || "") ? "selected" : ""}>${m ? m[0].toUpperCase() + m.slice(1) : "As planned"}</option>`).join("")}</select></div>
+      <div class="row" style="margin-top:8px"><button onclick="edVoListen()" ${l.dropped ? "disabled" : ""}>▶ Listen</button><button onclick="edVoRetake()">↻ New take${l.take ? ` (take ${l.take + 1})` : ""}</button><div class="grow"></div><button onclick="edDelete()">${ic("trash")} Delete</button></div>
+      ${edVoIssues(k)}${ed.voBusy ? `<div class="small muted" style="margin-top:6px"><span class="spin"></span> Updating…</div>` : ""}`;
   } else if (ed.sel?.kind === "cap" && s.captions[ed.sel.i]) {
     const c = s.captions[ed.sel.i], i = ed.sel.i;
     html = `<h2>Caption · ${(c.end - c.start).toFixed(1)} s</h2><div class="small muted">A line said in the game, shown at the bottom.</div>
@@ -1383,7 +1494,10 @@ function edInspector() {
       ${m.credit ? `<div class="edrow"><label>Credit</label><span class="small">${esc(m.credit)}</span></div>` : ""}
       <div class="small muted" style="margin-top:8px">The ticks on the track are its beats; cuts and the key hit are lined up with them, and edges snap to them.
         ${ed.dirtyCuts ? "<br><b>Your cut changes re-sync the same song when you update the preview.</b>" : ""}</div>
-      <div class="small muted" style="margin-top:8px">To change the song or its volume, use <b>Change</b> under this Short on the Shorts page.</div>`;
+      <div class="edrow"><label>Song</label><select id="edsong" aria-label="Change the song" onchange="edPickSong(this.value)"><option value="">Change…</option><option value="auto">Let SPHURA pick</option><option value="score">SPHURA score</option><option value="none">No music</option>${(ed.songs || []).map(t => `<option value="${esc(t.path)}">${esc(t.name)}</option>`).join("")}</select></div>
+      <div class="edrow"><label>Song start</label><button onclick="edShiftSong(-4)" title="One bar earlier in the song">−1 bar</button><button onclick="edShiftSong(-1)">−1 beat</button><button onclick="edShiftSong(1)">+1 beat</button><button onclick="edShiftSong(4)" title="One bar later in the song">+1 bar</button></div>
+      <div class="small faint">${s.mix.music_shift_s ? `Song moved ${s.mix.music_shift_s > 0 ? "+" : ""}${s.mix.music_shift_s.toFixed(2)} s; ` : ""}moving by whole beats keeps the cuts on the beat. Heard after Update preview.</div>`;
+    if (!ed.songs) api("/v1/music").then(r => { ed.songs = r.tracks || []; if (ed.sel?.kind === "music") edInspector(); }).catch(() => { ed.songs = []; });
   } else if (ed.sel?.kind === "seg" && s.segments[ed.sel.i]) {
     const [a, b] = s.segments[ed.sel.i], i = ed.sel.i, au = s.seg_audio[i] || { gain_db: 0, mute: false }, f = edPartFactor(i);
     html = `<h2>Part ${i + 1} · ${(b - a).toFixed(1)} s</h2><div class="small muted">From the original recording: ${hms(a)} to ${hms(b)}. Its video and game audio are trimmed together.</div>
@@ -1434,6 +1548,10 @@ function edInspector() {
       <li><b>Right-click</b> anything for its actions; <kbd>?</kbd> lists every shortcut.</li>
       <li><kbd>Space</kbd> plays and pauses. Changes show after <b>Update preview</b>.</li></ol></details>
       ${s.markers.length ? `<div class="small muted" style="margin-top:8px">${s.markers.length} marker${s.markers.length > 1 ? "s" : ""}${s.markers.some(m => edSrcToOut(m.src_s) == null) ? ", some at moments that aren't in the Short now" : ""}.</div>` : ""}`;
+  const mx = s.mix, sl = (k, label, lo, hi) => `<div class="edrow"><label>${label}</label><input type="range" min="${lo}" max="${hi}" step="1" value="${mx[k]}" aria-label="${label} volume in decibels"
+    oninput="edMix('${k}',this.value,true);this.nextElementSibling.textContent=(this.value>0?'+':'')+this.value+' dB'"><span class="small">${mx[k] > 0 ? "+" : ""}${mx[k]} dB</span></div>`;
+  html += `<div class="sect"><h2>Mixer</h2>${sl("game_db", "Game", -30, 12)}${ed.audio?.music ? sl("music_db", "Music", -30, 12) : ""}${s.voice ? sl("voice_db", "Voice", -20, 12) : ""}
+    <div class="small faint">On top of what the style planned (0 dB = as planned). Heard after Update preview; the export is loudness-matched.</div></div>`;
   html += `<div class="sect"><h2>Captions</h2>
     <div class="edrow"><label>Look</label><select aria-label="Caption look" onchange="edCapStyle(this.value)">${Object.entries(s.caption_styles || { classic: "Classic" }).map(([k, l]) => `<option value="${k}" ${k === s.caption_style ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></div>
     <div class="small muted">${s.captions.length} dialogue caption${s.captions.length === 1 ? "" : "s"}${s.narration.length ? `, ${s.narration.length} narration` : ""}.</div>
@@ -1546,6 +1664,9 @@ function edDuplicate() {
 }
 function edDelete() {
   const items = edSelAll(), s = ed.st; if (!items.length) return;
+  if (items.length === 1 && items[0].kind === "vo") {
+    const k = items[0].i, ls = edVoiceLines(); ls.splice(k, 1); ed.sel = null; return edVoiceApply(ls, "Delete voice line");
+  }
   const by = k => items.filter(x => x.kind === k).map(x => x.i).sort((a, b) => b - a);
   const segs = by("seg");
   if (segs.length && segs.length >= s.segments.length) return toast("A Short needs at least one part");

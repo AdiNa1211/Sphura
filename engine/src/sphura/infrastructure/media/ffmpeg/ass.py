@@ -6,15 +6,31 @@ from __future__ import annotations
 import re
 
 from sphura.domain.models import TextOverlay
+from sphura.pipeline.captions import CAPTION_PRESETS, caption_preset
 
 FONT = "Arial Black"  # ships with Windows and macOS; libass falls back elsewhere
 BAR_FONT = "Arial"
 SUB_BAND = (0.645, 0.86)  # where a 16:9 game's subtitles land in a full-height 9:16 crop
 
 
-def overlays_ass(overlays: list[TextOverlay], width: int, height: int, bar_h: int = 0) -> str:
+def _cap_style(name: str, preset: str, size: int, base: float, width: int, margin_v: int) -> str:
+    _l, font, k, color, outline, box, _who, _band = CAPTION_PRESETS[preset]
+    narr = name == "narr"  # narration keeps the older subtitle look's thinner outline
+    fs, out = round(size * base * k), round(max(3, size // (14 if narr else 12)) * outline)
+    back = "&H50000000" if box else "&H64000000" if narr else "&H96000000"
+    side = width // (14 if narr else 10)
+    return (f"Style: {name},{font},{fs},&H00{color},&H00FFFFFF,&H00000000,{back},-1,0,0,0,"
+            f"100,100,0,0,{3 if box else 1},{max(out, 6) if box else out},{0 if box else 1},2,"
+            f"{side},{side},{margin_v},1")  # fmt: skip
+
+
+def overlays_ass(overlays: list[TextOverlay], width: int, height: int, bar_h: int = 0,
+                 captions: str = "classic") -> str:  # fmt: skip
     """Styles: hook (pop-in, key word in yellow), caps (plain all-caps opener),
-    bar (black reaction line centred in the white caption bar)."""
+    bar (black reaction line centred in the white caption bar); sub and narr are the
+    dialogue and narration captions in the chosen caption look."""
+    preset = caption_preset(captions)
+    show_who, use_band = CAPTION_PRESETS[preset][6], CAPTION_PRESETS[preset][7]
     size = round(min(width, height) * 0.085)
     margin_v = round(height * (0.2 if height > width * 1.5 else 0.1))  # clear of platform UI
     bar_size = round(width * 0.064)
@@ -38,9 +54,8 @@ def overlays_ass(overlays: list[TextOverlay], width: int, height: int, bar_h: in
         f"{margin_v},1",
         f"Style: bar,{BAR_FONT},{bar_size},&H00000000,&H00000000,&H00FFFFFF,&H00FFFFFF,"
         f"-1,0,0,0,100,100,0,0,1,0,0,5,{width // 16},{width // 16},0,1",
-        f"Style: sub,{BAR_FONT},{round(size * 0.64)},&H00FFFFFF,&H00FFFFFF,&H00000000,"
-        f"&H96000000,-1,0,0,0,100,100,0,0,1,{max(3, size // 12)},1,2,{width // 10},"
-        f"{width // 10},{margin_v},1",
+        _cap_style("sub", preset, size, 0.64, width, margin_v),
+        _cap_style("narr", preset, size, 0.7, width, margin_v),
         f"Style: plain,{BAR_FONT},{round(size * 0.7)},&H00FFFFFF,&H00FFFFFF,&H00000000,"
         f"&H64000000,-1,0,0,0,100,100,0,0,1,{max(3, size // 14)},1,2,{width // 14},"
         f"{width // 14},{margin_v},1",
@@ -53,10 +68,12 @@ def overlays_ass(overlays: list[TextOverlay], width: int, height: int, bar_h: in
             body = rf"{{\pos({width // 2},{bar_h // 2})}}" + _esc(o.text)
         elif o.style == "caps":
             body = r"{\fad(120,250)}" + _esc(o.text).upper()
-        elif o.style == "plain":
+        elif o.style in ("plain", "narr"):
             body = r"{\fad(80,120)}" + _esc(o.text)
         elif o.style == "sub":  # "Speaker|line": the name in gold above the words
             who, _, said = o.text.rpartition("|")
+            if not show_who:
+                who = ""
             name = (r"{\c&H37AFD4&\fs" + str(round(size * 0.45)) + "}" + _esc(who).upper()
                     + r"{\r}\N") if who else ""  # fmt: skip
             body = r"{\fad(60,100)}" + name + _esc(said)
@@ -68,7 +85,7 @@ def overlays_ass(overlays: list[TextOverlay], width: int, height: int, bar_h: in
             )
             # A chosen colour applies to the whole line instead of the yellow key word
             body = anim + (_esc(o.text).upper() if o.color else _styled(o.text))
-        if o.style == "sub":
+        if o.style == "sub" and use_band:
             # A dark strip under our line hides the game's own (cropped) subtitle there
             y0, y1 = round(height * SUB_BAND[0]), round(height * SUB_BAND[1])
             band = (
@@ -104,7 +121,7 @@ def _styled(text: str) -> str:
 def base_size(style: str, width: int, height: int) -> float:
     """Font size a style uses before the overlay's own multiplier (also used by the editor)."""
     size = min(width, height) * 0.085
-    return {"caps": size * 0.9, "plain": size * 0.7, "sub": size * 0.64,
+    return {"caps": size * 0.9, "plain": size * 0.7, "sub": size * 0.64, "narr": size * 0.7,
             "bar": width * 0.064}.get(style, size)  # fmt: skip
 
 

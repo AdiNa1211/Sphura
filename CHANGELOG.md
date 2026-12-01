@@ -2,6 +2,11 @@
 
 The full development history of SPHURA, phase by phase. This was the project README until the docs were reorganised; the new [README](README.md) covers setup and usage.
 
+## 2026-12-02
+
+- **Editor captions (M3):** a Captions track for dialogue and narration captions: edit text, speaker and timing, add and delete; "Fix a name everywhere" with suggestions from the Voice Intelligence dictionary and a preview of every change; re-transcribe one part; caption looks (Classic, Bold yellow, Boxed, Minimal). Captions are drawn live in the preview. Fixed: captions disappeared after a re-cut.
+- **Editor framing and export (M7):** per-part framing (Auto, Left, Centre, Right, Custom position); export quality 1080p up to 60 fps, 1080p 30 fps or 720p (fastest); time left while exporting.
+
 ## 2026-12-01
 
 - **Lore scripts:** a story idea becomes a cited narration script in one of 6 styles. Facts need a source, theories must be hedged, quotes must be in the footage, and an AI pass checks each line against its sources. Lines can be edited, rewritten by the AI or kept after review; a script must be approved before it's voiced.

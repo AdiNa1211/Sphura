@@ -21,7 +21,7 @@ from sphura.infrastructure.media.ffmpeg.ass import overlays_ass
 from sphura.infrastructure.media.ffmpeg.process import run_with_progress
 from sphura.infrastructure.media.ffmpeg.toolchain import FFmpegToolchain
 from sphura.pipeline import sfx
-from sphura.pipeline.reframe import crop_x_expression
+from sphura.pipeline.reframe import crop_x_expression, framed, framing_spans
 from sphura.pipeline.styles import Geometry, geometry
 from sphura.ports.media import RenderOutcome
 
@@ -57,13 +57,24 @@ _DRAFT_ARGS: dict[str, list[str]] = {
 }  # fmt: skip
 
 
+EXPORT_PRESETS = {"1080p60": (1.0, MAX_FPS), "1080p30": (1.0, 30), "720p": (2 / 3, 30)}
+
+
+def _export(clip: Clip, draft: bool) -> tuple[float, int]:
+    """(size factor, fps cap) for a preview or the chosen export preset."""
+    if draft:
+        return DRAFT_SCALE, DRAFT_FPS
+    return EXPORT_PRESETS.get(str(clip.publish.get("export_preset")), EXPORT_PRESETS["1080p60"])
+
+
 def _geo(clip: Clip, frame_w: int, frame_h: int, draft: bool) -> Geometry:
     g = geometry(clip, frame_w, frame_h)
-    if not draft:
+    scale = _export(clip, draft)[0]
+    if scale == 1.0:
         return g
 
     def even(v: int) -> int:
-        return max(2, round(v * DRAFT_SCALE) // 2 * 2)
+        return max(2, round(v * scale) // 2 * 2)
 
     return Geometry(even(g.out_w), even(g.out_h), even(g.video_h), even(g.bar_h) if g.bar_h else 0)
 
@@ -136,7 +147,7 @@ class FFmpegRenderer:
         scale = (
             f",scale=-2:{height}:flags=lanczos" if landscape or height < v.display_height else ""
         )
-        cap = DRAFT_FPS if draft else MAX_FPS
+        cap = _export(clip, draft)[1]
         fps = f",fps={cap}" if v.fps > cap + 0.5 else ""
         parts: list[str] = []
         lead = len(segments) - len(clip.segments)  # the cold-open teaser comes first
@@ -177,8 +188,9 @@ class FFmpegRenderer:
     def _frame_chain(clip: Clip, frame_w: int, frame_h: int, draft: bool = False) -> list[str]:
         """[vc] (concatenated, source framing) -> [vout] in the clip's aspect and layout."""
         if clip.aspect == AspectRatio.LANDSCAPE:
-            if draft:  # half size, like the other drafts
-                w, h = frame_w // 4 * 2, frame_h // 4 * 2
+            scale = _export(clip, draft)[0]
+            if scale != 1.0:  # half size for previews, 720p for the fast export
+                w, h = round(frame_w * scale) // 2 * 2, round(frame_h * scale) // 2 * 2
                 return [f"[vc]scale={w}:{h},format=yuv420p[vf]"]
             return ["[vc]format=yuv420p[vf]"]
         g = _geo(clip, frame_w, frame_h, draft)
@@ -193,7 +205,7 @@ class FFmpegRenderer:
                 "[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1,format=yuv420p[vf]",
             ]
         crop_w = min(frame_w, round(frame_h * out_w / out_h) // 2 * 2)
-        keys = clip.crop_path or [CropKeyframe(0.0, 0.5, 0.5)]
+        keys = framed(clip.crop_path, framing_spans(clip)) or [CropKeyframe(0.0, 0.5, 0.5)]
         x = crop_x_expression(keys, frame_w, crop_w)
         upscale = out_h / frame_h
         sharpen = ",unsharp=5:5:0.5" if upscale > 1.3 else ""  # soften the cost of upscaling
@@ -223,7 +235,10 @@ class FFmpegRenderer:
         if overlays:
             if self._tc.has_filter("ass"):
                 g = geometry(clip, 1920, 1080)
-                text.write_text(overlays_ass(overlays, g.out_w, g.out_h, g.bar_h), encoding="utf-8")
+                text.write_text(
+                    overlays_ass(overlays, g.out_w, g.out_h, g.bar_h, clip.caption_style),
+                    encoding="utf-8",
+                )
                 text_name = text.name  # relative: avoids drive-letter escaping in filters
             else:
                 log.warning("this FFmpeg build has no libass; on-screen text is skipped")
@@ -463,11 +478,11 @@ def _dialogue_captions(clip: Clip) -> list[TextOverlay]:
 def _narration_captions(clip: Clip) -> list[TextOverlay]:
     """Each spoken narration line as a subtitle, higher than the characters' captions."""
     voice = next((e for e in clip.effects if e["type"] == "voiceover"), None)
-    if not voice:
+    if not voice or voice.get("captions") is False:
         return []
     y = 0.86 if clip.aspect == AspectRatio.LANDSCAPE else 0.62  # 16:9: subtitles at the bottom
     return [
-        TextOverlay(str(ln.get("caption") or ln.get("text")), ln["start"], ln["end"], "plain", y=y)
+        TextOverlay(str(ln.get("caption") or ln.get("text")), ln["start"], ln["end"], "narr", y=y)
         for ln in voice.get("lines", [])
         if not ln.get("dropped") and "start" in ln
     ]

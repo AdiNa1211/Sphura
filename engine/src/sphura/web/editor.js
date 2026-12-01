@@ -22,14 +22,14 @@ window.addEventListener("beforeunload", e => {
 // ---------- History (undo/redo) and autosave ----------
 // Every change is detected by comparing the editable state after a pointer release, a field
 // change or a typing pause, so no edit can skip the history. Sites only name the step.
-const ED_KEYS = ["segments", "overlays", "fx_off", "caption_bar", "speed", "seg_audio", "markers"];
+const ED_KEYS = ["segments", "overlays", "fx_off", "caption_bar", "speed", "seg_audio", "markers", "captions", "narration", "caption_style", "export_preset"];
 function edSnap() {
   const s = ed.st;
   return JSON.stringify({ segments: s.segments, overlays: s.overlays, fx_off: s.fx_off, caption_bar: !!s.caption_bar,
-    speed: s.speed, seg_audio: s.seg_audio, markers: s.markers });
+    speed: s.speed, seg_audio: s.seg_audio, markers: s.markers, captions: s.captions, narration: s.narration, caption_style: s.caption_style, export_preset: s.export_preset });
 }
-function edDefaults(st) { st.speed ??= []; st.seg_audio ??= st.segments.map(() => ({ gain_db: 0, mute: false })); st.markers ??= []; st.teaser_s ??= st.teaser_out; return st; }
-function edKeys() { for (const o of [...ed.st.overlays, ...ed.st.speed, ...ed.st.markers]) if (o._k == null) o._k = ++ed.k; }
+function edDefaults(st) { st.export_preset ??= "1080p60"; st.captions ??= []; st.narration ??= []; st.caption_style ??= "classic"; st.speed ??= []; st.seg_audio ??= st.segments.map(() => ({ gain_db: 0, mute: false })); st.markers ??= []; st.teaser_s ??= st.teaser_out; return st; }
+function edKeys() { for (const o of [...ed.st.overlays, ...ed.st.speed, ...ed.st.markers, ...ed.st.captions]) if (o._k == null) o._k = ++ed.k; }
 function edFlags() {
   // What the preview shows vs what's edited: unrendered cuts play live from the recording
   const r = ed.rendered && JSON.parse(ed.rendered), s = ed.st, same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -85,7 +85,9 @@ function edQueueSave() {
 function edBody(v) {
   // The editable state in the API's field names
   return { segments: v.segments, overlays: v.overlays, fx_off: v.fx_off, caption_bar: v.caption_bar,
-    speed: v.speed, segment_audio: v.seg_audio, markers: v.markers };
+    speed: v.speed, segment_audio: v.seg_audio, markers: v.markers,
+    captions: v.captions.map(({ start, end, speaker, text }) => ({ start, end, speaker, text })),
+    narration: v.narration.map(({ i, text }) => ({ i, text })), caption_style: v.caption_style, export_preset: v.export_preset };
 }
 async function edSave(leaving) {
   // Stores the edit list only (no render); the effects re-plan at the next preview or export
@@ -137,7 +139,7 @@ document.addEventListener("wheel", e => {
 const ED_STYLES = { plain: "Subtitle", hook: "Pop-in hook", caps: "Caps opener", bar: "Meme caption bar" };
 const FX_NAMES = { cold_open: "Cold open (climax first)", zoom: "Zoom punches", shake: "Camera shake", slowmo: "Slow motion",
   flash: "Flashes & glitches", rgb: "RGB split", trail: "Motion trail", vignette: "Vignette", letterbox: "Letterbox bars", sfx: "Sound effects" };
-const ED_TRACKS = [["video", "Video", 48], ["audio", "Game audio", 34], ["music", "Music", 34], ["text", "Text", 0]];
+const ED_TRACKS = [["video", "Video", 48], ["audio", "Game audio", 34], ["music", "Music", 34], ["text", "Text", 0], ["caps", "Captions", 0]];
 const ED_SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2];
 const ED_FRAME = 1 / 30;
 let ed = null;
@@ -518,6 +520,12 @@ function edDrawText(t) {
     return `<div class="edov ed-${o.style} ${on ? "on" : ""}" data-i="${i}"
       style="top:${y * 100}%;font-size:${size * scale}px;color:${color};${upper ? "text-transform:uppercase;" : ""}">${esc(o.text)}${on ? `<i class="edsz" title="Drag to resize"></i>` : ""}</div>`;
   }).join("");
+  const cs = ed.st.caption_style, land = ed.st.out_w > ed.st.out_h;
+  const base = Math.min(ed.st.out_w, ed.st.out_h) * 0.085 * scale * ({ bold: 1.12, boxed: 0.95, minimal: 0.85 }[cs] || 1);
+  box.insertAdjacentHTML("beforeend", ed.st.captions.map((c, i) => t < c.start || t > c.end ? "" :
+    `<div class="edcap cs-${cs} ${edIsSel("cap", i) ? "on" : ""}" style="top:${land ? 86 : 75.5}%;font-size:${base * 0.64}px">${c.speaker && cs !== "minimal" ? `<b>${esc(c.speaker)}</b>` : ""}${esc(c.text)}</div>`).join("")
+    + ed.st.narration.map((n, k) => t < n.start || t > n.end ? "" :
+    `<div class="edcap cs-${cs} nar ${edIsSel("nar", k) ? "on" : ""}" style="top:${land ? 86 : 62}%;font-size:${base * 0.7}px">${esc(n.text)}</div>`).join(""));
   box.querySelectorAll(".edov").forEach(el => {
     const i = +el.dataset.i;
     el.onpointerdown = ev => ev.target.classList.contains("edsz") ? edDragSize(ev, i) : edDragY(ev, i);
@@ -794,6 +802,12 @@ function edDraw() {
   const mks = s.markers.map((mk, k) => { const x = edSrcToOut(mk.src_s); return x == null ? "" :
     `<i class="edmk ${edIsSel("mk", k) ? "on" : ""}" data-mk="${k}" style="transform:translateX(${x * pps}px)" title="${esc(mk.label || "Marker")} · drag to move"><b>${esc(mk.label || "⚑")}</b></i>`; }).join("");
   const loop = ed.loop ? `<i class="edloop" style="transform:translateX(${ed.loop[0] * pps}px);width:${(ed.loop[1] - ed.loop[0]) * pps}px" title="Looping"></i>` : "";
+  const capH = ed.th.closed.caps ? 12 : s.narration.length ? 64 : 36;
+  const caps = s.captions.map((c, i) => `<div class="edblk cap ${edIsSel("cap", i) ? "on" : ""}" data-cap="${i}" style="transform:translateX(${c.start * pps}px);width:${Math.max(8, (Math.min(c.end, total) - c.start) * pps)}px;top:4px"
+      title="${esc((c.speaker ? c.speaker + ": " : "") + c.text)}"><i class="h l"></i><span>${c.speaker ? `<b>${esc(c.speaker)}</b> ` : ""}${esc(c.text)}</span><i class="h r"></i></div>`).join("")
+    + s.narration.map((n, k) => `<div class="edblk nar ${edIsSel("nar", k) ? "on" : ""}" data-nar="${k}" style="transform:translateX(${n.start * pps}px);width:${Math.max(8, (n.end - n.start) * pps)}px;top:32px"
+      title="Narration caption (timed to the voice): ${esc(n.text)}"><span>🎙 ${esc(n.text)}</span></div>`).join("")
+    + (s.captions.length || s.narration.length ? "" : `<span class="ednone">No captions: add one at the playhead from the inspector</span>`);
   const th = { video: edTrackH("video", 48), audio: edTrackH("audio", 34), music: edTrackH("music", 34), text: Math.max(ed.th.closed.text ? 12 : 0, edTrackH("text", 0), ed.th.closed.text ? 0 : Math.max(1, lanes.length) * 28 + 8) };
   $("#edtl").innerHTML = `<div class="edinner" style="width:${W}px">
     <div class="edruler"><div class="edticks">${edRuler(total, pps)}</div>${loop}${mks}<span id="edhov" class="edhov" hidden></span></div>
@@ -801,6 +815,7 @@ function edDraw() {
     ${edTrack("audio", "Game audio", th.audio, tzA + aud + `<canvas id="edcv-audio" class="edcv"></canvas>`)}
     ${edTrack("music", "Music", th.music, mus + `<canvas id="edcv-music" class="edcv"></canvas>`)}
     ${edTrack("text", "Text", th.text, txt)}
+    ${edTrack("caps", "Captions", capH, caps)}
     <div id="edph" class="edph" style="transform:translateX(${edNow() * pps}px)"><i class="edphh" title="Drag to move through the Short"></i></div>
     <i id="edguide" class="edguide" hidden></i><i id="edins" class="edins" hidden></i><div id="edbox" class="edbox" hidden></div>
     <div id="edfab" class="edfab" hidden role="toolbar" aria-label="Actions for the selection"></div></div>`;
@@ -825,6 +840,8 @@ function edLayout() {
   });
   tl.querySelectorAll(".edblk.teaser, .edblk.aud.tz").forEach(el => el.style.width = edOut(edLead()) * pps + "px");
   tl.querySelectorAll("[data-txt]").forEach(el => { const o = s.overlays[+el.dataset.txt]; if (o) edPos(el, o.start_s * pps, Math.max(8, (Math.min(o.end_s, total) - o.start_s) * pps)); });
+  tl.querySelectorAll("[data-cap]").forEach(el => { const c = s.captions[+el.dataset.cap]; if (c) edPos(el, c.start * pps, Math.max(8, (Math.min(c.end, total) - c.start) * pps)); });
+  tl.querySelectorAll("[data-nar]").forEach(el => { const n = s.narration[+el.dataset.nar]; if (n) edPos(el, n.start * pps, Math.max(8, (n.end - n.start) * pps)); });
   tl.querySelectorAll("[data-spd]").forEach(el => { const p = s.speed[+el.dataset.spd]; if (!p) return; const [a, b] = edSpeedOut(p); edPos(el, a * pps, Math.max(26, (b - a) * pps)); el.textContent = edSpdLabel(p); });
   tl.querySelectorAll("[data-mk]").forEach(el => { const m = s.markers[+el.dataset.mk], x = m && edSrcToOut(m.src_s); if (x != null) edPos(el, x * pps); });
   const mus = tl.querySelector(".edblk.mus"), m = ed.audio?.music; if (mus && m) edPos(mus, m.in_s * pps, Math.max(6, (total - m.in_s) * pps));
@@ -838,7 +855,7 @@ function edSelValid(x) {
   if (!x) return false;
   const s = ed.st;
   return x.kind === "seg" ? !!s.segments[x.i] : x.kind === "txt" ? !!s.overlays[x.i] : x.kind === "spd" ? !!s.speed[x.i] && !ed.dirtyCuts
-    : x.kind === "mk" ? !!s.markers[x.i] : true;
+    : x.kind === "mk" ? !!s.markers[x.i] : x.kind === "cap" ? !!s.captions[x.i] : x.kind === "nar" ? !!s.narration[x.i] : true;
 }
 function edSelAll() { return [ed.sel, ...ed.multi].filter(x => x && edSelValid(x)); }
 function edIsSel(kind, i) { return edSelAll().some(x => x.kind === kind && x.i === i); }
@@ -858,6 +875,8 @@ function edMarkSel() {
   tl.querySelectorAll("[data-txt]").forEach(el => el.classList.toggle("on", edIsSel("txt", +el.dataset.txt)));
   tl.querySelectorAll("[data-spd]").forEach(el => el.classList.toggle("on", edIsSel("spd", +el.dataset.spd)));
   tl.querySelectorAll("[data-mk]").forEach(el => el.classList.toggle("on", edIsSel("mk", +el.dataset.mk)));
+  tl.querySelectorAll("[data-cap]").forEach(el => el.classList.toggle("on", edIsSel("cap", +el.dataset.cap)));
+  tl.querySelectorAll("[data-nar]").forEach(el => el.classList.toggle("on", edIsSel("nar", +el.dataset.nar)));
   tl.querySelector(".edblk.mus")?.classList.toggle("on", ed.sel?.kind === "music");
   edFab();
 }
@@ -868,6 +887,8 @@ function edSelRange(x) {
   if (x.kind === "txt") return [s.overlays[x.i].start_s, s.overlays[x.i].end_s];
   if (x.kind === "spd") return edSpeedOut(s.speed[x.i]);
   if (x.kind === "mk") { const t = edSrcToOut(s.markers[x.i].src_s); return t == null ? null : [t, t]; }
+  if (x.kind === "cap") return [s.captions[x.i].start, s.captions[x.i].end];
+  if (x.kind === "nar") return [s.narration[x.i].start, s.narration[x.i].end];
   return null;
 }
 function edFab() {
@@ -885,7 +906,9 @@ function edFab() {
         + edBtn(ic("trash"), ed.st.segments.length > 1, "A Short needs at least one part", "edDelete()", "", "Delete this part")
       : x.kind === "txt" ? edBtn(ic("copy"), true, "", "edDuplicate()", "", "Duplicate the text") + edBtn("↦", true, "", `edJump(${ed.st.overlays[x.i].start_s})`, "", "Go to the text") + edBtn(ic("trash"), true, "", "edDelete()", "", "Delete the text")
       : x.kind === "spd" ? [0.5, 1, 2].map(f => edBtn(f + "×", true, "", `edSetFactor(${x.i},${f})`, "", `Make it ${f}×`)).join("") + edBtn(ic("trash"), true, "", "edDelete()", "", "Delete the speed change")
-      : x.kind === "mk" ? edBtn("↦", true, "", `edJump(${r[0]})`, "", "Go to the marker") + edBtn(ic("trash"), true, "", "edDelete()", "", "Delete the marker") : "";
+      : x.kind === "mk" ? edBtn("↦", true, "", `edJump(${r[0]})`, "", "Go to the marker") + edBtn(ic("trash"), true, "", "edDelete()", "", "Delete the marker")
+      : x.kind === "cap" ? edBtn(ic("edit"), true, "", "edCapFocus()", "", "Edit the caption") + edBtn("Aa", true, "", "edFixNames()", "", "Fix a name everywhere") + edBtn(ic("trash"), true, "", "edDelete()", "", "Delete the caption")
+      : x.kind === "nar" ? edBtn(ic("edit"), true, "", "edCapFocus()", "", "Edit the caption") + edBtn("Aa", true, "", "edFixNames()", "", "Fix a name everywhere") : "";
   }
   fab.hidden = false;
   const pps = ed.pps, w = fab.offsetWidth || 120, box = $("#edtl"), ph = edNow() * pps;
@@ -912,6 +935,8 @@ function edDown(ev) {
   const sp = t.closest("[data-spd]"); if (sp) return edDragSpeed(ev, +sp.dataset.spd);
   const sg = t.closest("[data-seg]"); if (sg) return edDragSeg(ev, +sg.dataset.seg);
   const tx = t.closest("[data-txt]"); if (tx) return edDragTxt(ev, +tx.dataset.txt);
+  const cp = t.closest("[data-cap]"); if (cp) return edDragCap(ev, +cp.dataset.cap);
+  const nr = t.closest("[data-nar]"); if (nr) { ev.preventDefault(); return edSelect("nar", +nr.dataset.nar); }
   if (t.closest(".edblk.mus")) { ev.preventDefault(); return edSelect("music", 0); }
   if (t.closest(".edblk.teaser, .edblk.tz")) return edScrub(ev);
   return edBoxOrSeek(ev);
@@ -940,6 +965,8 @@ function edTargets(skip = {}) {
   if (!skip.ph) out.push(edNow());
   edSegOut().forEach(([a, b], i) => { if (skip.seg !== i) out.push(a, b); });
   s.overlays.forEach((o, i) => { if (skip.txt !== i) out.push(o.start_s, o.end_s); });
+  s.captions.forEach((c, i) => { if (skip.cap !== i) out.push(c.start, c.end); });
+  s.narration.forEach(n => out.push(n.start, n.end));
   s.markers.forEach((m, k) => { if (skip.mk !== k) { const x = edSrcToOut(m.src_s); if (x != null) out.push(x); } });
   if (!ed.dirtyCuts) { s.speed.forEach((p, k) => { if (skip.spd !== k) out.push(...edSpeedOut(p)); }); if (ed.audio?.music) out.push(...ed.audio.music.beats); }
   return out;
@@ -1115,6 +1142,72 @@ function edDragTxt(ev, i) {
     edDrawText(edNow());
   }, () => { edDraw(); edInspector(); });
 }
+function edDragCap(ev, i) {
+  if (!edIsSel("cap", i)) edSelect("cap", i);
+  const c = ed.st.captions[i], s0 = c.start, e0 = c.end, total = edTotal(), side = ev.target.classList.contains("r") ? "r" : ev.target.classList.contains("l") ? "l" : "";
+  ed.pending = side ? "Change caption timing" : "Move caption";
+  edDrag(ev, (d, e) => {
+    if (side === "r") c.end = +Math.max(c.start + 0.2, Math.min(total, e0 + d + edSnapShift([e0 + d], e, { cap: i }))).toFixed(2);
+    else if (side === "l") c.start = +Math.min(c.end - 0.2, Math.max(0, s0 + d + edSnapShift([s0 + d], e, { cap: i }))).toFixed(2);
+    else { const len = e0 - s0; let a = Math.max(0, Math.min(total - len, s0 + d)); a = Math.max(0, Math.min(total - len, a + edSnapShift([a, a + len], e, { cap: i }))); c.start = +a.toFixed(2); c.end = +(a + len).toFixed(2); }
+    edDrawText(edNow());
+  }, () => { ed.st.captions.sort((a, b) => a.start - b.start); ed.sel = { kind: "cap", i: ed.st.captions.indexOf(c) }; edDraw(); edInspector(); });
+}
+function edAddCaption() {
+  const t = +edNow().toFixed(2), c = { start: t, end: +Math.min(edTotal(), t + 2).toFixed(2), speaker: "", text: "New caption", _k: ++ed.k };
+  ed.st.captions.push(c); ed.st.captions.sort((a, b) => a.start - b.start);
+  ed.sel = { kind: "cap", i: ed.st.captions.indexOf(c) }; ed.multi = [];
+  edDraw(); edInspector(); edDrawText(edNow()); edCommit("Add caption"); edCapFocus();
+}
+function edCapFocus() { edInspector(); setTimeout(() => { const el = $("#edcaptext"); el?.focus(); el?.select(); }, 30); }
+function edCapStyle(v) { ed.st.caption_style = v; ed.pending = "Change caption style"; edDrawText(edNow()); edInspector(); }
+function edCapTexts() { return [...ed.st.captions.map(c => c.text), ...ed.st.narration.map(n => n.text), ...ed.st.overlays.map(o => o.text)]; }
+function edReplaceWord(text, heard, name) {
+  const re = new RegExp(`(?<![\\w'-])${heard.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w'-])`, "gi");
+  return text.replace(re, name);
+}
+async function edFixNames() {
+  let sug = []; try { sug = await api(`/v1/clips/${ed.st.id}/captions/names`, { method: "POST", body: { texts: edCapTexts() } }); } catch (e) { toast(e.message); }
+  const pick = ed.sel?.kind === "cap" ? ed.st.captions[ed.sel.i].text : ed.sel?.kind === "nar" ? ed.st.narration[ed.sel.i].text : "";
+  const first = sug[0] || {};
+  const body = `<div class="small muted">Replaces a word everywhere it appears: dialogue and narration captions and on-screen text. Whole words only.</div>
+    ${sug.length ? `<div class="small" style="margin-top:10px"><b>Looks misheard</b> (from your Voice Intelligence dictionary)</div>
+      <div class="lsstyles" style="margin-top:4px">${sug.map((x, k) => `<button class="ghost small" style="justify-content:flex-start" data-k="${k}" onclick="$('#fxfind').value=this.dataset.h;$('#fxrep').value=this.dataset.n;edFixPreview()" data-h="${esc(x.heard)}" data-n="${esc(x.name)}">“${esc(x.heard)}” → <b>${esc(x.name)}</b> <span class="faint">· ${x.count}×</span></button>`).join("")}</div>` : ""}
+    <div class="edrow" style="margin-top:10px"><label>Find</label><input id="fxfind" value="${esc(first.heard || (pick.split(/\s+/).find(w => /^[A-Z]/.test(w)) || "").replace(/[^\w'-]/g, ""))}" oninput="edFixPreview()" aria-label="Word to find"></div>
+    <div class="edrow"><label>Replace with</label><input id="fxrep" value="${esc(first.name || "")}" oninput="edFixPreview()" aria-label="Replace with"></div>
+    <div id="fxprev" class="small" style="margin-top:8px;max-height:30vh;overflow:auto"></div>`;
+  const go = askBox({ title: "Fix a name everywhere", body, ok: "Replace all" });
+  setTimeout(edFixPreview, 0);
+  if (!await go) return;
+  const heard = ed.fx?.heard, name = ed.fx?.name; if (!heard || !name || !ed.fx.n) return;
+  for (const c of ed.st.captions) c.text = edReplaceWord(c.text, heard, name);
+  for (const n of ed.st.narration) n.text = edReplaceWord(n.text, heard, name);
+  for (const o of ed.st.overlays) { const t = edReplaceWord(o.text, heard, name); if (t !== o.text) o.text = t; }
+  edDraw(); edInspector(); edDrawText(edNow()); edCommit(`Fix “${heard}” → “${name}”`);
+  toast(`Replaced in ${ed.fx.n} place${ed.fx.n > 1 ? "s" : ""}`);
+}
+function edFixPreview() {
+  const heard = ($("#fxfind")?.value || "").trim(), name = ($("#fxrep")?.value || "").trim(), el = $("#fxprev"); if (!el) return;
+  ed.fx = { heard, name, n: 0 };
+  if (!heard || !name) { el.innerHTML = `<span class="faint">Type the word and its right spelling.</span>`; return; }
+  const rows = [];
+  const look = (kind, list, get) => list.forEach(x => { const a = get(x), b = edReplaceWord(a, heard, name); if (a !== b) rows.push(`<div style="margin-top:4px"><span class="badge">${kind}</span> <s class="faint">${esc(a)}</s><br>${esc(b)}</div>`); });
+  look("Dialogue", ed.st.captions, c => c.text); look("Narration", ed.st.narration, n => n.text); look("Text", ed.st.overlays, o => o.text);
+  ed.fx.n = rows.length;
+  el.innerHTML = rows.length ? `<b>${rows.length} change${rows.length > 1 ? "s" : ""}</b>${rows.join("")}` : `<span class="faint">“${esc(heard)}” isn't in any caption or text.</span>`;
+}
+async function edRetranscribe(i, btn) {
+  if (ed.dirtyCuts) return toast("Update the preview first, so the captions line up with the new cut");
+  btn.disabled = true; btn.innerHTML = `<span class="spin"></span> Listening again…`;
+  try {
+    const lines = await api(`/v1/clips/${ed.st.id}/captions/retranscribe`, { method: "POST", body: { part: i } });
+    const [a, b] = edSegOut()[i];
+    const keep = ed.st.captions.filter(c => (c.start + c.end) / 2 < a || (c.start + c.end) / 2 > b);
+    ed.st.captions = [...keep, ...lines.map(l => ({ ...l, _k: ++ed.k }))].sort((x, y) => x.start - y.start);
+    ed.sel = { kind: "seg", i }; edDraw(); edInspector(); edDrawText(edNow()); edCommit(`Re-transcribe part ${i + 1}`);
+    toast(lines.length ? `${lines.length} caption${lines.length > 1 ? "s" : ""} for part ${i + 1}` : `No speech heard in part ${i + 1}`);
+  } catch (e) { toast(e.message); btn.disabled = false; btn.textContent = "Re-transcribe"; }
+}
 function edDragSpeed(ev, k) {
   edSelect("spd", k);
   const p = ed.st.speed[k], a0 = p.start_s, len = p.end_s - p.start_s, others = ed.st.speed.filter((x, j) => j !== k);
@@ -1140,8 +1233,9 @@ function edContext(ev) {
   ev.preventDefault(); if (!ed) return;
   const t = ev.target, inner = $("#edtl .edinner"), at = (ev.clientX - inner.getBoundingClientRect().left) / (ed.orig ? ed.spps : ed.pps);
   const pick = (kind, i) => { if (!edIsSel(kind, i)) edSelect(kind, i); };
-  const mk = t.closest("[data-mk]"), sp = t.closest("[data-spd]"), sg = t.closest("[data-seg]"), tx = t.closest("[data-txt]");
-  if (mk) pick("mk", +mk.dataset.mk); else if (sp) pick("spd", +sp.dataset.spd); else if (sg) pick("seg", +sg.dataset.seg); else if (tx) pick("txt", +tx.dataset.txt);
+  const mk = t.closest("[data-mk]"), sp = t.closest("[data-spd]"), sg = t.closest("[data-seg]"), tx = t.closest("[data-txt]") || t.closest("[data-cap]") || t.closest("[data-nar]");
+  if (tx?.dataset.cap) pick("cap", +tx.dataset.cap); else if (tx?.dataset.nar) pick("nar", +tx.dataset.nar);
+  else if (mk) pick("mk", +mk.dataset.mk); else if (sp) pick("spd", +sp.dataset.spd); else if (sg) pick("seg", +sg.dataset.seg); else if (tx) pick("txt", +tx.dataset.txt);
   else if (t.closest(".edblk.mus")) edSelect("music", 0); else if (!ed.orig) edSelect(null);
   edMenu(ev.clientX, ev.clientY, edMenuItems(mk || sp || sg || tx ? null : at));
 }
@@ -1172,8 +1266,11 @@ function edMenuItems(at) {
     { label: "Loop this text", fn: () => { ed.loop = null; edLoopToggle(); } }, "-", { label: "Delete text", kbd: "Del", fn: edDelete }];
   if (x?.kind === "spd") return [...[0.25, 0.5, 0.75, 1.5, 2].map(f => ({ label: `Make it ${f}×`, fn: () => edSetFactor(x.i, f) })), "-", { label: "Delete speed change", kbd: "Del", fn: edDelete }];
   if (x?.kind === "mk") return [{ label: "Go to", fn: () => edJump(edSrcToOut(s.markers[x.i].src_s)) }, { label: "Delete marker", kbd: "Del", fn: edDelete }];
+  if (x?.kind === "cap") return [{ label: "Edit caption", fn: edCapFocus }, { label: "Fix a name everywhere…", fn: edFixNames }, { label: "Go to", fn: () => edJump(s.captions[x.i].start) }, "-", { label: "Delete caption", kbd: "Del", fn: edDelete }];
+  if (x?.kind === "nar") return [{ label: "Edit what the caption shows", fn: edCapFocus }, { label: "Fix a name everywhere…", fn: edFixNames }, { label: "Go to", fn: () => edJump(s.narration[x.i].start) }];
   if (x?.kind === "music") return [{ label: "Change the song on the Shorts page", fn: () => toast("Use Change under this Short on the Shorts page") }];
   return [{ label: "Add a marker here", kbd: "B", fn: () => edAddMarker(at) }, { label: "Add text here", fn: () => { if (at != null) edGoto(at); setTimeout(edAddText, 60); } },
+    { label: "Add a caption here", fn: () => { if (at != null) edGoto(at); setTimeout(edAddCaption, 60); } },
     { label: ed.loop ? "Stop looping" : "Loop the whole Short", fn: () => { ed.sel = null; edLoopToggle(); } },
     { label: "Fit the Short in view", kbd: "Z", fn: edFitZoom }, { label: ed.snap ? "Turn snapping off" : "Turn snapping on", fn: edSnapToggle }];
 }
@@ -1263,6 +1360,19 @@ function edInspector() {
       <div class="row" style="margin-top:10px"><button class="primary" onclick="edAddPick()">＋ Add to Short</button>
         <button onclick="$('#edvid').currentTime=ed.pick[0];$('#edvid').play()">▶ Play it</button><div class="grow"></div>
         <button onclick="edSetMarks(null,null);ed.sel=null;edDraw();edInspector()">Clear marks</button></div>`;
+  } else if (ed.sel?.kind === "cap" && s.captions[ed.sel.i]) {
+    const c = s.captions[ed.sel.i], i = ed.sel.i;
+    html = `<h2>Caption · ${(c.end - c.start).toFixed(1)} s</h2><div class="small muted">A line said in the game, shown at the bottom.</div>
+      <div class="edrow"><label>Speaker</label><input type="text" style="flex:1" aria-label="Speaker" value="${esc(c.speaker)}" placeholder="Who says it (optional)" oninput="ed.st.captions[${i}].speaker=this.value;ed.pending='Edit caption speaker';edDraw();edDrawText(edNow())"></div>
+      <textarea id="edcaptext" rows="3" style="width:100%" aria-label="Caption text" oninput="ed.st.captions[${i}].text=this.value;ed.pending='Edit caption';edDraw();edDrawText(edNow())">${esc(c.text)}</textarea>
+      <div class="edrow"><label>Shows</label><input type="number" step="0.1" aria-label="Starts at" value="${c.start.toFixed(1)}" onchange="edSetCapTime(${i},'start',this.value)"> to <input type="number" step="0.1" aria-label="Ends at" value="${c.end.toFixed(1)}" onchange="edSetCapTime(${i},'end',this.value)"> s</div>
+      <div class="small faint">Drag its edges on the Captions track to retime it, or its middle to move it.</div>
+      <div class="row" style="margin-top:10px"><button onclick="edJump(${c.start})">Go to</button><button onclick="edFixNames()">Aa Fix a name everywhere</button><div class="grow"></div><button onclick="edDelete()">${ic("trash")} Delete</button></div>`;
+  } else if (ed.sel?.kind === "nar" && s.narration[ed.sel.i]) {
+    const n = s.narration[ed.sel.i], k = ed.sel.i;
+    html = `<h2>Narration caption</h2><div class="small muted">What's shown while the narrator says this line (${n.start.toFixed(1)}–${n.end.toFixed(1)} s). Its timing follows the voice; changing the text here doesn't change what's said.</div>
+      <textarea id="edcaptext" rows="3" style="width:100%;margin-top:8px" aria-label="Narration caption" oninput="ed.st.narration[${k}].text=this.value;ed.pending='Edit narration caption';edDraw();edDrawText(edNow())">${esc(n.text)}</textarea>
+      <div class="row" style="margin-top:10px"><button onclick="edJump(${n.start})">Go to</button><button onclick="edFixNames()">Aa Fix a name everywhere</button></div>`;
   } else if (ed.sel?.kind === "music" && ed.audio?.music) {
     const m = ed.audio.music, kind = { ai: "AI music", score: "SPHURA score", track: "Your track" }[m.kind];
     html = `<h2>Music</h2><div><b>${esc(m.name)}</b></div>
@@ -1288,6 +1398,9 @@ function edInspector() {
           oninput="edSetAudio(${i},{gain_db:+this.value},true)" onchange="edDraw()"><span class="small" id="edvol">${au.gain_db > 0 ? "+" : ""}${au.gain_db} dB</span>
           <button onclick="edSetAudio(${i},{gain_db:0})" ${au.gain_db ? "" : "disabled title='Already at the original volume'"}>Reset</button></div>
         <div class="small faint">${ed.live ? "Live playback goes up to the original volume; louder shows after Update preview." : "Heard after Update preview."}</div></div>
+      ${edFramingBox(i)}
+      <div class="sect"><h2>Captions</h2><div class="row"><button onclick="edRetranscribe(${i},this)" ${ed.dirtyCuts ? "disabled title='Update the preview first, so the captions line up with the new cut'" : ""}>Re-transcribe</button>
+        <span class="small muted grow">Hears this part's speech again and replaces its captions (names fixed from your dictionary). Undo brings the old ones back.</span></div></div>
       <div class="sect"><h2>Speed</h2>${ed.dirtyCuts ? `<div class="small muted">Update the preview first: speed is re-planned for your new cut, then you can change it.</div>`
         : `<div class="row" id="edpartspeed" role="group" aria-label="Speed of this part">${ED_SPEEDS.map(v => `<button class="${f === v ? "primary" : ""}" onclick="edPartSpeed(${i},${v})">${v}×</button>`).join("")}</div>
         <div class="small faint" style="margin-top:4px">${f == null ? "Mixed: SPHURA ramps the speed inside this part. Pick one to use a single speed, or click a badge on the timeline to change one piece." : "Applies to the whole part. Speed badges on the video track show each change."}</div>`}</div>
@@ -1321,6 +1434,12 @@ function edInspector() {
       <li><b>Right-click</b> anything for its actions; <kbd>?</kbd> lists every shortcut.</li>
       <li><kbd>Space</kbd> plays and pauses. Changes show after <b>Update preview</b>.</li></ol></details>
       ${s.markers.length ? `<div class="small muted" style="margin-top:8px">${s.markers.length} marker${s.markers.length > 1 ? "s" : ""}${s.markers.some(m => edSrcToOut(m.src_s) == null) ? ", some at moments that aren't in the Short now" : ""}.</div>` : ""}`;
+  html += `<div class="sect"><h2>Captions</h2>
+    <div class="edrow"><label>Look</label><select aria-label="Caption look" onchange="edCapStyle(this.value)">${Object.entries(s.caption_styles || { classic: "Classic" }).map(([k, l]) => `<option value="${k}" ${k === s.caption_style ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></div>
+    <div class="small muted">${s.captions.length} dialogue caption${s.captions.length === 1 ? "" : "s"}${s.narration.length ? `, ${s.narration.length} narration` : ""}.</div>
+    <div class="row" style="margin-top:6px"><button onclick="edAddCaption()">＋ Caption at playhead</button><button onclick="edFixNames()">Aa Fix a name everywhere</button></div></div>`;
+  html += `<div class="sect"><h2>Export</h2><div class="edrow"><label>Quality</label><select aria-label="Export quality" onchange="ed.st.export_preset=this.value;ed.pending='Change export quality'">
+    ${[["1080p60", "1080p, up to 60 fps (best)"], ["1080p30", "1080p, 30 fps (smaller file)"], ["720p", "720p, 30 fps (fastest)"]].map(([k, l]) => `<option value="${k}" ${k === s.export_preset ? "selected" : ""}>${l}</option>`).join("")}</select></div></div>`;
   if (s.style !== "meme") html += `<div class="sect"><h2>Layout</h2>
     <label class="small" style="display:block"><input type="checkbox" ${s.caption_bar ? "checked" : ""} onchange="ed.st.caption_bar=this.checked;ed.dirtyBar=true;ed.pending=this.checked?'Turn on caption bar':'Turn off caption bar';edInspector()"> White caption bar on top (meme-style)</label>
     ${ed.dirtyBar ? `<div class="small" style="color:var(--accent2)">Click "Update preview" to see the new layout and its caption.</div>` : ""}</div>`;
@@ -1332,6 +1451,24 @@ function edInspector() {
 }
 function edJump(t) { if (ed.orig) edMode(false); edGoto(t + 0.05); setTimeout(edTick, 60); }
 function edSetTime(i, k, v) { const o = ed.st.overlays[i]; o[k] = Math.max(0, +v); if (o.end_s <= o.start_s) o.end_s = o.start_s + 0.5; ed.pending = "Change text timing"; edDraw(); edDrawText(edNow()); }
+const ED_FRAMES = [["auto", "Auto"], ["left", "Left"], ["center", "Centre"], ["right", "Right"], ["custom", "Custom"]];
+function edFramingBox(i) {
+  const s = ed.st;
+  if (s.out_w > s.out_h) return "";
+  const f = s.seg_audio[i]?.frame || { mode: "auto" };
+  return `<div class="sect"><h2>Framing</h2>${s.layout === "fit" ? `<div class="small muted">This Short shows the whole frame over a blurred background, so there's nothing to frame.</div>` : `
+    <div class="row" role="group" aria-label="Framing of this part">${ED_FRAMES.map(([k, l]) => `<button class="${f.mode === k ? "primary" : ""}" onclick="edFrame(${i},'${k}')">${l}</button>`).join("")}</div>
+    ${f.mode === "custom" ? `<div class="edrow"><label>Position</label><input type="range" min="0" max="100" step="1" aria-label="Horizontal position" value="${Math.round((f.x ?? 0.5) * 100)}"
+      oninput="edFrame(${i},'custom',this.value/100,true);$('#edfx').textContent=this.value+'%'"><span class="small" id="edfx">${Math.round((f.x ?? 0.5) * 100)}%</span></div>` : ""}
+    <div class="small faint">${f.mode === "auto" ? "SPHURA's camera follows the characters and the action." : "The camera holds still for this part."} Shows after Update preview.</div>`}</div>`;
+}
+function edFrame(i, mode, x, typing) {
+  const a = edAudioOf(i);
+  if (mode === "auto") delete a.frame; else a.frame = mode === "custom" ? { mode, x: +(x ?? a.frame?.x ?? 0.5).toFixed(3) } : { mode };
+  ed.st.seg_audio[i] = a; ed.pending = `Framing of part ${i + 1}`;
+  edFlags(); if (!typing) edInspector();
+}
+function edSetCapTime(i, k, v) { const c = ed.st.captions[i]; c[k] = Math.max(0, +(+v).toFixed(2)); if (c.end <= c.start + 0.2) c.end = +(c.start + 0.5).toFixed(2); ed.pending = "Change caption timing"; edDraw(); edDrawText(edNow()); }
 function edSetSeg(i, j, v) { const seg = ed.st.segments[i]; seg[j] = Math.max(0, Math.min(ed.st.source_duration, +v)); if (seg[1] - seg[0] < 0.3) seg[j] = j ? seg[0] + 0.3 : seg[1] - 0.3; ed.dirtyCuts = true; ed.pending = `Trim part ${i + 1}`; edDraw(); edInspector(); if (ed.orig) $("#edvid").currentTime = seg[j]; }
 function edNudge(i, j, d) { edSetSeg(i, j, ed.st.segments[i][j] + d); }
 function edFx(k, on) { const off = new Set(ed.st.fx_off); on ? off.delete(k) : off.add(k); ed.st.fx_off = [...off]; ed.dirtyFx = true; edCommit(`${on ? "Turn on" : "Turn off"} ${FX_NAMES[k] || k}`); }
@@ -1412,12 +1549,13 @@ function edDelete() {
   const by = k => items.filter(x => x.kind === k).map(x => x.i).sort((a, b) => b - a);
   const segs = by("seg");
   if (segs.length && segs.length >= s.segments.length) return toast("A Short needs at least one part");
-  const name = items.length > 1 ? `Delete ${items.length} items` : { txt: "Delete text", seg: `Delete part ${segs[0] + 1}`, spd: "Delete speed change", mk: "Delete marker" }[items[0].kind];
+  const name = items.length > 1 ? `Delete ${items.length} items` : { txt: "Delete text", seg: `Delete part ${segs[0] + 1}`, spd: "Delete speed change", mk: "Delete marker", cap: "Delete caption" }[items[0].kind];
   if (!name) return;
   for (const i of by("txt")) s.overlays.splice(i, 1);
   for (const i of segs) { s.segments.splice(i, 1); s.seg_audio.splice(i, 1); }
   for (const i of by("spd")) s.speed.splice(i, 1);
   for (const i of by("mk")) s.markers.splice(i, 1);
+  for (const i of by("cap")) s.captions.splice(i, 1);
   if (segs.length) ed.dirtyCuts = true;
   ed.sel = null; ed.multi = []; edFlags(); edDraw(); edInspector(); edDrawText(edNow()); edCommit(name);
 }
@@ -1431,12 +1569,19 @@ async function edRender(kind, quiet) {
     const full = localStorage.getItem("sphura_preview") === "full", body = { render: kind, full };
     if (!quiet) Object.assign(body, edBody(ed.st), { base_version: ed.st.version });
     const r = await api(`/v1/clips/${ed.st.id}/editor`, { method: "PUT", body });
+    let t0 = null;
+    const eta = p => {
+      // Time left from the pace so far, once the render itself is under way
+      if (!(p > 0.04)) return ""; t0 ??= [Date.now(), p];
+      const [ts, p0] = t0, rate = (p - p0) / ((Date.now() - ts) / 1000); if (!(rate > 0) || Date.now() - ts < 3000) return "";
+      const left = Math.round((1 - p) / rate); return left < 60 ? ` · about ${Math.max(5, Math.ceil(left / 5) * 5)} s left` : ` · about ${Math.round(left / 60)} min left`;
+    };
     for (;;) {
       await new Promise(res => setTimeout(res, 1000));
       const j = await api(`/v1/jobs/${r.job_id}`);
       if (!$("#edstatus")) return;
       st.innerHTML = `<span class="spin"></span> ${j.stage === "reframe" ? "Framing the camera for the new cut (takes a while after cut changes)…"
-        : `${kind === "draft" ? "Rendering preview" : "Exporting"} ${Math.round((j.progress || 0) * 100)}%`}`;
+        : `${kind === "draft" ? "Rendering preview" : "Exporting"} ${Math.round((j.progress || 0) * 100)}%${j.stage === "render" ? eta(j.progress) : ""}`}`;
       if (j.status === "succeeded") break;
       if (j.status === "failed" || j.status === "cancelled") throw new Error(j.error || "render failed");
     }

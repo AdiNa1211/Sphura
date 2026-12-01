@@ -125,6 +125,10 @@ class EditorSave(BaseModel):
     speed: list[dict[str, Any]] | None = None  # speed pieces on the pre-speed timeline
     segment_audio: list[dict[str, Any]] | None = None  # per part: gain_db, mute
     markers: list[dict[str, Any]] | None = None  # in recording time: src_s, label
+    captions: list[dict[str, Any]] | None = None  # dialogue: start, end, speaker, text
+    narration: list[dict[str, Any]] | None = None  # narration captions shown: i, text
+    caption_style: str | None = None
+    export_preset: str | None = None  # 1080p60 | 1080p30 | 720p
 
 
 class EditorAudio(BaseModel):
@@ -816,6 +820,24 @@ def build_router(dependencies: list[Any]) -> APIRouter:
     def editor_audio(clip_id: str, body: EditorAudio, engine: Engine) -> dict[str, Any]:
         return engine.clips.editor_audio(clip_id, body.segments)
 
+    def _terms(engine: Engine, clip_id: str) -> list[dict[str, Any]]:
+        game = engine.voiceover.game_of(engine.voiceover.get(clip_id))
+        return engine.voice_intel.terms(game) if game else []
+
+    @r.post("/v1/clips/{clip_id}/captions/names", dependencies=dependencies)
+    def caption_names(clip_id: str, body: dict[str, Any], engine: Engine) -> list[dict[str, Any]]:
+        from sphura.pipeline.captions import name_fixes
+
+        texts = [str(t) for t in body.get("texts") or []][:500]
+        return name_fixes(texts, _terms(engine, clip_id))
+
+    @r.post("/v1/clips/{clip_id}/captions/retranscribe", dependencies=dependencies)
+    def caption_retranscribe(
+        clip_id: str, body: dict[str, Any], engine: Engine
+    ) -> list[dict[str, Any]]:
+        terms = _terms(engine, clip_id)
+        return engine.clips.retranscribe(clip_id, int(body.get("part", -1)), engine.whisper, terms)
+
     @r.put("/v1/clips/{clip_id}/editor", dependencies=dependencies)
     def save_editor(clip_id: str, body: EditorSave, engine: Engine) -> dict[str, Any]:
         clips = engine.clips
@@ -825,6 +847,8 @@ def build_router(dependencies: list[Any]) -> APIRouter:
             clip_id, body.segments, body.overlays, body.fx_off, body.caption_bar,
             plan=body.render != "none", base_version=body.base_version,
             speed=body.speed, segment_audio=body.segment_audio, markers=body.markers,
+            captions=body.captions, narration=body.narration, caption_style=body.caption_style,
+            export_preset=body.export_preset,
         )  # fmt: skip
         if body.render == "none":
             return {"job_id": None, "version": clip.version}

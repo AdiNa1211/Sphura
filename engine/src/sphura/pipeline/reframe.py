@@ -329,3 +329,45 @@ def crop_x_expression(keyframes: list[CropKeyframe], frame_w: int, crop_w: int) 
             continue
         expr += f"+{dx / dt:.4f}*clip(t-{a.t_s:.3f},0,{dt:.3f})"
     return expr
+
+
+FRAMES = {"left": 0.0, "center": 0.5, "right": 1.0}
+
+
+def framing_spans(clip: Clip) -> list[tuple[float, float, float]]:
+    """(start, end, crop centre) for parts framed by hand, on the render timeline."""
+    lead = sum(s.duration_s for s in clip.render_segments()) - clip.duration_s
+    out, t = [], lead
+    for i, seg in enumerate(clip.segments):
+        f = (clip.segment_audio[i] if i < len(clip.segment_audio) else {}).get("frame") or {}
+        mode = str(f.get("mode") or "auto")
+        cx = FRAMES.get(mode) if mode != "custom" else float(f.get("x", 0.5))
+        if cx is not None:
+            out.append((t, t + seg.duration_s, min(max(cx, 0.0), 1.0)))
+        t += seg.duration_s
+    return out
+
+
+def framed(keys: list[CropKeyframe], spans: list[tuple[float, float, float]]) -> list[CropKeyframe]:
+    """The planned camera path with the hand-framed parts held still, cutting cleanly at
+    their edges (parts are jump cuts already)."""
+    if not spans:
+        return keys
+    keys = keys or [CropKeyframe(0.0, 0.5, 0.5)]
+
+    def auto(t: float) -> float:
+        ts = [k.t_s for k in keys]
+        return float(np.interp(t, ts, [k.cx for k in keys]))
+
+    def inside(t: float) -> bool:
+        return any(a <= t <= b for a, b, _ in spans)
+
+    out = [k for k in keys if not inside(k.t_s)]
+    eps = 0.002
+    for a, b, cx in spans:
+        out += [CropKeyframe(a, cx, 0.5), CropKeyframe(max(a, b - eps), cx, 0.5)]
+        if a - eps > 0 and not inside(a - eps):
+            out.append(CropKeyframe(a - eps, auto(a - eps), 0.5))
+        if not inside(b + eps):
+            out.append(CropKeyframe(b + eps, auto(b + eps), 0.5))
+    return sorted(out, key=lambda k: k.t_s)

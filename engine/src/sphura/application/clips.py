@@ -29,6 +29,7 @@ from sphura.domain.models import (
 )
 from sphura.pipeline import reframe
 from sphura.pipeline.candidates import FINALE
+from sphura.pipeline.captions import CAPTION_PRESETS, apply_known, caption_preset
 from sphura.pipeline.clips import build_clip
 from sphura.pipeline.copywriter import COPY_VERSION, on_screen_text, render_txt, write_copy
 from sphura.pipeline.effects import (
@@ -392,13 +393,24 @@ class ClipService:
             self._plan(clip, peak_s, tl, wav)
         self._apply_music(clip, tracks)
 
+    def _resub(self, clip: Clip, old: dict[str, Any]) -> dict[str, Any]:
+        who = {ln["text"]: ln.get("speaker", "") for ln in old.get("lines") or []}
+        lines = subtitle_lines(clip.render_segments(), self._ctx[1], [])
+        return {"type": "subs", "lines": [
+            {**ln, "speaker": who.get(ln["text"], ln.get("speaker", "")),
+             "start": round(clip.to_output_time(ln["start"]), 2),
+             "end": round(clip.to_output_time(ln["end"]), 2)} for ln in lines]}  # fmt: skip
+
     def _plan(self, clip: Clip, peak_s: float, tl: Any, wav: WavFile | None) -> None:
         """Effects for the moment's kind, minus the ones switched off in the editor."""
         kind = classify(self._ctx[0])
         fx = plan_effects(clip, peak_s, tl, wav, kind)
         voice = [e for e in clip.effects if e["type"] == "voiceover"]  # narration stays
+        subs = next((e for e in clip.effects if e["type"] == "subs"), None)
         fx = filter_off(fx, list(clip.publish.get("fx_off") or []))
         clip.effects = _keep_user_speed(clip, fx) + voice
+        if subs is not None:  # captions you edited stay; planned ones follow the new cut
+            clip.effects.append(subs if subs.get("edited") else self._resub(clip, subs))
         clip.crop_path = []  # the teaser adds footage the camera must cover
 
     def _apply_music(self, clip: Clip, tracks: list[MusicTrack], reroll: bool = False) -> None:
@@ -726,6 +738,16 @@ class ClipService:
                       if e["type"] in SPEED_TYPES],
             "seg_audio": [_part_audio(clip, i) for i in range(len(clip.segments))],
             "markers": list(clip.publish.get("markers") or []),
+            "captions": [{"start": ln["start"], "end": ln["end"], "speaker": ln.get("speaker", ""),
+                          "text": ln["text"]} for ln in _subs(clip)],
+            "narration": [{"i": i, "start": ln["start"], "end": ln["end"],
+                           "text": str(ln.get("caption") or ln.get("text") or "")}
+                          for i, ln in enumerate(_voice_lines(clip))
+                          if not ln.get("dropped") and "start" in ln],
+            "caption_style": caption_preset(clip.caption_style),
+            "layout": clip.layout,
+            "export_preset": str(clip.publish.get("export_preset") or "1080p60"),
+            "caption_styles": {k: v[0] for k, v in CAPTION_PRESETS.items()},
         }  # fmt: skip
 
     def _draft_info(self, clip: Clip) -> tuple[Path, str | None]:
@@ -836,6 +858,10 @@ class ClipService:
         speed: list[dict[str, Any]] | None = None,
         segment_audio: list[dict[str, Any]] | None = None,
         markers: list[dict[str, Any]] | None = None,
+        captions: list[dict[str, Any]] | None = None,
+        narration: list[dict[str, Any]] | None = None,
+        caption_style: str | None = None,
+        export_preset: str | None = None,
     ) -> Clip:  # fmt: skip
         """Save a timeline edit. New cuts or effect switches re-plan the effects and
         re-sync the music; text placed by hand is kept from then on. plan=False (editor
@@ -913,9 +939,41 @@ class ClipService:
                 clip.publish["overlays_edited"] = True
         elif bar_was and not bar_now:
             clip.overlays = [o for o in clip.overlays if o.style != "bar"]
+        if export_preset in ("1080p60", "1080p30", "720p"):
+            clip.publish = {**clip.publish, "export_preset": export_preset}
+        if captions is not None or narration is not None or caption_style is not None:
+            _set_captions(clip, captions, narration, caption_style)
         clip.version += 1
         self._clips.save(clip)
         return clip
+
+    def retranscribe(self, clip_id: str, part: int, whisper: Any,
+                     terms: list[dict[str, Any]]) -> list[dict[str, Any]]:  # fmt: skip
+        """Dialogue captions for one part, heard again (game names fixed from the dictionary).
+        Times are on the Short's timeline; the editor swaps them in as one undoable step."""
+        clip = self._get(clip_id)
+        if not 0 <= part < len(clip.segments):
+            raise NotFoundError("no such part")
+        wav = self._wav(clip)
+        if wav is None:
+            raise SphuraError("The recording's audio isn't available: re-run the analysis")
+        seg = clip.segments[part]
+        pre = _teaser_len(clip) + sum(x.duration_s for x in clip.segments[:part])
+        heard = whisper.transcribe(wav.read(seg.start_s, seg.end_s), wav.sample_rate, None,
+                                   seg.start_s, lambda f: None)  # fmt: skip
+        old = _subs(clip)
+        out = []
+        for h in heard:
+            a, b = max(h.start_s, seg.start_s), min(h.end_s, seg.end_s)
+            text = apply_known(h.text.strip(), terms)
+            if b - a < 0.2 or not text:
+                continue
+            o0 = round(clip.to_output_time(pre + a - seg.start_s), 2)
+            o1 = round(clip.to_output_time(pre + b - seg.start_s), 2)
+            near = [ln for ln in old if ln["start"] < o1 and ln["end"] > o0]
+            who = next((ln["speaker"] for ln in near if ln.get("speaker")), "")
+            out.append({"start": o0, "end": o1, "speaker": who, "text": text})
+        return out
 
     @staticmethod
     def _set_speed(clip: Clip, pieces: list[dict[str, Any]]) -> bool:
@@ -1190,7 +1248,8 @@ class RenderHandler:
 
         if ctx.job.payload.get("draft"):
             preview = copy.copy(clip)
-            preview.overlays = []  # the editor shows text live on top
+            preview.overlays = []  # the editor shows text and captions live on top
+            preview.effects = _no_captions(clip.effects)
             draft = self._storage.artifact_path(clip.project_id, "drafts", f"{clip.id}.mp4")
             ctx.report("render", 0.0, clip.title)
             done = self._renderer.render(
@@ -1256,8 +1315,16 @@ def _src_at(clip: Clip, pre_s: float) -> float | None:
 
 
 def _clean_audio(a: dict[str, Any]) -> dict[str, Any]:
-    return {"gain_db": round(min(max(float(a.get("gain_db") or 0.0), -30.0), 12.0), 1),
-            "mute": bool(a.get("mute"))}  # fmt: skip
+    """Per-part settings: game audio volume and mute, plus framing (auto unless set)."""
+    gain = round(min(max(float(a.get("gain_db") or 0.0), -30.0), 12.0), 1)
+    out: dict[str, Any] = {"gain_db": gain,
+           "mute": bool(a.get("mute"))}  # fmt: skip
+    f = a.get("frame") or {}
+    if f.get("mode") in ("left", "center", "right"):
+        out["frame"] = {"mode": f["mode"]}
+    elif f.get("mode") == "custom":
+        out["frame"] = {"mode": "custom", "x": round(min(max(float(f.get("x", 0.5)), 0.0), 1.0), 3)}
+    return out
 
 
 def _part_audio(clip: Clip, i: int) -> dict[str, Any]:
@@ -1337,7 +1404,59 @@ def draft_key(clip: Clip) -> str:
     keep = ("segments", "effects", "audio", "crop_path", "layout", "style", "aspect")
     pub = {k: clip.publish.get(k) for k in ("caption_bar", "fx_off", "replan_pending")}
     sel = {k: d.get(k) for k in keep}
+    sel["effects"] = _no_captions(clip.effects)  # captions are drawn live too
+    sel["v"] = 2  # drafts before this burned the captions in
     if "segment_audio" in d:  # only when set, so older drafts stay fresh
         sel["segment_audio"] = d["segment_audio"]
     blob = json.dumps([sel, pub], sort_keys=True, default=str)
     return hashlib.sha1(blob.encode()).hexdigest()[:16]
+
+
+def _no_captions(effects: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    out = []
+    for e in effects:
+        if e["type"] == "subs":
+            continue
+        if e["type"] == "voiceover":
+            lines = [{k: v for k, v in ln.items() if k != "caption"} for ln in e["lines"]]
+            e = {**e, "captions": False, "lines": lines}
+        out.append(e)
+    return out
+
+
+def _subs(clip: Clip) -> list[dict[str, Any]]:
+    e = next((e for e in clip.effects if e["type"] == "subs"), None)
+    return list(e["lines"]) if e else []
+
+
+def _voice_lines(clip: Clip) -> list[dict[str, Any]]:
+    e = next((e for e in clip.effects if e["type"] == "voiceover"), None)
+    return list(e["lines"]) if e else []
+
+
+def _set_captions(clip: Clip, captions: list[dict[str, Any]] | None,
+                  narration: list[dict[str, Any]] | None, style: str | None) -> None:  # fmt: skip
+    """Captions edited in the editor: dialogue lines replace the planned ones (and are kept
+    from then on); narration captions change only what's shown, not what's said."""
+    if style is not None:
+        clip.caption_style = caption_preset(style)
+    if captions is not None:
+        total = clip.output_duration_s
+        lines: list[dict[str, Any]] = [{"start": round(max(0.0, float(c["start"])), 2),
+                  "end": round(min(total, float(c["end"])), 2),
+                  "speaker": str(c.get("speaker") or "").strip()[:40],
+                  "text": str(c.get("text") or "").strip()[:300]}
+                 for c in captions[:300] if str(c.get("text") or "").strip()]  # fmt: skip
+        lines = sorted((ln for ln in lines if float(ln["end"]) - float(ln["start"]) >= 0.2),
+                       key=lambda ln: float(ln["start"]))  # fmt: skip
+        if lines != _subs(clip):
+            clip.effects = [e for e in clip.effects if e["type"] != "subs"]
+            clip.effects.append({"type": "subs", "lines": lines, "edited": True})
+    if narration:
+        vo = next((e for e in clip.effects if e["type"] == "voiceover"), None)
+        if vo:
+            shown = {int(n["i"]): str(n.get("text") or "").strip()[:300] for n in narration
+                     if isinstance(n.get("i"), int)}  # fmt: skip
+            for i, ln in enumerate(vo["lines"]):
+                if shown.get(i):
+                    ln["caption"] = shown[i]

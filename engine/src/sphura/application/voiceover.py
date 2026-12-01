@@ -75,9 +75,16 @@ class VoiceoverService:
                 }
                 for k, v in VOICES.items()
             ],
-            "default": "qwen_gamer" if engines["qwen"]["ready"] else DEFAULT_VOICE,
+            "default": self._default_voice(engines),
             "ai": self._llm.info.name if self._llm else None,
         }
+
+    def _default_voice(self, engines: dict[str, Any]) -> str:
+        """The voice picked from the benchmark, when it's installed; else the built-in choice."""
+        chosen = self._intel.settings().get("default_voice") if self._intel else ""
+        if chosen in VOICES and engines[VOICES[chosen][4]]["ready"]:
+            return str(chosen)
+        return "qwen_gamer" if engines["qwen"]["ready"] else DEFAULT_VOICE
 
     def install(self, engine: str) -> dict[str, Any]:
         if engine not in self._engines:

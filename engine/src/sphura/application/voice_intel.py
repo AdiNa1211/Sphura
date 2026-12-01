@@ -37,6 +37,7 @@ DEFAULTS: dict[str, Any] = {
     # Qwen: every mood cloned from the personality's one voice. Off: a designed voice per
     # mood (stronger moods, but each mood can sound like a different person)
     "one_voice": True,
+    "default_voice": "",  # set from the benchmark; empty: the built-in choice
     "enhance": "light",  # off | light | standard: levelling, compression, loudness
     "verify_pronunciation": True,  # listen back with speech recognition after generating
     "qc": {},  # thresholds for the consistency report (see voice_audio.QC_DEFAULTS)
@@ -127,6 +128,12 @@ class VoiceIntelService:
                 v = round(min(max(float(v), lo), hi), 2)
             elif isinstance(DEFAULTS[k], bool):
                 v = bool(v)
+            elif k == "default_voice":
+                from sphura.infrastructure.ai.voice import VOICES
+
+                if v and v not in VOICES:
+                    raise SphuraError("unknown voice")
+                v = str(v or "")
             elif k == "qc":
                 from sphura.pipeline.voice_audio import QC_DEFAULTS
 

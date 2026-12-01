@@ -262,6 +262,21 @@
   .outline sup { color: var(--accent); cursor: help; }
   .srcs { display: flex; flex-direction: column; gap: 8px; font-size: var(--fs-sm); }
   .src { background: var(--panel2); border-radius: var(--r-sm); padding: 8px 10px; }
+  .lsstyles { display: flex; flex-direction: column; gap: 6px; max-height: 50vh; overflow: auto; }
+  .lsstyle { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r-sm); cursor: pointer; }
+  .lsstyle:has(input:checked) { border-color: var(--accent); background: var(--accent-bg); }
+  .lstitle { font-size: 18px; font-weight: 600; width: 100%; background: transparent; border: 1px solid transparent; }
+  .lstitle:hover, .lstitle:focus { border-color: var(--line2); }
+  .lslines { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+  .lsline { background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--c); border-radius: var(--r-sm); padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
+  .lsline.flag { background: var(--panel2); }
+  .lsck { font-size: var(--fs-sm); color: var(--c); }
+  .lskind { width: auto; padding: 2px 6px; font-size: var(--fs-sm); }
+  .lstext { width: 100%; resize: vertical; font-size: 14px; line-height: 1.45; }
+  .lssel { width: auto; max-width: 130px; padding: 2px 6px; font-size: var(--fs-sm); }
+  .lscite { display: inline-flex; align-items: center; background: var(--accent-bg); border-radius: var(--r-sm); padding: 0 2px 0 6px; }
+  .lscite a { color: var(--accent); text-decoration: none; }
+  .lscite button { padding: 0 5px; min-height: 0; font-size: 13px; line-height: 18px; }
   .src .badge { margin: 0 6px 0 4px; }
   .lib { border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
   .lrow { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-top: 1px solid var(--line); }
@@ -445,6 +460,29 @@
   .edhelpdlg { position: fixed; inset: 0; z-index: 1000; background: rgba(0,0,0,.55); display: grid; place-items: center; }
   .edhelpdlg .card { max-width: 560px; width: 92vw; }
   .edhelpdlg td { padding: 3px 10px 3px 0; vertical-align: top; }
+  .smtotal { font-size: 34px; font-weight: 700; letter-spacing: -.5px; line-height: 1.1; }
+  .smbar { display: flex; height: 14px; border-radius: 7px; overflow: hidden; margin-top: 14px; background: var(--track); gap: 2px; }
+  .smbar i { min-width: 3px; }
+  .smlegend { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+  .smleg { display: flex; align-items: center; gap: 6px; font-size: 12px; padding: 3px 9px; border-radius: 999px; background: var(--panel2); border: 1px solid transparent; color: var(--muted); }
+  .smleg b { color: var(--text); font-weight: 600; }
+  .smleg.on, .smcat.on { border-color: var(--accent); }
+  .smleg i, .smdot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; flex: none; }
+  .smcats { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; margin: 14px 0; }
+  .smcat { text-align: left; cursor: pointer; margin: 0; font: inherit; color: inherit; }
+  .smcat:hover { border-color: var(--faint); }
+  .smroots { margin: 6px 0 0; padding-left: 18px; word-break: break-all; }
+  .smtable td { vertical-align: top; }
+  .smname { font-weight: 500; max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .smpath { max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .askdlg { position: fixed; inset: 0; z-index: 1001; background: rgba(0,0,0,.55); display: grid; place-items: center; animation: askfade .12s ease-out; }
+  .askdlg .card { width: min(460px, 92vw); padding: 20px 22px 18px; box-shadow: 0 12px 40px rgba(0,0,0,.5); }
+  .askdlg h2 { margin: 0 0 8px; font-size: 17px; }
+  .askdlg .askbody { color: var(--muted); font-size: 14px; line-height: 1.5; }
+  .askdlg .askbody ul { margin: 8px 0 0; padding-left: 18px; }
+  .askdlg .row { justify-content: flex-end; gap: 8px; margin-top: 18px; }
+  .askdlg button.danger { background: var(--bad); border-color: var(--bad); color: #fff; }
+  @keyframes askfade { from { opacity: 0; } }
   @media (max-width: 1100px) { .edgrid { grid-template-columns: 1fr; } }
   .vo-line { display: grid; grid-template-columns: 86px 1fr auto; gap: 8px; align-items: start; margin: 6px 0; }
   .vo-line textarea { width: 100%; min-height: 40px; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; resize: vertical; }
@@ -481,6 +519,7 @@
     <div class="nav" data-nav="voice" tabindex="0" onclick="showVoice()" title="Pronunciation, voice personality and delivery for every voice-over"><svg class="ic"><use href="#i-wave"/></svg> Voice Intelligence</div>
     <div class="nav" data-nav="music" tabindex="0" onclick="showMusic()" title="Your tracks and AI music for Shorts"><svg class="ic"><use href="#i-music"/></svg> Music</div>
     <div class="nav" data-nav="intel" tabindex="0" onclick="showIntel()" title="What makes gaming Shorts get views, from public YouTube data"><svg class="ic"><use href="#i-trend"/></svg> Shorts research</div>
+    <div class="nav" data-nav="storage" tabindex="0" onclick="showStorage()" title="How much space SPHURA uses and what it's for"><svg class="ic"><use href="#i-folder"/></svg> Storage</div>
     <div class="pills" id="pills"></div>
     <div class="themes" id="themes" title="Theme"></div>
   </aside>
@@ -489,6 +528,8 @@
 <div class="toast" id="toast"></div>
 
 <script src="/editor.js"></script>
+<script src="/storage.js"></script>
+<script src="/lore_script.js"></script>
 <script>
 const $ = (s, el = document) => el.querySelector(s);
 const STAGES = [
@@ -1490,7 +1531,7 @@ async function showReels() {
 }
 async function rlNew() { try { const r = await api("/v1/reels", { method: "POST", body: {} }); openReel(r.id, 1); } catch (e) { toast(e.message); } }
 async function rlDelete(id, list) {
-  if (!confirm("Delete this highlight reel? Uploaded copies of videos are removed too; your original files and any exported video stay.")) return;
+  if (!await askBox({ title: "Delete this highlight reel?", ok: "Delete reel", danger: true, body: "Uploaded copies of videos are removed too. Your original files and any exported video stay." })) return;
   try { await api(`/v1/reels/${id}`, { method: "DELETE" }); toast("Deleted"); showReels(); } catch (e) { toast(e.message); }
 }
 
@@ -1902,12 +1943,13 @@ async function voPreview(btn, fresh) {
   const direction = { mood: line.querySelector(".vmood")?.value || "neutral", pace: line.dataset.pace || "normal" };
   const voice = root.querySelector("select").value || VO.status.default;
   const text = line.querySelector("textarea").value.trim(); if (!text) return;
+  const ticket = soloTicket();
   btn.disabled = true; const label = btn.innerHTML; btn.innerHTML = `<span class="spin"></span>`;
   const slow = setTimeout(() => toast(voEngineOf(voice) === "qwen" ? "Getting the natural voice ready… the first time takes a few minutes" : "Getting the voice ready…"), 4000);
   try {
     const r = await fetch("/v1/voice/preview", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ voice, text, game: voGame(), direction, take: fresh ? Date.now() % 100000 : null }) });
     if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
-    new Audio(URL.createObjectURL(await r.blob())).play();
+    soloPlay(URL.createObjectURL(await r.blob()), ticket);
   } catch (e) { toast(e.message); } finally { clearTimeout(slow); btn.disabled = false; btn.innerHTML = label; }
 }
 async function toggleVoice(id) {
@@ -2177,13 +2219,14 @@ async function loreLoad() {
     [LS.ov, LS.lib] = await Promise.all([api("/v1/lore"), api("/v1/lore/library")]);
     if (!LS.ov.games.some(g => g.key === LS.game)) LS.game = LS.ov.games[0]?.key || "";
     LS.ideas = LS.game ? await api(`/v1/lore/${LS.game}/ideas`) : null;
+    await lsLoad();
   } catch (e) {
     $("#main").innerHTML = `<div class="empty"><b>Lore Studio couldn't load</b><span class="err">${esc(e.message)}</span><div class="row"><button onclick="loreLoad()">${ic("refresh")} Try again</button></div></div>`;
     return;
   }
   if (!$("#lorebody")) loreShell(); else loreHead();
   loreBody();
-  const busy = LS.lib.some(v => ["queued", "indexing"].includes(v.status)) || LS.ideas?.run?.status === "running";
+  const busy = LS.lib.some(v => ["queued", "indexing"].includes(v.status)) || LS.ideas?.run?.status === "running" || lsBusy();
   if (busy && location.hash === "#lore") LS.timer = setTimeout(loreLoad, 2500);
 }
 function loreShell() {
@@ -2201,7 +2244,7 @@ function loreHead() {
   $("#lorewarn").innerHTML = LS.ov.ai ? `<div class="card row small"><span class="grow" style="color:var(--accent2)">${esc(LS.ov.ai)}</span></div>` : "";
   const vids = loreVideos(), ix = vids.filter(v => v.status === "indexed").length;
   const tab = (k, label, n) => `<div class="tab ${LS.tab === k ? "active" : ""}" tabindex="0" onclick="loreTab('${k}')">${label}<span class="n">${n ?? ""}</span></div>`;
-  $("#loretabs").innerHTML = tab("ideas", "Story ideas", LS.ideas?.ideas.length || "") + tab("footage", "Footage", vids.length ? `${ix}/${vids.length}` : "")
+  $("#loretabs").innerHTML = tab("ideas", "Story ideas", LS.ideas?.ideas.length || "") + tab("scripts", "Scripts", LS.scripts?.length || "") + tab("footage", "Footage", vids.length ? `${ix}/${vids.length}` : "")
     + tab("sources", "Sources", LS.ideas?.sources.passages || "");
 }
 function loreGame(k) { LS.game = k; localStorage.setItem("sphura_lore_game", k); LS.sel = null; LS.open = null; loreLoad(); }
@@ -2216,6 +2259,7 @@ function loreBody() {
   }
   if (LS.tab === "footage") return loreFootage(el);
   if (LS.tab === "sources") return loreSources(el);
+  if (LS.tab === "scripts") return lsBody(el);
   loreIdeas(el);
 }
 
@@ -2284,7 +2328,8 @@ function loreCard(i) {
     <div class="row small muted" style="gap:10px">
       <span>${i.beats.length} beats · ${i.passages.length} source${i.passages.length === 1 ? "" : "s"}${Object.keys(kinds).length ? ` (${Object.entries(kinds).map(([k, n]) => `${n} ${(LORE_KIND[k] || k).toLowerCase()}`).join(", ")})` : ""}</span>
       ${i.appeal?.n ? `<span title="From public YouTube Shorts of this game. Shows interest, can't promise views.">· ${esc(i.appeal.basis)}</span>` : ""}
-      <span class="grow"></span><button class="ghost small" onclick="LS.open=LS.open==='${i.id}'?null:'${i.id}';loreBody()">${open ? "Hide" : "Story & sources"}</button></div>
+      <span class="grow"></span><button class="ghost small" onclick="LS.open=LS.open==='${i.id}'?null:'${i.id}';loreBody()">${open ? "Hide" : "Story & sources"}</button>
+      <button class="small primary" onclick="lsNew('${i.id}')">${ic("edit")} ${lsFor(i.id) ? "Open script" : "Write script"}</button></div>
     ${open ? loreOutline(i) : ""}
   </div>`;
 }
@@ -2503,14 +2548,24 @@ async function viVerify(id) { try { await api(`/v1/voice/intel/${VI.game}/terms/
 async function viDelete(id, name) {
   try { await api(`/v1/voice/intel/${VI.game}/terms/${id}`, { method: "DELETE" }); toast(`Removed ${name}`); VI.game_data = await api(`/v1/voice/intel/${VI.game}`); viRender(); } catch (e) { toast(e.message); }
 }
+// One voice preview at a time: a new tap stops what's playing, and a slower earlier
+// request that finishes later is dropped
+const SOLO = { n: 0, a: null };
+function soloTicket() { SOLO.a?.pause(); return ++SOLO.n; }
+function soloPlay(src, ticket) {
+  if (ticket !== SOLO.n) return null;
+  SOLO.a?.pause(); SOLO.a = new Audio(src);
+  SOLO.a.play().catch(e => toast(e.message)); return SOLO.a;
+}
 function viVoice() { return localStorage.getItem("cf_voice") || VO.status?.default || "en_michael"; }
 async function viPlay(btn, body) {
+  const ticket = soloTicket();
   const label = btn.innerHTML; btn.disabled = true; btn.innerHTML = `<span class="spin"></span>`;
   const slow = setTimeout(() => toast(voEngineOf(body.voice) === "qwen" ? "Getting the natural voice ready… a new mood or personality is designed once and takes a minute" : "Getting the voice ready…"), 4000);
   try {
     const r = await fetch("/v1/voice/preview", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
-    const a = new Audio(URL.createObjectURL(await r.blob())); await a.play(); return a;
+    return soloPlay(URL.createObjectURL(await r.blob()), ticket);
   } catch (e) { toast(e.message); } finally { clearTimeout(slow); btn.disabled = false; btn.innerHTML = label; }
 }
 function viSay(btn, name, respell) {
@@ -2619,15 +2674,16 @@ async function vbShow() {
   clearTimeout(VI.bt);
   const el = $("#vibody"); if (!el) return;
   if (!VI.bench) el.innerHTML = `<span class="spin"></span>`;
-  try { VI.bench = await api("/v1/voice/bench"); } catch (e) { el.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
+  try { VI.bench = await api("/v1/voice/bench"); await voStatus().catch(() => null); } catch (e) { el.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
   const B = VI.bench, runs = B.runs;
   const run = runs.find(r => r.id === VI.brun) || runs[0];
   VI.bsel = VI.bsel || Object.keys(B.engines).filter(k => B.engines[k].ready);
   el.innerHTML = `<div class="card"><h2>Compare voices</h2>
       <div class="small muted" style="margin-bottom:10px">Says the same ${B.scenes.length} scenes (emotional, boss fight, intro, lore, suspense, funny, action) with each engine, then measures them. Rate each sample while you listen: measurements can't tell you which sounds more natural. Everything runs on this PC, so there's no per-use cost.</div>
       <div class="row">${Object.entries(B.engines).map(([k, e]) => `<label class="small" style="display:flex;gap:6px;align-items:center;margin-right:12px;${e.ready ? "" : "opacity:.5"}"><input type="checkbox" ${VI.bsel.includes(k) ? "checked" : ""} ${e.ready ? "" : "disabled"} onchange="VI.bsel=[...document.querySelectorAll('.vbeng:checked')].map(x=>x.value)" class="vbeng" value="${k}">${esc(e.label)}${e.ready ? "" : " (not installed)"}</label>`).join("")}
-        <span class="grow"></span>${runs.length > 1 ? `<select style="width:auto" onchange="VI.brun=this.value;vbShow()">${runs.map(r => `<option value="${r.id}" ${r.id === run?.id ? "selected" : ""}>${new Date(r.started_at).toLocaleString()} · ${r.engines.length} engine${r.engines.length > 1 ? "s" : ""}</option>`).join("")}</select>` : ""}
-        <button class="primary" onclick="vbStart(this)" ${run?.status === "running" ? "disabled" : ""}>${ic("play")} Run benchmark</button></div>
+        <span class="grow"></span>${runs.length > 1 ? `<select style="width:auto" onchange="VI.brun=this.value;vbShow()">${runs.map(r => `<option value="${r.id}" ${r.id === run?.id ? "selected" : ""}>${new Date(r.started_at).toLocaleString()}${r.kind === "stress" ? " · stress test" : ""} · ${r.engines.length} engine${r.engines.length > 1 ? "s" : ""}</option>`).join("")}</select>` : ""}
+        <button class="primary" onclick="vbStart(this)" ${run?.status === "running" ? "disabled" : ""}>${ic("play")} Run benchmark</button>
+        <button onclick="vbStress(this)" ${run?.status === "running" ? "disabled" : ""} title="Looks for flaws in Qwen's two ways of speaking: the same line 5 times, a 10-line voice-over said twice, word accuracy, names and a long line. About an hour of GPU time.">Stress test</button></div>
       <div class="small faint" style="margin-top:6px">Qwen takes several minutes the first time (loading and designing the voices).</div></div>
     ${run ? vbRun(run, B) : `<div class="empty">No benchmark yet.</div>`}`;
   if (run?.status === "running" && VI.tab === "bench" && location.hash === "#voice") VI.bt = setTimeout(vbShow, 2000);
@@ -2636,24 +2692,94 @@ function vbRun(run, B) {
   const label = k => B.engines[k]?.label || k, sum = run.summary || {}, notes = run.notes || {};
   if (run.status === "running") return `<div class="card"><span class="spin"></span> ${esc(run.step)} · ${Math.round(run.progress * 100)}%<div class="conf" style="margin-top:8px"><i style="width:240px;--w:${Math.round(run.progress * 100)}%;--c:var(--accent)"></i></div></div>`;
   if (run.status === "failed") return `<div class="card err">Benchmark failed: ${esc(run.error)}</div>`;
+  if (run.kind === "stress") return vbStressReport(run, B);
   const engs = run.engines, scenes = B.scenes.filter(s => run.samples.some(x => x.scene === s.id));
   return `<div class="card"><h2>Results</h2><table class="vqtable"><tr><th>Engine</th>${VB_COLS.map(([k, l]) => `<th title="${esc(notes[k] || "")}">${l}</th>`).join("")}<th title="${esc(notes.rating || "")}">Your rating</th></tr>
       ${engs.map(e => { const s = sum[e] || {}; return `<tr><td><b>${esc(label(e))}</b></td>${VB_COLS.map(([k, , f]) => `<td>${s[k] == null ? `<span class="faint">—</span>` : f(s[k])}</td>`).join("")}<td>${s.rating == null ? `<span class="faint">not rated</span>` : `${s.rating} / 5 <span class="faint small">(${s.rated})</span>`}</td></tr>`; }).join("")}</table>
       <div class="small faint" style="margin-top:8px">Measured columns come from the audio; hover a heading for what it means. “Names heard right” is a lower bound, because recognition also mishears correct fictional names.</div></div>
+    ${vbBest(run, B)}
     <div class="card"><h2>Listen and rate</h2><table class="vqtable vbgrid"><tr><th>Scene</th>${engs.map(e => `<th>${esc(label(e))}</th>`).join("")}</tr>
       ${scenes.map(sc => `<tr><td><b>${esc(sc.kind)}</b><div class="small faint" style="white-space:normal;max-width:280px">${esc(sc.text.replace(/\[[^\]]*\]\s*/g, "").slice(0, 110))}</div></td>${engs.map(e => { const x = run.samples.find(s => s.engine === e && s.scene === sc.id); return `<td>${x ? `<button class="ghost icon" data-tip="Listen" onclick="vbPlay('${run.id}','${x.file}')">${ic("play")}</button>
         <select style="width:auto" onchange="vbRate('${run.id}','${x.file}',this.value)"><option value="">Rate</option>${[1, 2, 3, 4, 5].map(n => `<option ${x.rating === n ? "selected" : ""}>${n}</option>`).join("")}</select>
         <div class="small faint">${x.latency_s}s · ${x.lufs} LUFS${x.clipping ? ` · <span style="color:var(--bad)">clips</span>` : ""}${x.names?.length ? ` · names ${x.names.filter(n => n.status === "ok").length}/${x.names.length}` : ""}</div>` : `<span class="faint">—</span>`}</td>`; }).join("")}</tr>`).join("")}</table></div>`;
+}
+function vbBest(run, B) {
+  // Highest average rating wins (ties: more clips rated); only engines voice-overs can use
+  const sum = run.summary || {}, rated = run.engines.filter(e => sum[e]?.rating != null);
+  if (!rated.length) return `<div class="card small muted">Rate some clips below: the engine with the best average can become your default voice.</div>`;
+  rated.sort((a, b) => sum[b].rating - sum[a].rating || sum[b].rated - sum[a].rated);
+  const lab = k => esc(B.engines[k]?.label || k), avg = k => `${sum[k].rating} from ${sum[k].rated} rating${sum[k].rated > 1 ? "s" : ""}`;
+  const top = rated[0], pick = rated.find(k => k !== "qwen_design"), cur = VO.status?.default;
+  // VoiceDesign makes a new voice each time, so it can't narrate; offer the best one that can
+  const note = top === "qwen_design" ? `<div class="small muted" style="margin-bottom:8px"><b>${lab(top)}</b> has your best average (${avg(top)}), but it can only be compared here: it creates a new voice each time, so a voice-over would change voices between lines.</div>` : "";
+  if (!pick) return `<div class="card small">${note}Rate a Kokoro or Qwen Base clone sample to choose a default voice.</div>`;
+  const voice = B.engines[pick]?.voice;
+  return `<div class="card small">${note}<div class="row"><span><b>${lab(pick)}</b> is your best-rated voice for voice-overs: ${avg(pick)}.</span><span class="grow"></span>
+    ${cur === voice ? `<span style="color:var(--good)">${ic("check")} It's your default voice</span>` : `<button class="primary" onclick="vbDefault(this,'${voice}')">Make it my default voice</button>`}</div></div>`;
+}
+async function vbDefault(btn, voice) {
+  btn.disabled = true;
+  try {
+    await api("/v1/voice/intel/settings", { method: "PUT", body: { default_voice: voice } });
+    localStorage.setItem("cf_voice", voice); await voStatus(true).catch(() => null);
+    toast("Default voice changed: new voice-overs use it"); vbShow();
+  } catch (e) { toast(e.message); btn.disabled = false; }
 }
 async function vbStart(btn) {
   if (!VI.bsel?.length) { toast("Pick at least one installed engine"); return; }
   btn.disabled = true;
   try { const r = await api("/v1/voice/bench", { method: "POST", body: { engines: VI.bsel } }); VI.brun = r.id; vbShow(); } catch (e) { toast(e.message); btn.disabled = false; }
 }
-function vbPlay(run, file) { new Audio(`/v1/voice/bench/${run}/${encodeURIComponent(file)}`).play().catch(e => toast(e.message)); }
+// In-app confirmation (the browser's own confirm box doesn't match SPHURA). Resolves true/false
+function askBox({ title, body, ok = "OK", cancel = "Cancel", danger = false }) {
+  return new Promise(done => {
+    const back = document.activeElement, d = document.createElement("div");
+    d.className = "askdlg"; d.setAttribute("role", "dialog"); d.setAttribute("aria-modal", "true"); d.setAttribute("aria-labelledby", "asktitle");
+    d.innerHTML = `<div class="card"><h2 id="asktitle">${esc(title)}</h2><div class="askbody">${body}</div>
+      <div class="row"><button class="ghost" data-a="0">${esc(cancel)}</button><button class="${danger ? "danger" : "primary"}" data-a="1">${esc(ok)}</button></div></div>`;
+    const close = v => { d.remove(); back?.focus?.(); done(v); };
+    d.onclick = e => { const b = e.target.closest("button[data-a]"); if (b) close(b.dataset.a === "1"); else if (e.target === d) close(false); };
+    d.onkeydown = e => {
+      if (e.key === "Escape") { e.preventDefault(); close(false); }
+      if (e.key === "Tab") { const bs = [...d.querySelectorAll("button")], i = bs.indexOf(document.activeElement); e.preventDefault(); bs[(i + (e.shiftKey ? -1 : 1) + bs.length) % bs.length].focus(); }
+      e.stopPropagation();
+    };
+    document.body.appendChild(d); d.querySelector('button[data-a="1"]').focus();
+  });
+}
+async function vbStress(btn) {
+  if (!await askBox({ title: "Run the stress test?", ok: "Start the test", body: `It generates 29 clips with each Qwen engine and checks them for flaws.
+    <ul><li>Takes about <b>an hour</b> of GPU time</li><li>Avoid gaming or rendering while it runs</li><li>You can keep using SPHURA; results appear here when it's done</li></ul>` })) return;
+  btn.disabled = true;
+  try { const r = await api("/v1/voice/bench", { method: "POST", body: { kind: "stress" } }); VI.brun = r.id; vbShow(); } catch (e) { toast(e.message); btn.disabled = false; }
+}
+function vbStressReport(run, B) {
+  // One row per test, one column per engine; red/amber marks where it breaks
+  const st = run.stress || {}, engs = run.engines, label = k => esc(B.engines[k]?.label || k);
+  const play = (f, t) => f ? `<button class="ghost small" onclick="vbPlay('${run.id}','${f}')">${ic("play")} ${t}</button>` : "";
+  const flag = (v, warn, bad, low) => v == null ? `<span class="faint">—</span>` : `<b style="color:${(low ? v < bad : v > bad) ? "var(--bad)" : (low ? v < warn : v > warn) ? "var(--accent2)" : "var(--good)"}">${v}</b>`;
+  const pct = v => v == null ? null : Math.round(v * 100);
+  const cell = (k, t) => { const r = st[k]?.[t]; if (!r) return `<span class="faint">—</span>`; return {
+    repeat: () => `Same voice: lowest ${flag(r.same_voice_min, 0.75, 0.6, true)}, avg ${flag(r.same_voice_avg, 0.8, 0.65, true)}<br>Volume spread ${flag(r.loudness_spread_lu, 2, 4)} LU · length spread ${r.length_spread_s}s`,
+    script: () => `Line to line: lowest ${flag(r.line_to_line_min, 0.75, 0.6, true)}, avg ${flag(r.line_to_line_avg, 0.8, 0.65, true)}<br>Biggest volume jump ${flag(r.loudness_jump_max_lu, 2, 4)} LU<br>${play(r.joined, "Hear it joined")}${r.worst ? play(r.worst[0], "Worst join: line A") + play(r.worst[1], "line B") : ""}`,
+    takes: () => `Matches take A: avg ${flag(r.same_voice_avg, 0.8, 0.65, true)}, lowest ${flag(r.same_voice_min, 0.75, 0.6, true)}<br>${play(r.joined, "Hear take B")}`,
+    words: () => `${flag(r.clips_with_errors, 2, 5)} of ${r.clips} clips with word errors · ${flag(pct(r.wer_avg), 3, 8)}% avg${r.repeated_words ? ` · <span style="color:var(--bad)">${r.repeated_words} with repeated words</span>` : ""}<br>
+      Worst ${pct(r.worst_wer)}%${r.worst_missing?.length ? ` · missed “${esc(r.worst_missing.join(" "))}”` : ""}${r.worst_extra?.length ? ` · added “${esc(r.worst_extra.join(" "))}”` : ""} ${play(r.worst, "Hear it")}`,
+    names: () => `Heard right ${flag(pct(r.heard_right), 85, 70, true)}%${r.inconsistent.length ? `<br><span style="color:var(--accent2)">Said differently across takes: ${esc(r.inconsistent.join(", "))}</span>` : "<br>Same every time"}`,
+    long: () => `${r.cut_end ? `<b style="color:var(--bad)">Ending cut off</b>` : "Ending intact"} · word errors ${flag(pct(r.wer), 3, 8)}%<br>${r.seconds.toFixed(1)}s, ${r.rate_sps} syllables/s ${play(r.file, "Hear it")}`,
+  }[t](); };
+  const rows = Object.entries({ repeat: "Same line, 5 times", script: "10-line voice-over", takes: "Same script again", words: "Word accuracy (all clips)", names: "Names, 3 times", long: "One long line" });
+  const clips = run.samples.map(x => `<tr><td>${play(x.file, "")}</td><td class="small">${label(x.engine)}</td><td class="small">${esc(x.kind)} ${x.take}${x.idx + 1}</td>
+    <td class="small" style="white-space:normal">${esc(x.text.replace(/\[[^\]]*\]\s*/g, ""))}${x.heard != null ? `<div class="faint">Heard: ${esc(x.heard)}</div>` : ""}</td><td class="small">${x.wer == null ? "—" : Math.round(x.wer * 100) + "%"}</td></tr>`).join("");
+  return `<div class="card"><h2>Stress test</h2><table class="vqtable"><tr><th>Test</th>${engs.map(e => `<th>${label(e)}</th>`).join("")}</tr>
+      ${rows.map(([t, l]) => `<tr><td><b>${l}</b></td>${engs.map(e => `<td class="small" style="white-space:normal">${cell(e, t)}</td>`).join("")}</tr>`).join("")}
+      <tr><td><b>Time per line</b></td>${engs.map(e => `<td class="small">${st[e]?.seconds_per_line ?? "—"}s</td>`).join("")}</tr></table>
+    <div class="small faint" style="margin-top:8px">Same voice is a speaker-model similarity (1 = identical), not a quality judgement; green ≥ 0.8, red below 0.65. Word accuracy comes from speech recognition, which can also mishear; differences on game names aren't counted. Listen to anything red before deciding.</div></div>
+    <div class="card"><details><summary><b>All ${run.samples.length} clips</b></summary><table class="vqtable" style="margin-top:8px"><tr><th></th><th>Engine</th><th>Clip</th><th>Script / heard</th><th>Word errors</th></tr>${clips}</table></details></div>`;
+}
+function vbPlay(run, file) { soloPlay(`/v1/voice/bench/${run}/${encodeURIComponent(file)}`, soloTicket()); }
 async function vbRate(run, file, score) {
-  if (!score) return;
-  try { await api(`/v1/voice/bench/${run}/rate`, { method: "POST", body: { file, score: +score } }); VI.brun = run; vbShow(); } catch (e) { toast(e.message); }
+  try { await api(`/v1/voice/bench/${run}/rate`, { method: "POST", body: { file, score: score ? +score : null } }); VI.brun = run; vbShow(); } catch (e) { toast(e.message); }
 }
 
 // Voice style
@@ -2706,8 +2832,7 @@ async function viPersPreview(btn, id) {
   if (!voReady(voice)) { toast("Install a voice first (Shorts → Voice-over)"); return; }
   const n = VI.game_data?.terms.filter(t => t.kind === "character").map(t => t.canonical) || [];
   const text = `[tense] Something was wrong here... and ${n[0] || "he"} knew it. [excited] Then the fight began! [reflective] For the first time, ${n[1] || "nobody"} wasn't sure.`;
-  VI.persAudio?.pause();
-  VI.persAudio = await viPlay(btn, { voice, game: VI.game, text, personality: id });
+  await viPlay(btn, { voice, game: VI.game, text, personality: id });
 }
 function viShow(k, v) { return k === "intensity" || k === "transition_sensitivity" ? Math.round(v * 100) + "%" : (+v).toFixed(k === "speed" ? 2 : 1) + "×"; }
 async function viSet(patch) {
@@ -2782,6 +2907,7 @@ async function viKeep(which) {
   else if (location.hash === "#reels") showReels();
   else if (location.hash === "#lore") showLore();
   else if (location.hash === "#voice") showVoice();
+  else if (location.hash === "#storage") showStorage();
   else if (location.hash.startsWith("#intel")) showIntel(location.hash.split("/")[1] || "overview");
   else if (location.hash.startsWith("#reel/")) openReel(location.hash.slice(6));
   else if (location.hash.startsWith("#edit/")) openEditor(location.hash.slice(6));

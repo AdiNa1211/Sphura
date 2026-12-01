@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 
 from sphura.application.analyze import AnalysisService, AnalyzeHandler
 from sphura.application.clips import ClipService, RenderHandler
@@ -10,9 +11,11 @@ from sphura.application.downloads import DownloadManager
 from sphura.application.feedback import FeedbackService
 from sphura.application.ingest import ChecksumHandler, IngestService
 from sphura.application.lore import LoreIndexHandler, LoreService
+from sphura.application.lore_script import LoreScriptService
 from sphura.application.queries import QueryService
 from sphura.application.reels import ReelService
 from sphura.application.research import ResearchService
+from sphura.application.storage import StorageService, build_references
 from sphura.application.trending import TrendingService
 from sphura.application.voice_bench import VoiceBenchService
 from sphura.application.voice_intel import VoiceIntelService
@@ -90,9 +93,11 @@ class LocalEngine:
     trending: TrendingService
     voiceover: VoiceoverService
     lore: LoreService
+    lore_scripts: LoreScriptService
     voice_intel: VoiceIntelService
     voice_qa: VoiceQAService
     voice_bench: VoiceBenchService
+    storage_manager: StorageService
 
     def start(self) -> None:
         self.queue.start()
@@ -182,6 +187,18 @@ def build_local_engine(settings: Settings) -> LocalEngine:
     )
 
     research = ResearchService(SqliteResearchRepository(db), settings.data_dir)
+
+    def storage_places() -> list[tuple[Path, str, str]]:
+        """Every folder SPHURA writes to or reads from: (folder, label, category)."""
+        ds = downloads.settings()
+        out = [(settings.data_dir, "SPHURA data", "data"),
+               (Path.home() / "Videos" / "SPHURA", "Exported Shorts", "exports")]  # fmt: skip
+        folders = dict.fromkeys([ds.folder, *ds.previous_folders])
+        out += [(Path(f), "Downloads", "downloads") for f in folders]
+        out += [(default_acestep_root().parent, "AI engines", "models"),
+                (settings.music_dir, "Music library", "music_lib")]  # fmt: skip
+        return out
+
     downloads = DownloadManager(
         SqliteDownloadRepository(db),
         YouTubeImporter(settings.data_dir / "tools", toolchain.ffmpeg),
@@ -273,6 +290,7 @@ def build_local_engine(settings: Settings) -> LocalEngine:
         ),
         research=research,
         lore=lore,
+        lore_scripts=LoreScriptService(lore_repo, llm, settings.data_dir / "lore" / "scripts"),
         trending=TrendingService(queries, clips, research, llm),
         voiceover=voiceover,
         voice_qa=voice_qa,
@@ -284,6 +302,16 @@ def build_local_engine(settings: Settings) -> LocalEngine:
             settings.data_dir / "voice_bench",
         ),
         voice_intel=voice_intel,
+        storage_manager=StorageService(
+            settings,
+            lambda: [(p, lab) for p, lab, _ in storage_places() if p.is_dir()],
+            lambda: build_references(
+                queries,
+                SqliteDownloadRepository(db),
+                SqliteReelRepository(db),
+                [(p, cat) for p, _, cat in storage_places()],
+            ),
+        ),
     )
 
 

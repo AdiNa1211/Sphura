@@ -53,6 +53,21 @@ class LoreDiscover(BaseModel):
     asset_ids: list[str] | None = None
 
 
+class LoreScriptNew(BaseModel):
+    idea_id: str
+    style: str = "storyteller"
+
+
+class LoreScriptPatch(BaseModel):
+    title: str | None = None
+    segments: list[dict[str, Any]] | None = None
+    style: str | None = None
+
+
+class LoreLineRewrite(BaseModel):
+    hint: str = ""
+
+
 class ShortsRequest(BaseModel):
     styles: list[str] = Field(default_factory=lambda: ["meme", "cinematic"])
     top: int = Field(default=4, ge=1, le=20)
@@ -156,6 +171,35 @@ def build_router(dependencies: list[Any]) -> APIRouter:
         # Read per request like index.html, so a UI update needs no restart
         js = (WEB / "editor.js").read_text(encoding="utf-8")
         return Response(js, media_type="text/javascript", headers={"Cache-Control": "no-cache"})
+
+    @r.get("/storage.js", include_in_schema=False)
+    def storage_js() -> Response:
+        js = (WEB / "storage.js").read_text(encoding="utf-8")
+        return Response(js, media_type="text/javascript", headers={"Cache-Control": "no-cache"})
+
+    @r.get("/lore_script.js", include_in_schema=False)
+    def lore_script_js() -> Response:
+        js = (WEB / "lore_script.js").read_text(encoding="utf-8")
+        return Response(js, media_type="text/javascript", headers={"Cache-Control": "no-cache"})
+
+    @r.get("/v1/storage", dependencies=dependencies)
+    def storage_status(engine: Engine) -> dict[str, Any]:
+        return engine.storage_manager.status()
+
+    @r.post("/v1/storage/scan", dependencies=dependencies)
+    def storage_scan(engine: Engine) -> dict[str, Any]:
+        return engine.storage_manager.scan()
+
+    @r.post("/v1/storage/scan/cancel", dependencies=dependencies)
+    def storage_cancel(engine: Engine) -> dict[str, Any]:
+        return engine.storage_manager.cancel()
+
+    @r.get("/v1/storage/files", dependencies=dependencies)
+    def storage_files(
+        engine: Engine, category: str | None = None, q: str = "", sort: str = "size",
+        offset: int = 0, limit: int = 200,
+    ) -> dict[str, Any]:  # fmt: skip
+        return engine.storage_manager.files(category, q, sort, offset, limit)
 
     @r.get("/v1/library/recent", dependencies=dependencies)
     def recent() -> list[dict[str, Any]]:
@@ -515,7 +559,8 @@ def build_router(dependencies: list[Any]) -> APIRouter:
 
     @r.post("/v1/voice/bench", dependencies=dependencies)
     def voice_bench_start(body: dict[str, Any], engine: Engine) -> dict[str, Any]:
-        return engine.voice_bench.start([str(e) for e in body.get("engines") or []])
+        kind = "stress" if body.get("kind") == "stress" else "bench"
+        return engine.voice_bench.start([str(e) for e in body.get("engines") or []], kind)
 
     @r.get("/v1/voice/bench/{run_id}/{file}", dependencies=dependencies)
     def voice_bench_audio(run_id: str, file: str, engine: Engine) -> FileResponse:
@@ -524,7 +569,7 @@ def build_router(dependencies: list[Any]) -> APIRouter:
     @r.post("/v1/voice/bench/{run_id}/rate", dependencies=dependencies)
     def voice_bench_rate(run_id: str, body: dict[str, Any], engine: Engine) -> dict[str, Any]:
         return engine.voice_bench.rate(
-            run_id, str(body.get("file") or ""), int(body.get("score") or 3)
+            run_id, str(body.get("file") or ""), int(body.get("score") or 0) or None
         )
 
     @r.get("/v1/voice/qa", dependencies=dependencies)
@@ -896,6 +941,49 @@ def build_router(dependencies: list[Any]) -> APIRouter:
     @r.post("/v1/lore/{game}/discover", dependencies=dependencies)
     def lore_discover(game: str, body: LoreDiscover, engine: Engine) -> dict[str, Any]:
         return engine.lore.discover(game, body.asset_ids)
+
+    @r.get("/v1/lore/styles", dependencies=dependencies)
+    def lore_styles() -> list[dict[str, str]]:
+        from sphura.pipeline.lore_script import STYLES
+
+        return [{"id": k, "label": v[0], "how": v[1], "voice": v[2]} for k, v in STYLES.items()]
+
+    @r.get("/v1/lore/{game}/scripts", dependencies=dependencies)
+    def lore_scripts(game: str, engine: Engine) -> list[dict[str, Any]]:
+        return engine.lore_scripts.list(game)
+
+    @r.post("/v1/lore/{game}/scripts", dependencies=dependencies)
+    def lore_script_new(game: str, body: LoreScriptNew, engine: Engine) -> dict[str, Any]:
+        return engine.lore_scripts.create(game, body.idea_id, body.style)
+
+    @r.get("/v1/lore/scripts/{sid}", dependencies=dependencies)
+    def lore_script(sid: str, engine: Engine) -> dict[str, Any]:
+        return engine.lore_scripts.get(sid)
+
+    @r.patch("/v1/lore/scripts/{sid}", dependencies=dependencies)
+    def lore_script_edit(sid: str, body: LoreScriptPatch, engine: Engine) -> dict[str, Any]:
+        if body.style:
+            return engine.lore_scripts.restyle(sid, body.style)
+        return engine.lore_scripts.update(sid, body.model_dump(exclude_none=True))
+
+    @r.delete("/v1/lore/scripts/{sid}", dependencies=dependencies)
+    def lore_script_delete(sid: str, engine: Engine) -> dict[str, bool]:
+        engine.lore_scripts.delete(sid)
+        return {"ok": True}
+
+    @r.post("/v1/lore/scripts/{sid}/check", dependencies=dependencies)
+    def lore_script_check(sid: str, engine: Engine) -> dict[str, Any]:
+        return engine.lore_scripts.recheck(sid)
+
+    @r.post("/v1/lore/scripts/{sid}/approve", dependencies=dependencies)
+    def lore_script_approve(sid: str, engine: Engine) -> dict[str, Any]:
+        return engine.lore_scripts.approve(sid)
+
+    @r.post("/v1/lore/scripts/{sid}/lines/{line_id}/rewrite", dependencies=dependencies)
+    def lore_line_rewrite(
+        sid: str, line_id: str, body: LoreLineRewrite, engine: Engine
+    ) -> dict[str, Any]:
+        return engine.lore_scripts.rewrite_line(sid, line_id, body.hint)
 
     @r.get("/v1/lore/{game}/sources", dependencies=dependencies)
     def lore_sources(game: str, engine: Engine) -> dict[str, Any]:

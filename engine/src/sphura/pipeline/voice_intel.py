@@ -265,6 +265,11 @@ def find_terms(text: str, terms: list[Term]) -> list[Term]:
     return list(seen.values())
 
 
+def _spoken(respell: str) -> str:
+    """'Fray-uh' -> 'Frayuh': one word, first letter's case kept; spaces stay (two words)."""
+    return re.sub(r"(?<=\w)-(?=\w)", "", respell)
+
+
 def _is_name(token: str) -> bool:
     # "Soul" the boss, not "soul" the word; all-caps titles count as names too
     return token[:1].isupper()
@@ -302,7 +307,10 @@ def apply_pronunciation(text: str, terms: list[Term], phonemes: bool) -> Prepare
             changes.append({"term": t.canonical, "said": f"/{lexicon[word]}/", "how": "ipa"})
             return word
         if t.respell and t.respell.lower() != name.lower():
-            said = t.respell.upper() if name.isupper() and len(name) > 1 else t.respell
+            # Hyphens mark syllables for people; engines pause on them ("Fray... uh"), so join.
+            # A spelling you typed yourself is read exactly as written
+            said = t.respell if t.source == "user" else _spoken(t.respell)
+            said = said.upper() if name.isupper() and len(name) > 1 else said
             changes.append({"term": t.canonical, "said": said, "how": "respell"})
             return said + poss
         return m.group(0)

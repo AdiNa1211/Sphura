@@ -89,6 +89,7 @@
   .proj.active { background: var(--raised); color: var(--text); }
   .proj .name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .proj .meta { font-size: var(--fs-xs); color: var(--faint); }
+  .projmore { width: 100%; justify-content: flex-start; margin-top: 2px; color: var(--muted); }
   .pills { margin-top: auto; padding: 10px 8px 0; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 4px; }
   .pill { font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .pill.ok::before, .pill.warn::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-right: 7px; vertical-align: 1px; }
@@ -547,12 +548,26 @@ async function loadStatus() {
 async function loadProjects() {
   const hidden = new Set(await api("/v1/reels/hidden-projects").catch(() => []));
   const ps = (await api("/v1/projects")).filter(p => !hidden.has(p.id)); // reel sources stay in their reel
-  $("#projects").innerHTML = ps.length ? ps.map(p => `
+  state.projList = ps; drawProjects();
+  return ps;
+}
+const PROJ_SHOWN = 3;
+function drawProjects() {
+  // The 3 newest streams (plus the open one); the rest behind "Show more", remembered per browser
+  const ps = state.projList || [], open = localStorage.getItem("sphura_streams_all") === "1";
+  const shown = open ? ps : ps.filter((p, i) => i < PROJ_SHOWN || state.project?.id === p.id);
+  const more = ps.length - shown.length;
+  $("#projects").innerHTML = ps.length ? shown.map(p => `
     <div class="proj ${state.project?.id === p.id ? "active" : ""}" onclick="openProject('${p.id}')">
       <div class="name" title="${esc(p.name)}">${esc(p.name)}</div>
       <div class="meta">${new Date(p.created_at).toLocaleDateString()}</div>
-    </div>`).join("") : `<div class="muted small">No streams yet.</div>`;
-  return ps;
+    </div>`).join("") + (ps.length > PROJ_SHOWN ? `<button class="ghost small projmore" aria-expanded="${open}" onclick="toggleProjects()">
+      ${open ? "Show less" : `Show ${more} more`} <span aria-hidden="true">${open ? "▴" : "▾"}</span></button>` : "")
+    : `<div class="muted small">No streams yet.</div>`;
+}
+function toggleProjects() {
+  localStorage.setItem("sphura_streams_all", localStorage.getItem("sphura_streams_all") === "1" ? "0" : "1");
+  drawProjects();
 }
 
 // ---------- New stream ----------
@@ -2648,7 +2663,8 @@ function viStyle() {
   const slider = (k, l, min, max, step) => `<label class="vsl"><span>${l}</span><input type="range" min="${min}" max="${max}" step="${step}" value="${s[k]}" oninput="this.nextElementSibling.textContent=viShow('${k}',this.value)" onchange="viSet({${k}: +this.value})"><b>${viShow(k, s[k])}</b></label>`;
   $("#vibody").innerHTML = `<h2>Voice personality</h2>
     <div class="vpers">${[{ id: "auto", name: "Match the voice", suits: "Gamer voice → Gaming Hype, Storyteller → Cinematic", voice: "Picks a personality from the voice you choose for each Short" }, ...P].map(p => `
-      <div class="vper ${s.personality === p.id ? "on" : ""}" onclick="viSet({personality:'${p.id}'})"><b>${esc(p.name)}</b><div class="small muted">${esc(p.suits)}</div>
+      <div class="vper ${s.personality === p.id ? "on" : ""}" onclick="viSet({personality:'${p.id}'})"><div class="row" style="gap:6px"><b class="grow">${esc(p.name)}</b>
+        <button class="ghost icon small" data-tip="Preview this personality" aria-label="Preview ${esc(p.name)}" onclick="event.stopPropagation();viPersPreview(this,'${p.id}')">${ic("play")}</button></div><div class="small muted">${esc(p.suits)}</div>
         ${p.pace ? `<div class="small faint" style="margin-top:4px">pace ${p.pace}× · intensity ${Math.round(p.intensity * 100)}% · pauses ${p.pauses}×</div>` : ""}</div>`).join("")}</div>
     ${s.personality === "custom" ? `<div class="card" style="margin-top:12px"><label class="small muted">Describe the custom voice (Qwen designs it from this)</label>
       <textarea rows="2" style="width:100%;margin-top:4px" onchange="viSet({custom:{...VI.data.settings.custom, voice:this.value}})">${esc(s.custom?.voice || "")}</textarea>
@@ -2660,7 +2676,7 @@ function viStyle() {
     <h2 style="margin-top:24px">Delivery</h2>
     <div class="vsls">${slider("speed", "Speaking speed", 0.7, 1.4, 0.05)}${slider("intensity", "Emotional intensity", 0, 1, 0.05)}${slider("pauses", "Pauses", 0.3, 2.5, 0.1)}</div>
     <h2 style="margin-top:24px">Narration</h2>
-    <div class="vtogs">${tog("emotion", "Emotion-aware narration", "Each line gets a mood. Qwen says it from a reference recorded in that mood; Kokoro can't do moods.")}
+    <div class="vtogs">${tog("emotion", "Emotion-aware narration", "Each line gets a mood that sets its pace and pauses (and, with One voice off, Qwen's recorded mood voice). Kokoro can't do moods.")}
       ${tog("scene_aware", "Scene-aware delivery", "Boss fights, sad scenes, lore and jokes each get their own pacing and tone.")}
       ${tog("pronunciation", "Pronunciation correction", "Names from the dictionary are said the way the game says them.")}
       ${tog("glossary", "Glossary lookup for scripts", "The script writer gets the correct spelling of the names in the scene.")}
@@ -2669,6 +2685,7 @@ function viStyle() {
     <div class="vsls">${slider("transition_sensitivity", "Mood changes", 0, 1, 0.05)}
       <label class="vsl"><span>Audio clean-up</span><select style="grid-column:1/-1" onchange="viSet({enhance:this.value})">${[["off", "Off: raw voice"], ["light", "Light: even levels, gentle compression"], ["standard", "Standard: firmer compression, louder"]].map(([k, l]) => `<option value="${k}" ${s.enhance === k ? "selected" : ""}>${l}</option>`).join("")}</select></label></div>
     <div class="small faint" style="margin:6px 0 10px">Mood changes: low keeps one delivery through a line (fewer switches, one narrator); high follows every [bracket] and mood shift. Qwen switches between recorded references; it can't blend two moods.</div>
+    <div class="vtogs">${tog("one_voice", "One voice for every mood", "Qwen keeps the same speaker for the whole voice-over; moods change pace and pauses. Off: each mood has its own recorded voice, so moods are stronger but can sound like different people.")}</div>
     <div class="vtogs">${tog("verify_pronunciation", "Listen back for names", "After a voice-over is recorded, speech recognition checks the game names. Recognition can mishear correct fictional names, so results are only suggestions.")}</div>
     <details style="margin-top:10px"><summary class="small">Quality check thresholds</summary>${viQC(s.qc || {})}</details>
     <h2 style="margin-top:24px">When scanning finds new names</h2>
@@ -2682,6 +2699,15 @@ function viQC(qc) {
   return `<div class="small faint" style="margin:6px 0">Each check flags a segment for you to listen to. Nothing is rejected or regenerated automatically.</div>
     <div class="vsls">${Object.entries(VI_QC).map(([k, [l, min, max, step]]) => `<label class="vsl"><span>${l}</span><input type="number" min="${min}" max="${max}" step="${step}" value="${qc[k] ?? d[k] ?? ""}" style="grid-column:1/-1" onchange="viSet({qc:{...VI.data.settings.qc, ${k}: +this.value}})"></label>`).join("")}</div>
     <button class="ghost small" style="margin-top:8px" onclick="viSet({qc:{}}).then(viStyle)">Reset to defaults</button>`;
+}
+async function viPersPreview(btn, id) {
+  // Same sample line for every personality, so they're easy to compare; one plays at a time
+  const voice = viVoice();
+  if (!voReady(voice)) { toast("Install a voice first (Shorts → Voice-over)"); return; }
+  const n = VI.game_data?.terms.filter(t => t.kind === "character").map(t => t.canonical) || [];
+  const text = `[tense] Something was wrong here... and ${n[0] || "he"} knew it. [excited] Then the fight began! [reflective] For the first time, ${n[1] || "nobody"} wasn't sure.`;
+  VI.persAudio?.pause();
+  VI.persAudio = await viPlay(btn, { voice, game: VI.game, text, personality: id });
 }
 function viShow(k, v) { return k === "intensity" || k === "transition_sensitivity" ? Math.round(v * 100) + "%" : (+v).toFixed(k === "speed" ? 2 : 1) + "×"; }
 async function viSet(patch) {

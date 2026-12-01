@@ -33,7 +33,7 @@ def svc(tmp_path: Path) -> VoiceIntelService:
 
 def test_names_are_respelled_with_possessives_and_case() -> None:
     p = V.apply_pronunciation("Atreus's bow hit Kratos' shield. KRATOS!", GOW, phonemes=False)
-    assert p.tts == "Ay-tree-us's bow hit Kraytos' shield. KRAYTOS!"
+    assert p.tts == "Aytreeus's bow hit Kraytos' shield. KRAYTOS!"
 
 
 def test_words_inside_other_words_and_lowercase_words_are_left_alone() -> None:
@@ -44,7 +44,7 @@ def test_words_inside_other_words_and_lowercase_words_are_left_alone() -> None:
 
 def test_spellings_share_a_pronunciation_but_nicknames_do_not() -> None:
     p = V.apply_pronunciation("Mimir and Mímir. Loki is Atreus.", GOW, phonemes=False)
-    assert p.tts == "Mee-meer and Mee-meer. Loki is Ay-tree-us."
+    assert p.tts == "Meemeer and Meemeer. Loki is Aytreeus."
 
 
 def test_phoneme_engines_get_ipa_and_keep_the_text() -> None:
@@ -143,7 +143,10 @@ def test_pauses_become_segments_with_silence() -> None:
 
 def test_plan_for_qwen_uses_a_mood_reference_and_respelling(svc: VoiceIntelService) -> None:
     p = svc.plan("[tense, slow] Atreus waited... then ran.", "qwen_story", "qwen", "en", "gow")
-    assert p["tts"] == "Ay-tree-us waited... then ran."
+    assert p["tts"] == "Aytreeus waited... then ran."
+    assert p["segments"][0]["reference"] == "neutral"  # one speaker for every mood by default
+    svc.save_settings({"one_voice": False})
+    p = svc.plan("[tense, slow] Atreus waited... then ran.", "qwen_story", "qwen", "en", "gow")
     assert p["segments"][0]["reference"] == "tense" and p["segments"][0]["design"]
     assert "[" not in " ".join(s["text"] for s in p["segments"])
     assert p["speed"] < 1.0  # slow pace
@@ -168,7 +171,7 @@ def test_unknown_game_and_no_entries_change_nothing(svc: VoiceIntelService) -> N
 
 def test_one_off_spelling_test_is_not_saved(svc: VoiceIntelService) -> None:
     p = svc.plan("Kratos.", "qwen_story", "qwen", "en", "gow", respell={"Kratos": "Krah-tos"})
-    assert p["tts"] == "Krah-tos."
+    assert p["tts"] == "Krah-tos."  # typed by you: read as written
     assert next(t for t in svc.terms("gow") if t["canonical"] == "Kratos")["respell"] == "Kraytos"
 
 

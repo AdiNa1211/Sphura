@@ -34,6 +34,9 @@ DEFAULTS: dict[str, Any] = {
     "glossary": True,  # names given to the script writer
     "auto_save": "save",  # save | confident | review: what a scan stores by itself
     "transition_sensitivity": 0.5,  # 0: one voice throughout .. 1: follow every mood change
+    # Qwen: every mood cloned from the personality's one voice. Off: a designed voice per
+    # mood (stronger moods, but each mood can sound like a different person)
+    "one_voice": True,
     "enhance": "light",  # off | light | standard: levelling, compression, loudness
     "verify_pronunciation": True,  # listen back with speech recognition after generating
     "qc": {},  # thresholds for the consistency report (see voice_audio.QC_DEFAULTS)
@@ -548,8 +551,9 @@ class VoiceIntelService:
         segs = V.group_segments(pieces, float(s["pauses"]) * p.pauses)
         for sg in segs:
             sg["speed"] = round(float(s["speed"]) * p.pace * V.PACES[sg["pace"]], 3)
-            sg["reference"] = sg["group"] if refs else None
-            sg["design"] = V.design_for(p, sg["group"]) if refs else None
+            ref = "neutral" if s["one_voice"] else sg["group"]  # mood still sets pace and pauses
+            sg["reference"] = ref if refs else None
+            sg["design"] = V.design_for(p, ref) if refs else None
         d0 = items[0][1] if items else V.Direction()
         if segs:
             segs[-1]["pause_after_ms"] = d0.pause_after_ms

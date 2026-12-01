@@ -38,6 +38,11 @@ Development history: [CHANGELOG.md](CHANGELOG.md) · Technical design: [docs/ARC
 | **People-aware reframing** | The 9:16 crop follows the characters and the action with a smoothed virtual camera, or switches to a full-frame layout over a blurred background. |
 | **Captions** | Speaker-labelled dialogue captions and AI on-screen text; Hindi speech can be captioned in Hinglish (Roman script). |
 | **Timeline editor** | CapCut-style parts with filmstrips: drag an edge to add or cut footage, drag a part to reorder it, split, duplicate, multi-select (Shift+click or a selection box) and snap to edges, beats and markers. Video, Game audio and Music tracks (resizable, collapsible) with canvas waveforms, a Full recording view, text anywhere (style, size, colour, position), effect switches and the caption bar. |
+| **Editor captions** | A Captions track for the characters' lines and the narration: fix text, speaker and timing, add or delete; **Fix a name everywhere** with suggestions from the Voice Intelligence dictionary and a preview of every change; re-transcribe one part; caption looks (Classic, Bold yellow, Boxed, Minimal), drawn live in the preview. |
+| **Editor audio and voice-over** | A Voice-over track: move a line, change its words, mood or take, delete it, place lines that didn't fit, with quality warnings per line. A mixer for game, music and voice, and music in the editor (change the song, move it by a beat or bar). |
+| **Script Studio** | A coverage bar (narration, dialogue, both), pacing checks per line (too fast, over dialogue, no breathing room, on the key hit, past the end), narration-free moments that follow your cuts, and AI rewrites of one line in three versions that fit its spot. |
+| **Editor suggestions** | Rules of thumb you can Show, Apply (one undo step) or Skip: cut dead air, reach the key hit sooner, line cuts up with the beat, lower music under dialogue, move narration off dialogue. A new title and description written from the edited cut, and a note saying what the automatic re-plan changed. |
+| **Framing and export** | Framing per part: Auto, Left, Centre, Right, or drag the 9:16 window on the recording frame. Export at 1080p up to 60 fps, 1080p 30 fps or 720p, with the time left shown. |
 | **Speed, sound and markers** | Slow-motion and speed ramps show as badges you can retime (0.25–2×), move or delete; per-part mute and volume; markers that stay with their moment of the recording. Your changes are kept when SPHURA re-plans the effects after a cut. |
 | **Safe, fast editing** | Named undo/redo (100 steps), autosave without rendering, a warning when the Short changed in another tab, fast half-size previews on a reserved worker (with a full-quality option), and relinking a recording that was moved. |
 | **Keyboard and menus** | J/K/L, frame steps, Home/End, zoom with Ctrl+scroll or a pinch, loop, right-click and Shift+F10 menus, a floating action bar, and `?` for every shortcut. |
@@ -83,9 +88,13 @@ All screenshots are of the real app, working on God of War Ragnarök recordings.
 
 ![Moments page with ranked moments](docs/screenshots/moments.jpg)
 
-**Timeline editor:** the Short preview with its on-screen text, effect switches, and the video and audio tracks with filmstrips.
+**Timeline editor:** a Part 12 Short with its captions drawn live on the preview, a caption selected in the inspector (text, speaker, timing, Fix a name everywhere), and the Video, Game audio, Music, Text and Captions tracks. The captions are Whisper's, as heard, before any fix.
 
-![Timeline editor](docs/screenshots/editor.jpg)
+![Timeline editor with the Captions track and a caption selected](docs/screenshots/editor.jpg)
+
+**Editor suggestions:** a suggestion with its reason, what it used, Apply and Skip, and the title and description rewrite.
+
+<img src="docs/screenshots/editor-suggestions.jpg" alt="Editor suggestions in the inspector" width="320">
 
 **Lore Studio:** footage being indexed into scenes, with the characters found in each video.
 

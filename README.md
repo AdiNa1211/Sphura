@@ -199,7 +199,7 @@ Then:
 
 **Lore Studio:** pick the game, index your footage on the **Footage** tab (runs in the background, about 20–30 min per hour of footage), then **Discover story ideas**. Every fact links to its source on the **Sources** tab. On an idea, press **Write script** and pick a style. On the **Scripts** tab, fix or **Keep** the flagged lines, press **Approve script**, then choose a narrator and press **Make the Short**. When it's ready, **Open in editor** to fine-tune and export.
 
-**Storage:** open **Storage** in the sidebar and press **Scan** to see what uses space. Click a category to list its files.
+**Storage:** open **Storage** in the sidebar and press **Scan now** to see what uses space. Click a category to list its files.
 
 **Highlight reel:** press **★ Highlight reel → + New highlight reel**, drop in your clips (or **Add videos…**), press **Find highlights**, review and arrange the picks, choose a platform preset, then **Generate video**.
 

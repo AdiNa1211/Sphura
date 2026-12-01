@@ -668,6 +668,30 @@ class ClipService:
         else:
             clip.overlays = [TextOverlay(text, 0.0, min(3.0, total), "hook")]
 
+    def propose_copy(self, clip_id: str) -> dict[str, Any]:
+        """New title, description and hashtags written from the edited cut (its dialogue as
+        it is now). Nothing is saved: the editor shows it next to the current copy."""
+        clip = self._get(clip_id)
+        moment = next((r.candidate for r in self._queries.highlights(clip.project_id, None)
+                       if r.candidate.id == clip.candidate_id), None)  # fmt: skip
+        if moment is None or self._llm is None:
+            raise SphuraError("Writing copy needs the AI judge (Ollama) and an analysed moment")
+        transcript = self._optional(self._queries.transcript, clip.project_id)
+        game = clip.publish.get("game") or None
+        new = write_copy(self._llm, moment.judgement, game, self._frames(clip, moment.peak_s),
+                         _dialogue(transcript, clip))  # fmt: skip
+        keys = ("youtube_title", "description", "hashtags")
+        return {"current": {k: clip.publish.get(k, "") for k in keys},
+                "proposed": {k: new.get(k, "") for k in keys}}  # fmt: skip
+
+    def apply_copy(self, clip_id: str, copy: dict[str, Any]) -> Clip:
+        clip = self._get(clip_id)
+        keep = {k: str(copy[k]).strip() for k in ("youtube_title", "description", "hashtags")
+                if isinstance(copy.get(k), str)}  # fmt: skip
+        clip.publish = {**clip.publish, **keep, "edited": True}
+        self._clips.save(clip)
+        return clip
+
     def edit_text(
         self,
         clip_id: str,
@@ -749,6 +773,7 @@ class ClipService:
             "export_preset": str(clip.publish.get("export_preset") or "1080p60"),
             "mix": _mix(clip.publish.get("mix")),
             "quiet": list(clip.publish.get("quiet") or []),
+            "replan_note": clip.publish.get("replan_note") or "",
             "voice": _voice_view(clip),
             "caption_styles": {k: v[0] for k, v in CAPTION_PRESETS.items()},
         }  # fmt: skip
@@ -1065,10 +1090,14 @@ class ClipService:
         peak = moment.peak_s if moment else clip.segments[0].start_s
         tl = self._optional(self._queries.signals, clip.project_id)
         old_music = next((e for e in clip.effects if e["type"] == "music"), None)
+        before = _fx_counts(clip.effects)
         self._plan(clip, peak, tl, self._wav(clip))
-        if not self._keep_music(clip, old_music):
+        kept = self._keep_music(clip, old_music)
+        if not kept:
             self._apply_music(clip, self._music())
+        note = _what_changed(before, _fx_counts(clip.effects), kept)
         clip.publish = {k: v for k, v in clip.publish.items() if k != "replan_pending"}
+        clip.publish["replan_note"] = note
         return True
 
     @staticmethod
@@ -1508,3 +1537,38 @@ def _voice_view(clip: Clip) -> dict[str, Any] | None:
         for ln in e["lines"]
     ]
     return {"voice": e.get("voice", ""), "fixed": bool(e.get("fixed")), "lines": lines}
+
+
+_FX_NAMES = {
+    "cold_open": ("cold open", "cold opens"),
+    "punch": ("zoom punch", "zoom punches"),
+    "push": ("push-in", "push-ins"),
+    "speed": ("speed change", "speed changes"),
+    "slowmo": ("slow-mo", "slow-mo pieces"),
+    "flash": ("flash", "flashes"),
+    "glitch": ("glitch", "glitches"),
+    "rgb": ("colour split", "colour splits"),
+    "pixel": ("pixel effect", "pixel effects"),
+    "ghost": ("ghost trail", "ghost trails"),
+    "sfx": ("sound effect", "sound effects"),
+}
+
+
+def _fx_counts(effects: list[dict[str, Any]]) -> dict[str, int]:
+    out: dict[str, int] = {}
+    for e in effects:
+        if e["type"] in _FX_NAMES:
+            out[e["type"]] = out.get(e["type"], 0) + 1
+    return out
+
+
+def _what_changed(a: dict[str, int], b: dict[str, int], music_kept: bool) -> str:
+    """One line for the editor: what the automatic re-plan after a cut change did."""
+    bits = []
+    for k in _FX_NAMES:
+        x, y = a.get(k, 0), b.get(k, 0)
+        if x != y:
+            one, many = _FX_NAMES[k]
+            bits.append(f"{one if y == 1 else many} {x} → {y}")
+    bits.append("music re-synced to the new cut" if music_kept else "music chosen again")
+    return "Re-planned after your cut: " + ", ".join(bits) + ". Undo the cut to go back."

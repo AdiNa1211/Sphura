@@ -832,6 +832,15 @@ def build_router(dependencies: list[Any]) -> APIRouter:
         threading.Thread(target=work, daemon=True, name=f"music-{clip_id[:8]}").start()
         return {"started": True}
 
+    @r.post("/v1/clips/{clip_id}/copy/propose", dependencies=dependencies)
+    def copy_propose(clip_id: str, engine: Engine) -> dict[str, Any]:
+        return engine.clips.propose_copy(clip_id)
+
+    @r.put("/v1/clips/{clip_id}/copy", dependencies=dependencies)
+    def copy_apply(clip_id: str, body: dict[str, Any], engine: Engine) -> dict[str, Any]:
+        clip = engine.clips.apply_copy(clip_id, body)
+        return {k: clip.publish.get(k, "") for k in ("youtube_title", "description", "hashtags")}
+
     @r.get("/v1/clips/{clip_id}/music/work", dependencies=dependencies)
     def music_progress(clip_id: str) -> dict[str, Any]:
         return music_work.get(clip_id) or {"busy": False}

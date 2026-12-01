@@ -154,6 +154,7 @@ async function openEditor(id) {
   $("#main").innerHTML = `<div class="card"><span class="spin"></span> Opening the editor: loading the Short and its recording…</div>`;
   try {
     const st = edDefaults(await api(`/v1/clips/${id}/editor`));
+    setTimeout(() => { if (ed) ed.lastNote = st.replan_note; }, 0);
     let th = {}; try { th = JSON.parse(localStorage.getItem("sphura_tracks")) || {}; } catch {}
     ed = { st, sel: null, multi: [], dirty: false, pps: 40, busy: false, audio: null, audioKey: null, undo: [], redo: [], k: 0,
       th: { closed: {}, ...th }, snap: localStorage.getItem("sphura_snap") !== "off", follow: true, loop: null, mips: new WeakMap() };
@@ -819,7 +820,7 @@ function edDraw() {
     + (vl.length ? "" : `<span class="ednone">No voice-over: add one from the Shorts page</span>`);
   const th = { video: edTrackH("video", 48), audio: edTrackH("audio", 34), music: edTrackH("music", 34), text: Math.max(ed.th.closed.text ? 12 : 0, edTrackH("text", 0), ed.th.closed.text ? 0 : Math.max(1, lanes.length) * 28 + 8) };
   $("#edtl").innerHTML = `<div class="edinner" style="width:${W}px">
-    <div class="edruler"><div class="edticks">${edRuler(total, pps)}</div>${loop}${edQuietHtml(pps)}${mks}<span id="edhov" class="edhov" hidden></span></div>
+    <div class="edruler"><div class="edticks">${edRuler(total, pps)}</div>${loop}${edQuietHtml(pps)}${ed.aiPrev ? `<i class="edaiprev" style="transform:translateX(${ed.aiPrev[0] * pps}px);width:${Math.max(4, (ed.aiPrev[1] - ed.aiPrev[0]) * pps)}px" title="Suggested change"></i>` : ""}${mks}<span id="edhov" class="edhov" hidden></span></div>
     ${edTrack("video", "Video", th.video, teaser + segs + spd, ed.dirtyCuts && s.speed.length ? ` <span class="faint">· speed shows after Update preview</span>` : "")}
     ${edTrack("audio", "Game audio", th.audio, tzA + aud + `<canvas id="edcv-audio" class="edcv"></canvas>`)}
     ${edTrack("music", "Music", th.music, mus + `<canvas id="edcv-music" class="edcv"></canvas>`)}
@@ -1373,6 +1374,103 @@ async function edVoRewrite(k, btn) {
   } catch (e) { toast(e.message); btn.disabled = false; btn.textContent = "Rewrite…"; }
 }
 function edVoPick(k, i) { const t = ed.voAlt?.options[i]; if (!t) return; ed.voAlt = null; const ls = edVoiceLines(); ls[k].text = t; ls[k].caption = ""; edVoiceApply(ls, `Rewrite line ${k + 1}`); }
+// ---------- AI suggestions (M6): rules of thumb, each previewed, explained and one undo step
+function edSuggestions() {
+  const s = ed.st, out = [], so = edSegOut(), au = ed.audio, total = edTotal();
+  const talk = [...s.captions.map(c => [c.start, c.end]), ...edVoPlaced().map(l => [l.start, l.end])];
+  // Dead air: a quiet stretch with no dialogue or narration, inside one part at normal speed
+  if (au?.parts && !ed.dirtyCuts) {
+    au.parts.forEach((env, i) => {
+      if (edPartFactor(i) !== 1) return;
+      const f = au.frame_s, [o0] = so[i]; let run = null;
+      const flush = (a, b) => {
+        const x = a + 0.3, y = b - 0.3;
+        if (y - x >= 1.0 && !talk.some(([p, q]) => p < b && q > a)) out.push({ id: `dead${i}-${a.toFixed(1)}`, kind: "edit", range: [a, b],
+          title: `Cut ${(y - x).toFixed(1)} s of dead air in part ${i + 1}`, why: `The game is quiet from ${a.toFixed(1)} s to ${b.toFixed(1)} s and nobody speaks.`, uses: "game audio levels, captions, voice-over",
+          apply: () => edCutOut(i, x, y) });
+      };
+      env.forEach((v, k) => { const t = o0 + k * f; if (v < 0.12) run ??= t; else { if (run != null && t - run >= 1.6) flush(run, t); run = null; } });
+      if (run != null && so[i][1] - run >= 1.6) flush(run, so[i][1]);
+    });
+  }
+  // Hook: the key hit should come early in a Short
+  const kh = edKeyHit();
+  if (kh != null && kh > 6 && !ed.dirtyCuts && (so[0][1] - so[0][0]) > 2.5) {
+    const cut = Math.min(kh - 3, so[0][1] - so[0][0] - 1.5);
+    if (cut >= 1) out.push({ id: "hook", kind: "edit", range: [so[0][0], so[0][0] + cut], title: `Start ${cut.toFixed(1)} s later so the key hit comes sooner`,
+      why: `The key hit is at ${kh.toFixed(1)} s; viewers decide in the first 2–3 s.`, uses: "speed pieces / music drop as the key hit",
+      apply: () => { s.segments[0][0] = +(s.segments[0][0] + cut / (edPartFactor(0) || 1)).toFixed(3); ed.dirtyCuts = true; } });
+  }
+  // Cuts on the beat: part ends within 150 ms of a beat
+  const beats = au?.music?.beats || [];
+  if (beats.length && !ed.dirtyCuts) {
+    const moves = [];
+    so.slice(0, -1).forEach(([, b], i) => {
+      if (edPartFactor(i) !== 1) return;
+      const near = beats.reduce((m, x) => Math.abs(x - b) < Math.abs(m - b) ? x : m, beats[0]), d = near - b;
+      if (Math.abs(d) > 0.03 && Math.abs(d) <= 0.15) moves.push([i, d]);
+    });
+    if (moves.length) out.push({ id: "beat", kind: "edit", range: null, title: `Line up ${moves.length} cut${moves.length > 1 ? "s" : ""} with the beat`,
+      why: `${moves.map(([i, d]) => `part ${i + 1} ends ${Math.abs(d * 1000).toFixed(0)} ms ${d > 0 ? "before" : "after"} a beat`).join("; ")}.`, uses: "music beats",
+      apply: () => { for (const [i, d] of moves) s.segments[i][1] = +(s.segments[i][1] + d).toFixed(3); ed.dirtyCuts = true; } });
+  }
+  // Audio: music over a dialogue-heavy Short
+  const dlg = s.captions.reduce((n, c) => n + (c.end - c.start), 0) / Math.max(1, total);
+  if (au?.music && dlg > 0.25 && (s.mix.music_db || 0) > -3) out.push({ id: "musicdlg", kind: "audio", range: null, title: "Turn the music down 3 dB under all this dialogue",
+    why: `Characters speak for ${Math.round(dlg * 100)}% of the Short; the music ducks, but quieter music keeps words clear.`, uses: "captions, mixer",
+    apply: () => { s.mix = { ...s.mix, music_db: (s.mix.music_db || 0) - 3 }; } });
+  // Narration over dialogue
+  const pace = s.voice ? edPacing() : {};
+  for (const [k, msgs] of Object.entries(pace)) {
+    if (!msgs.some(m => /over dialogue/.test(m))) continue;
+    const l = s.voice.lines[k], hit = s.captions.filter(c => c.start < l.end && c.end > l.start), after = Math.max(...hit.map(c => c.end)) + 0.2;
+    if (after + (l.end - l.start) <= total) out.push({ id: `vo${k}`, kind: "audio", range: [l.start, l.end], title: `Move voice line ${+k + 1} after the dialogue`,
+      why: `It talks over a character: “${hit[0]?.text.slice(0, 50) || ""}”.`, uses: "captions, voice-over timing", server: true,
+      apply: () => { const ls = edVoiceLines(); ls[k].start = +after.toFixed(2); return edVoiceApply(ls, `AI: move voice line ${+k + 1}`); } });
+  }
+  return out.filter(x => !(ed.aiSkip || new Set()).has(x.id));
+}
+function edCutOut(i, a, b) {
+  // Removes [a, b] (Short time) from inside part i: the part becomes two
+  const s = ed.st, [p0, p1] = s.segments[i], so = edSegOut()[i];
+  const x = +(p0 + (a - so[0])).toFixed(3), y = +(p0 + (b - so[0])).toFixed(3);
+  s.segments.splice(i, 1, [p0, x], [y, p1]); s.seg_audio.splice(i, 1, edAudioOf(i), edAudioOf(i)); ed.dirtyCuts = true;
+}
+function edAiShow(id) {
+  const x = edSuggestions().find(y => y.id === id); if (!x) return;
+  ed.aiPrev = x.range; if (x.range) edJump(x.range[0]); edDraw();
+}
+async function edAiApply(id) {
+  const x = edSuggestions().find(y => y.id === id); if (!x) return;
+  ed.aiPrev = null;
+  if (x.server) { await x.apply(); return; }
+  edCommit(); x.apply(); edDraw(); edInspector(); edDrawText(edNow()); edCommit(`AI: ${x.title}`); edFlags(); edNote();
+  toast(`Applied: ${x.title} (Ctrl+Z to undo)`);
+}
+function edAiSkip(id) { (ed.aiSkip ??= new Set()).add(id); ed.aiPrev = null; edDraw(); edInspector(); }
+function edAiBox() {
+  const list = edSuggestions();
+  return `<div class="sect"><h2>✨ Suggestions</h2>${ed.dirtyCuts ? `<div class="small muted">Update the preview to get suggestions for the new cut.</div>` : ""}
+    ${list.length ? list.map(x => `<div class="edai"><b>${esc(x.title)}</b><div class="small muted">${esc(x.why)}</div><div class="small faint">Used: ${esc(x.uses)}</div>
+      <div class="row" style="margin-top:4px">${x.range ? `<button class="small" onclick="edAiShow('${x.id}')">Show</button>` : ""}<button class="small primary" onclick="edAiApply('${x.id}')">Apply</button><button class="small ghost" onclick="edAiSkip('${x.id}')">Skip</button></div></div>`).join("")
+      : `<div class="small" style="color:var(--good)">✓ Nothing to suggest right now</div>`}
+    <div class="small faint" style="margin-top:6px">Rules of thumb, not predictions of views. Each one is a single undo step.</div>
+    <div class="sect" style="margin-top:8px;padding-top:8px"><h2>Title & description</h2>${ed.copy ? edCopyBox() : `<div class="row"><button onclick="edCopyPropose(this)">Write from this cut</button><span class="small faint grow">Uses the dialogue as it is now. Nothing changes until you apply it.</span></div>`}</div></div>`;
+}
+async function edCopyPropose(btn) {
+  btn.disabled = true; btn.innerHTML = `<span class="spin"></span> Writing…`;
+  try { ed.copy = await api(`/v1/clips/${ed.st.id}/copy/propose`, { method: "POST" }); edInspector(); }
+  catch (e) { toast(e.message); btn.disabled = false; btn.textContent = "Write from this cut"; }
+}
+function edCopyBox() {
+  const c = ed.copy, row = (k, l) => `<div class="small" style="margin-top:6px"><b>${l}</b><div class="faint"><s>${esc(c.current[k] || "(empty)")}</s></div><div>${esc(c.proposed[k] || "")}</div></div>`;
+  return `${row("youtube_title", "Title")}${row("description", "Description")}${row("hashtags", "Hashtags")}
+    <div class="row" style="margin-top:6px"><button class="primary small" onclick="edCopyApply()">Use the new copy</button><button class="small ghost" onclick="ed.copy=null;edInspector()">Keep mine</button></div>`;
+}
+async function edCopyApply() {
+  try { await api(`/v1/clips/${ed.st.id}/copy`, { method: "PUT", body: ed.copy.proposed }); toast("New title and description saved"); ed.copy = null; edInspector(); }
+  catch (e) { toast(e.message); }
+}
 // ---------- mixer and music (M4)
 function edMix(k, v, typing) { ed.st.mix = { ...ed.st.mix, [k]: +v }; ed.pending = { game_db: "Game volume", music_db: "Music volume", voice_db: "Voice volume", music_shift_s: "Move the song" }[k]; edFlags(); if (!typing) edInspector(); }
 function edShiftSong(beats) {
@@ -1647,6 +1745,7 @@ function edInspector() {
       ${s.markers.length ? `<div class="small muted" style="margin-top:8px">${s.markers.length} marker${s.markers.length > 1 ? "s" : ""}${s.markers.some(m => edSrcToOut(m.src_s) == null) ? ", some at moments that aren't in the Short now" : ""}.</div>` : ""}`;
   const mx = s.mix, sl = (k, label, lo, hi) => `<div class="edrow"><label>${label}</label><input type="range" min="${lo}" max="${hi}" step="1" value="${mx[k]}" aria-label="${label} volume in decibels"
     oninput="edMix('${k}',this.value,true);this.nextElementSibling.textContent=(this.value>0?'+':'')+this.value+' dB'"><span class="small">${mx[k] > 0 ? "+" : ""}${mx[k]} dB</span></div>`;
+  html += edAiBox();
   html += edScriptBox();
   html += `<div class="sect"><h2>Mixer</h2>${sl("game_db", "Game", -30, 12)}${ed.audio?.music ? sl("music_db", "Music", -30, 12) : ""}${s.voice ? sl("voice_db", "Voice", -20, 12) : ""}
     <div class="small faint">On top of what the style planned (0 dB = as planned). Heard after Update preview; the export is loudness-matched.</div></div>`;
@@ -1817,6 +1916,7 @@ async function edRender(kind, quiet) {
     if (kind === "final") toast("Saved and exported");
     renderEditor(); $("#edtl").scrollLeft = sl;
     $("#edstatus").textContent = kind === "draft" ? (full ? "Preview updated (full quality)" : "Preview updated (fast: half size, 30 fps)") : "Saved and exported to your Shorts folder";
+    if (ed.st.replan_note && ed.st.replan_note !== ed.lastNote) { ed.lastNote = ed.st.replan_note; $("#edstatus").textContent = ed.st.replan_note; }
     const v = $("#edvid"); v.onloadeddata = () => { v.currentTime = Math.min(t, ed.st.duration); edTick(); };
     if (local) { edQueueSave(); edNote(); }
   } catch (e) {

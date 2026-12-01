@@ -748,6 +748,7 @@ class ClipService:
             "layout": clip.layout,
             "export_preset": str(clip.publish.get("export_preset") or "1080p60"),
             "mix": _mix(clip.publish.get("mix")),
+            "quiet": list(clip.publish.get("quiet") or []),
             "voice": _voice_view(clip),
             "caption_styles": {k: v[0] for k, v in CAPTION_PRESETS.items()},
         }  # fmt: skip
@@ -865,6 +866,7 @@ class ClipService:
         caption_style: str | None = None,
         export_preset: str | None = None,
         mix: dict[str, Any] | None = None,
+        quiet: list[dict[str, Any]] | None = None,
     ) -> Clip:  # fmt: skip
         """Save a timeline edit. New cuts or effect switches re-plan the effects and
         re-sync the music; text placed by hand is kept from then on. plan=False (editor
@@ -942,6 +944,11 @@ class ClipService:
                 clip.publish["overlays_edited"] = True
         elif bar_was and not bar_now:
             clip.overlays = [o for o in clip.overlays if o.style != "bar"]
+        if quiet is not None:  # narration-free moments, in recording time so they survive cuts
+            ok = [z for z in quiet[:50] if float(z["src_b"]) - float(z["src_a"]) >= 0.2]
+            zones = [{"src_a": round(float(z["src_a"]), 2), "src_b": round(float(z["src_b"]), 2)}
+                     for z in ok]  # fmt: skip
+            clip.publish = {**clip.publish, "quiet": zones}
         if mix is not None:
             clip.publish = {**clip.publish, "mix": _mix(mix)}
         if export_preset in ("1080p60", "1080p30", "720p"):

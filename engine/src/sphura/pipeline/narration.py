@@ -376,3 +376,46 @@ def mix_track(
     peak = float(np.abs(out).max()) or 1.0
     out *= min(1.0, 0.9 / peak)
     return np.stack([out, out], axis=1)
+
+
+# ---------- Script Studio: one line rewritten, a few alternatives to pick from ----------
+
+REWRITE_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {"options": {"type": "array", "items": {"type": "string"}}},
+    "required": ["options"],
+}
+
+
+def rewrite_prompt(line: dict[str, Any], others: list[str], fact: str, max_words: int,
+                   tone: str, hint: str, game: str) -> str:  # fmt: skip
+    kind = line.get("kind", "reaction")
+    rule = (f"It states this fact and nothing more: {fact}" if fact else
+            "It is a reaction: no facts, events or numbers that aren't in the line.")  # fmt: skip
+    return "\n".join(x for x in [
+        f"Game: {F_GAME_NAMES.get(game, game)}",
+        f"Rewrite one voice-over line of a gaming Short ({kind}). Give 3 different versions.",
+        f"Current line: \"{line.get('text', '')}\"",
+        ("The other lines (don't repeat them): " + " / ".join(f'"{o}"' for o in others))
+        if others else "",
+        rule,
+        f"Each version at most {max_words} words, so it fits its spot.",
+        f"Tone: {tone}." if tone else "",
+        f"The creator wants: {hint}" if hint else "",
+        "Spoken English, contractions, no emojis or hashtags.",
+    ] if x)  # fmt: skip
+
+
+def rewrite_options(raw: list[Any], line: dict[str, Any], fact: str, max_words: int) -> list[str]:
+    """Alternatives that keep the rules: facts keep their numbers, reactions make no claims."""
+    out: list[str] = []
+    for r in raw:
+        text = re.sub(r"\s+", " ", str(r)).strip().strip('"')
+        if not text or text in out or len(text.split()) > max_words + 2:
+            continue
+        if fact and not _numbers_ok(text, fact):
+            continue
+        if not fact and (re.search(r"\d", text) or not guard_claims(text)):
+            continue
+        out.append(text)
+    return out[:3]

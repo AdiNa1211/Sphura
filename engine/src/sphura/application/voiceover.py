@@ -22,11 +22,12 @@ from sphura.domain.errors import NotFoundError, SphuraError
 from sphura.domain.models import Clip
 from sphura.infrastructure.ai.qwen_voice import DESIGNS, QwenVoice
 from sphura.infrastructure.ai.voice import DEFAULT_VOICE, VOICES, KokoroVoice
+from sphura.pipeline import facts as F
 from sphura.pipeline import narration as N
 from sphura.pipeline import voice_audio as VA
 from sphura.pipeline import voice_intel as VI
 from sphura.pipeline.trending import detect_game
-from sphura.ports.ai import ImageInput, LLMProvider
+from sphura.ports.ai import ImageInput, LLMProvider, LLMRequest
 from sphura.ports.repositories import ClipRepository
 from sphura.ports.storage import StorageProvider
 
@@ -352,7 +353,7 @@ class VoiceoverService:
             placed_at = list(starts)
         else:
             transcript = self._optional(self._queries.transcript, clip.project_id)
-            spans = N.speech_spans(clip, transcript)
+            spans = sorted(N.speech_spans(clip, transcript) + quiet_spans(clip))
             placed_at = N.place([len(a) / sr for a, sr in audio], spans, total)
         placed, parts = [], []
         for ln, (a, sr), t in zip(lines, audio, placed_at, strict=True):
@@ -390,6 +391,33 @@ class VoiceoverService:
         if effect:
             self._clips.save(clip)
         return effect
+
+    def rewrite_line(self, clip: Clip, index: int, max_words: int, tone: str = "",
+                     hint: str = "") -> list[str]:  # fmt: skip
+        """Three alternatives for one line, by the same rules as the script."""
+        e = next((e for e in clip.effects if e["type"] == "voiceover"), None)
+        if not e or not 0 <= index < len(e["lines"]):
+            raise NotFoundError("no such voice-over line")
+        if self._llm is None:
+            raise SphuraError("Start Ollama, then restart SPHURA, to rewrite lines")
+        game = self.game_of(clip) or ""
+        ln = e["lines"][index]
+        fact_obj = F.by_id(game).get(str(ln.get("fact_id") or "")) if game else None
+        fact = fact_obj.text if fact_obj else ""
+        others = [x["text"] for i, x in enumerate(e["lines"]) if i != index]
+        prompt = N.rewrite_prompt(ln, others, fact, max(3, max_words), tone[:60], hint[:200], game)
+        req = LLMRequest(system=N.SYSTEM, prompt=prompt, images=[],
+                         json_schema=N.REWRITE_SCHEMA, max_tokens=400)  # fmt: skip
+        resp = self._llm.complete(req)
+        try:
+            raw = json.loads(resp.text).get("options") or []
+        except ValueError:
+            raw = []
+        out = N.rewrite_options(raw, ln, fact, max(3, max_words))
+        if not out:
+            raise SphuraError("The AI's versions broke the script rules (made-up facts or too "
+                              "long). Try again, or edit the line yourself.")  # fmt: skip
+        return out
 
     def durations(self, lines: list[dict[str, Any]], voice: str, game: str | None) -> list[float]:
         """Seconds each line takes when spoken (voiced now and cached, so apply is instant)."""
@@ -494,3 +522,22 @@ def _reference(
     design = seg.get("design") or VI.design_for(VI.personality(pid), "neutral")
     tag = hashlib.sha1(design[0].encode()).hexdigest()[:6]  # a new description, a new voice
     return f"p_{pid}_{group}_{tag}", (design[0], design[1])
+
+
+def quiet_spans(clip: Clip) -> list[tuple[float, float]]:
+    """Moments you marked to keep clear of narration, on the Short's timeline."""
+    out = []
+    for z in clip.publish.get("quiet") or []:
+        a, b = _src_out(clip, float(z["src_a"])), _src_out(clip, float(z["src_b"]))
+        if a is not None and b is not None and b > a:
+            out.append((a, b))
+    return out
+
+
+def _src_out(clip: Clip, src: float) -> float | None:
+    t = sum(s.duration_s for s in clip.render_segments()) - clip.duration_s  # the cold open
+    for seg in clip.segments:
+        if seg.start_s - 1e-6 <= src <= seg.end_s + 1e-6:
+            return round(clip.to_output_time(t + src - seg.start_s), 3)
+        t += seg.duration_s
+    return None

@@ -22,13 +22,13 @@ window.addEventListener("beforeunload", e => {
 // ---------- History (undo/redo) and autosave ----------
 // Every change is detected by comparing the editable state after a pointer release, a field
 // change or a typing pause, so no edit can skip the history. Sites only name the step.
-const ED_KEYS = ["segments", "overlays", "fx_off", "caption_bar", "speed", "seg_audio", "markers", "captions", "narration", "caption_style", "export_preset", "mix"];
+const ED_KEYS = ["segments", "overlays", "fx_off", "caption_bar", "speed", "seg_audio", "markers", "captions", "narration", "caption_style", "export_preset", "mix", "quiet"];
 function edSnap() {
   const s = ed.st;
   return JSON.stringify({ segments: s.segments, overlays: s.overlays, fx_off: s.fx_off, caption_bar: !!s.caption_bar,
-    speed: s.speed, seg_audio: s.seg_audio, markers: s.markers, captions: s.captions, narration: s.narration, caption_style: s.caption_style, export_preset: s.export_preset, mix: s.mix });
+    speed: s.speed, seg_audio: s.seg_audio, markers: s.markers, captions: s.captions, narration: s.narration, caption_style: s.caption_style, export_preset: s.export_preset, mix: s.mix, quiet: s.quiet });
 }
-function edDefaults(st) { st.mix ??= { game_db: 0, music_db: 0, voice_db: 0, music_shift_s: 0 }; st.export_preset ??= "1080p60"; st.captions ??= []; st.narration ??= []; st.caption_style ??= "classic"; st.speed ??= []; st.seg_audio ??= st.segments.map(() => ({ gain_db: 0, mute: false })); st.markers ??= []; st.teaser_s ??= st.teaser_out; return st; }
+function edDefaults(st) { st.quiet ??= []; st.mix ??= { game_db: 0, music_db: 0, voice_db: 0, music_shift_s: 0 }; st.export_preset ??= "1080p60"; st.captions ??= []; st.narration ??= []; st.caption_style ??= "classic"; st.speed ??= []; st.seg_audio ??= st.segments.map(() => ({ gain_db: 0, mute: false })); st.markers ??= []; st.teaser_s ??= st.teaser_out; return st; }
 function edKeys() { for (const o of [...ed.st.overlays, ...ed.st.speed, ...ed.st.markers, ...ed.st.captions]) if (o._k == null) o._k = ++ed.k; }
 function edFlags() {
   // What the preview shows vs what's edited: unrendered cuts play live from the recording
@@ -89,7 +89,7 @@ function edBody(v) {
   return { segments: v.segments, overlays: v.overlays, fx_off: v.fx_off, caption_bar: v.caption_bar,
     speed: v.speed, segment_audio: v.seg_audio, markers: v.markers,
     captions: v.captions.map(({ start, end, speaker, text }) => ({ start, end, speaker, text })),
-    narration: v.narration.map(({ i, text }) => ({ i, text })), caption_style: v.caption_style, export_preset: v.export_preset, mix: v.mix };
+    narration: v.narration.map(({ i, text }) => ({ i, text })), caption_style: v.caption_style, export_preset: v.export_preset, mix: v.mix, quiet: v.quiet };
 }
 async function edSave(leaving) {
   // Stores the edit list only (no render); the effects re-plan at the next preview or export
@@ -812,13 +812,14 @@ function edDraw() {
       title="Narration caption (timed to the voice): ${esc(n.text)}"><span>🎙 ${esc(n.text)}</span></div>`).join("")
     + (s.captions.length || s.narration.length ? "" : `<span class="ednone">No captions: add one at the playhead from the inspector</span>`);
   const vl = s.voice?.lines || [], drop = vl.filter(l => l.dropped).length;
-  const vo = vl.map((l, k) => l.dropped || l.start == null ? "" : `<div class="edblk vo ${edIsSel("vo", k) ? "on" : ""} ${ed.voBad?.has(k) ? "warn" : ""}" data-vo="${k}" style="transform:translateX(${l.start * pps}px);width:${Math.max(8, (l.end - l.start) * pps)}px"
-      title="${esc(l.text)}${l.mood ? " · " + l.mood : ""} · drag to move"><span>${ed.voBad?.has(k) ? "⚠ " : ""}${esc(l.text)}</span></div>`).join("")
+  const pace = s.voice ? edPacing() : {};
+  const vo = vl.map((l, k) => l.dropped || l.start == null ? "" : `<div class="edblk vo ${edIsSel("vo", k) ? "on" : ""} ${ed.voBad?.has(k) || pace[k] ? "warn" : ""}" data-vo="${k}" style="transform:translateX(${l.start * pps}px);width:${Math.max(8, (l.end - l.start) * pps)}px"
+      title="${esc(l.text)}${l.mood ? " · " + l.mood : ""}${pace[k] ? " · " + esc(pace[k].join("; ")) : ""} · drag to move"><span>${ed.voBad?.has(k) || pace[k] ? "⚠ " : ""}${esc(l.text)}</span></div>`).join("")
     + (drop ? `<button class="edvodrop" onclick="edSelect('vo',${vl.findIndex(l => l.dropped)})" title="Lines that didn't fit between the dialogue: select one to place it">${drop} line${drop > 1 ? "s" : ""} didn't fit</button>` : "")
     + (vl.length ? "" : `<span class="ednone">No voice-over: add one from the Shorts page</span>`);
   const th = { video: edTrackH("video", 48), audio: edTrackH("audio", 34), music: edTrackH("music", 34), text: Math.max(ed.th.closed.text ? 12 : 0, edTrackH("text", 0), ed.th.closed.text ? 0 : Math.max(1, lanes.length) * 28 + 8) };
   $("#edtl").innerHTML = `<div class="edinner" style="width:${W}px">
-    <div class="edruler"><div class="edticks">${edRuler(total, pps)}</div>${loop}${mks}<span id="edhov" class="edhov" hidden></span></div>
+    <div class="edruler"><div class="edticks">${edRuler(total, pps)}</div>${loop}${edQuietHtml(pps)}${mks}<span id="edhov" class="edhov" hidden></span></div>
     ${edTrack("video", "Video", th.video, teaser + segs + spd, ed.dirtyCuts && s.speed.length ? ` <span class="faint">· speed shows after Update preview</span>` : "")}
     ${edTrack("audio", "Game audio", th.audio, tzA + aud + `<canvas id="edcv-audio" class="edcv"></canvas>`)}
     ${edTrack("music", "Music", th.music, mus + `<canvas id="edcv-music" class="edcv"></canvas>`)}
@@ -849,6 +850,7 @@ function edLayout() {
   });
   tl.querySelectorAll(".edblk.teaser, .edblk.aud.tz").forEach(el => el.style.width = edOut(edLead()) * pps + "px");
   tl.querySelectorAll("[data-txt]").forEach(el => { const o = s.overlays[+el.dataset.txt]; if (o) edPos(el, o.start_s * pps, Math.max(8, (Math.min(o.end_s, total) - o.start_s) * pps)); });
+  tl.querySelectorAll("[data-qz]").forEach(el => { const r = edQuietOut(s.quiet[+el.dataset.qz] || {}); if (r) edPos(el, r[0] * pps, (r[1] - r[0]) * pps); });
   tl.querySelectorAll("[data-vo]").forEach(el => { const l = s.voice?.lines[+el.dataset.vo]; if (l && l.start != null) edPos(el, l.start * pps, Math.max(8, (l.end - l.start) * pps)); });
   tl.querySelectorAll("[data-cap]").forEach(el => { const c = s.captions[+el.dataset.cap]; if (c) edPos(el, c.start * pps, Math.max(8, (Math.min(c.end, total) - c.start) * pps)); });
   tl.querySelectorAll("[data-nar]").forEach(el => { const n = s.narration[+el.dataset.nar]; if (n) edPos(el, n.start * pps, Math.max(8, (n.end - n.start) * pps)); });
@@ -865,7 +867,7 @@ function edSelValid(x) {
   if (!x) return false;
   const s = ed.st;
   return x.kind === "seg" ? !!s.segments[x.i] : x.kind === "txt" ? !!s.overlays[x.i] : x.kind === "spd" ? !!s.speed[x.i] && !ed.dirtyCuts
-    : x.kind === "mk" ? !!s.markers[x.i] : x.kind === "vo" ? !!s.voice?.lines[x.i] : x.kind === "cap" ? !!s.captions[x.i] : x.kind === "nar" ? !!s.narration[x.i] : true;
+    : x.kind === "mk" ? !!s.markers[x.i] : x.kind === "qz" ? !!s.quiet[x.i] : x.kind === "vo" ? !!s.voice?.lines[x.i] : x.kind === "cap" ? !!s.captions[x.i] : x.kind === "nar" ? !!s.narration[x.i] : true;
 }
 function edSelAll() { return [ed.sel, ...ed.multi].filter(x => x && edSelValid(x)); }
 function edIsSel(kind, i) { return edSelAll().some(x => x.kind === kind && x.i === i); }
@@ -887,6 +889,7 @@ function edMarkSel() {
   tl.querySelectorAll("[data-mk]").forEach(el => el.classList.toggle("on", edIsSel("mk", +el.dataset.mk)));
   tl.querySelectorAll("[data-cap]").forEach(el => el.classList.toggle("on", edIsSel("cap", +el.dataset.cap)));
   tl.querySelectorAll("[data-vo]").forEach(el => el.classList.toggle("on", edIsSel("vo", +el.dataset.vo)));
+  tl.querySelectorAll("[data-qz]").forEach(el => el.classList.toggle("on", edIsSel("qz", +el.dataset.qz)));
   tl.querySelectorAll("[data-nar]").forEach(el => el.classList.toggle("on", edIsSel("nar", +el.dataset.nar)));
   tl.querySelector(".edblk.mus")?.classList.toggle("on", ed.sel?.kind === "music");
   edFab();
@@ -899,6 +902,7 @@ function edSelRange(x) {
   if (x.kind === "spd") return edSpeedOut(s.speed[x.i]);
   if (x.kind === "mk") { const t = edSrcToOut(s.markers[x.i].src_s); return t == null ? null : [t, t]; }
   if (x.kind === "cap") return [s.captions[x.i].start, s.captions[x.i].end];
+  if (x.kind === "qz") { const z = edQuietOut(s.quiet[x.i]); return z; }
   if (x.kind === "vo") { const l = s.voice?.lines[x.i]; return l && l.start != null ? [l.start, l.end] : null; }
   if (x.kind === "nar") return [s.narration[x.i].start, s.narration[x.i].end];
   return null;
@@ -938,6 +942,7 @@ function edDown(ev) {
   if (t.closest("#edfab, .edcol")) return; // their buttons handle the click
   const split = t.closest(".edsplit"); if (split) return edResizeTrack(ev, split.dataset.tr);
   const mk = t.closest("[data-mk]"); if (mk) return edDragMarker(ev, +mk.dataset.mk);
+  const qz = t.closest("[data-qz]"); if (qz) { ev.preventDefault(); return edSelect("qz", +qz.dataset.qz); }
   if (t.closest(".edruler") || t.closest(".edphh")) return edScrub(ev);
   if (ed.orig) {
     const sg = t.closest(".edblk.seg"); if (sg) return edDragSeg(ev, +sg.dataset.i);
@@ -1251,8 +1256,10 @@ function edDragVo(ev, k) {
     l.start = +a.toFixed(2); l.end = +(a + len).toFixed(2); moved = Math.abs(a - s0) > 0.02; edReq();
   }, () => {
     if (!moved) return;
-    const ls = edVoiceLines(); ls[k].start = l.start; l.start = s0; l.end = s0 + len; // shown again from the server's answer
-    edVoiceApply(ls, `Move voice line ${k + 1}`);
+    const ls = edVoiceLines(), to = l.start; ls[k].start = to; l.start = s0; l.end = s0 + len; // shown again from the server's answer
+    const zone = edQuietSpans().some(([a, b]) => to < b && to + len > a);
+    (zone ? askBox({ title: "Narrate over a clear moment?", body: "You marked this moment to keep clear of narration. Move the line here anyway?", ok: "Move it here" }) : Promise.resolve(true))
+      .then(ok => ok ? edVoiceApply(ls, `Move voice line ${k + 1}`) : edDraw());
   });
 }
 function edVoRetake() { const k = ed.sel?.i, ls = edVoiceLines(); ls[k].take = (ls[k].take || 0) + 1; edVoiceApply(ls, `New take of line ${k + 1}`); }
@@ -1285,6 +1292,87 @@ function edVoIssues(k) {
   for (const f of [...(r.estimates || []), ...(r.measured?.flags || [])]) if (f.line === li) out.push(esc(f.message));
   return out.length ? `<div class="small" style="color:var(--accent2);margin-top:6px">⚠ ${out.join("<br>⚠ ")}</div>` : `<div class="small" style="color:var(--good);margin-top:6px">✓ No problems found in the quality check</div>`;
 }
+// ---------- Script Studio (M5): narration-free moments, coverage, pacing and line rewrites
+function edQuietOut(z) {
+  const a = edSrcToOut(z.src_a), b = edSrcToOut(z.src_b);
+  return a == null || b == null || b <= a ? null : [a, b];
+}
+function edQuietSpans() { return ed.st.quiet.map(edQuietOut).filter(Boolean); }
+function edQuietHtml(pps) {
+  return ed.st.quiet.map((z, i) => { const r = edQuietOut(z); return r ? `<i class="edqz ${edIsSel("qz", i) ? "on" : ""}" data-qz="${i}" style="transform:translateX(${r[0] * pps}px);width:${(r[1] - r[0]) * pps}px" title="No narration here (click to select)"></i>` : ""; }).join("");
+}
+function edAddQuiet(at, b) {
+  const t = at ?? edNow(), [o0, o1] = b != null ? [t, b] : ed.loop || [Math.max(0, t - 1), Math.min(edTotal(), t + 1)];
+  const a = edPreToSrc(edPre(o0)), z = edPreToSrc(edPre(o1));
+  if (a == null || z == null || z - a < 0.2) return toast("Pick a moment inside one part of the Short");
+  ed.st.quiet.push({ src_a: +a.toFixed(2), src_b: +z.toFixed(2) }); ed.sel = { kind: "qz", i: ed.st.quiet.length - 1 };
+  edDraw(); edInspector(); edCommit("Keep narration clear");
+}
+function edKeyHit() {
+  const sp = ed.st.speed.find(p => /slow/.test(p.type || "")) || ed.st.speed[0];
+  if (sp) return edOut(sp.start_s);
+  const d = ed.audio?.music?.dip; return d ? d[0] + 0.5 : null;
+}
+function edSuggestQuiet() {
+  const out = [], kh = edKeyHit();
+  if (kh != null) out.push(["The key hit", kh - 0.5, kh + 0.7]);
+  for (const c of ed.st.captions) out.push([`“${c.text.slice(0, 40)}”`, c.start - 0.15, c.end + 0.15]);
+  const have = edQuietSpans();
+  return out.filter(([, a, b]) => !have.some(([x, y]) => a < y && b > x));
+}
+function edAddSuggested(all, k) {
+  const sug = edSuggestQuiet(); for (const [, a, b] of all ? sug : [sug[k]]) edAddQuiet(Math.max(0, a), Math.min(edTotal(), b));
+}
+function edVoPlaced() { return (ed.st.voice?.lines || []).map((l, k) => ({ ...l, k })).filter(l => !l.dropped && l.start != null).sort((a, b) => a.start - b.start); }
+function edPacing() {
+  // Per line: speed, overlap with dialogue, next line, narration-free moments and the key hit
+  const lines = edVoPlaced(), dlg = ed.st.captions.map(c => [c.start, c.end]), zones = edQuietSpans(), kh = edKeyHit(), out = {};
+  const ov = (a, b, list) => list.reduce((n, [x, y]) => n + Math.max(0, Math.min(b, y) - Math.max(a, x)), 0);
+  lines.forEach((l, j) => {
+    const msgs = [], dur = l.end - l.start, wps = l.text.split(/\s+/).filter(Boolean).length / Math.max(0.1, dur), next = lines[j + 1];
+    if (wps > 3.3) msgs.push(`Fast: ${wps.toFixed(1)} words a second (over 3.3 is hard to follow)`);
+    const d = ov(l.start, l.end, dlg); if (d > 0.3) msgs.push(`Talks over dialogue for ${d.toFixed(1)} s`);
+    if (next && next.start < l.end - 0.05) msgs.push(`Runs ${(l.end - next.start).toFixed(1)} s into the next line`);
+    else if (next && next.start - l.end < 0.25) msgs.push("No breathing room before the next line");
+    const z = ov(l.start, l.end, zones); if (z > 0.1) msgs.push(`In a narration-free moment for ${z.toFixed(1)} s`);
+    if (kh != null && l.start < kh + 0.5 && l.end > kh - 0.5) msgs.push("Lands on the key hit: let it breathe");
+    if (l.end > edTotal() + 0.05) msgs.push("Runs past the end of the Short");
+    if (msgs.length) out[l.k] = msgs;
+  });
+  return out;
+}
+function edCoverage() {
+  const T = edTotal(), step = 0.1, nar = edVoPlaced().map(l => [l.start, l.end]), dlg = ed.st.captions.map(c => [c.start, c.end]);
+  let n = 0, d = 0, both = 0, cnt = 0;
+  const inn = (t, list) => list.some(([a, b]) => t >= a && t < b);
+  for (let t = 0; t < T; t += step) { const x = inn(t, nar), y = inn(t, dlg); cnt++; if (x && y) both++; else if (x) n++; else if (y) d++; }
+  const p = v => Math.round(v / Math.max(1, cnt) * 100);
+  return { nar: p(n), dlg: p(d), both: p(both), rest: Math.max(0, 100 - p(n) - p(d) - p(both)) };
+}
+function edScriptBox() {
+  const s = ed.st, cv = edCoverage(), pace = edPacing(), sug = edSuggestQuiet(), probs = Object.entries(pace);
+  const bar = `<div class="edcov" role="img" aria-label="Narration ${cv.nar}%, dialogue ${cv.dlg}%, both ${cv.both}%, music or game only ${cv.rest}%">
+    <i style="width:${cv.nar}%;background:#c98a3a" title="Narration"></i><i style="width:${cv.both}%;background:var(--bad)" title="Narration over dialogue"></i><i style="width:${cv.dlg}%;background:#2f6f91" title="Dialogue"></i><i style="width:${cv.rest}%" title="Game or music only"></i></div>
+    <div class="small muted">Narration ${cv.nar + cv.both}% · dialogue ${cv.dlg + cv.both}%${cv.both ? ` · <span style="color:var(--bad)">over dialogue ${cv.both}%</span>` : ""} · game or music only ${cv.rest}%</div>`;
+  return `<div class="sect"><h2>Script</h2>${s.voice ? bar : `<div class="small muted">No voice-over on this Short yet.</div>`}
+    ${s.voice ? (probs.length ? `<div class="small" style="margin-top:6px"><b>${probs.length} line${probs.length > 1 ? "s" : ""} to check</b>${probs.map(([k, m]) => `<div><a href="#" onclick="edSelect('vo',${k});edJump(ed.st.voice.lines[${k}].start);return false">Line ${+k + 1}</a>: ${m.map(esc).join("; ")}</div>`).join("")}</div>`
+      : `<div class="small" style="color:var(--good);margin-top:6px">✓ Pacing looks fine</div>`) : ""}
+    <div class="small" style="margin-top:8px"><b>Narration-free moments</b> ${s.quiet.length ? `· ${s.quiet.length} marked (hatched on the ruler)` : ""}</div>
+    <div class="row" style="margin-top:4px"><button onclick="edAddQuiet()" title="Around the playhead, or the looped stretch">Keep clear here</button>${sug.length ? `<button onclick="edAddSuggested(true)">Add ${sug.length} suggested</button>` : ""}</div>
+    ${sug.length ? `<div class="small faint" style="margin-top:4px">Suggested: ${sug.slice(0, 4).map(([w], k) => `<a href="#" onclick="edAddSuggested(false,${k});return false">${esc(w)}</a>`).join(", ")}${sug.length > 4 ? "…" : ""}</div>` : ""}
+    <div class="small faint">New voice-over scripts and lines that don't have a fixed spot stay out of these moments.</div></div>`;
+}
+async function edVoRewrite(k, btn) {
+  const lines = edVoPlaced(), j = lines.findIndex(l => l.k === k), l = ed.st.voice.lines[k];
+  const until = lines[j + 1]?.start ?? edTotal(), from = l.dropped || l.start == null ? edNow() : l.start;
+  const maxw = Math.max(4, Math.floor((until - from - 0.3) * 2.6));
+  btn.disabled = true; btn.innerHTML = `<span class="spin"></span> Writing…`;
+  try {
+    const r = await api(`/v1/clips/${ed.st.id}/voiceover/lines/${k}/rewrite`, { method: "POST", body: { max_words: maxw, hint: $("#edvohint")?.value || "" } });
+    ed.voAlt = { k, options: r.options }; edInspector();
+  } catch (e) { toast(e.message); btn.disabled = false; btn.textContent = "Rewrite…"; }
+}
+function edVoPick(k, i) { const t = ed.voAlt?.options[i]; if (!t) return; ed.voAlt = null; const ls = edVoiceLines(); ls[k].text = t; ls[k].caption = ""; edVoiceApply(ls, `Rewrite line ${k + 1}`); }
 // ---------- mixer and music (M4)
 function edMix(k, v, typing) { ed.st.mix = { ...ed.st.mix, [k]: +v }; ed.pending = { game_db: "Game volume", music_db: "Music volume", voice_db: "Voice volume", music_shift_s: "Move the song" }[k]; edFlags(); if (!typing) edInspector(); }
 function edShiftSong(beats) {
@@ -1370,9 +1458,11 @@ function edMenuItems(at) {
   if (x?.kind === "vo") return [{ label: "Listen", fn: edVoListen }, { label: "New take", fn: edVoRetake }, { label: "Go to", fn: () => edJump(s.voice.lines[x.i].start ?? 0) }, "-", { label: "Delete line", kbd: "Del", fn: edDelete }];
   if (x?.kind === "cap") return [{ label: "Edit caption", fn: edCapFocus }, { label: "Fix a name everywhere…", fn: edFixNames }, { label: "Go to", fn: () => edJump(s.captions[x.i].start) }, "-", { label: "Delete caption", kbd: "Del", fn: edDelete }];
   if (x?.kind === "nar") return [{ label: "Edit what the caption shows", fn: edCapFocus }, { label: "Fix a name everywhere…", fn: edFixNames }, { label: "Go to", fn: () => edJump(s.narration[x.i].start) }];
-  if (x?.kind === "music") return [{ label: "Change the song on the Shorts page", fn: () => toast("Use Change under this Short on the Shorts page") }];
+  if (x?.kind === "music") return [{ label: "Change the song…", fn: () => edInspector() }];
+  if (x?.kind === "qz") return [{ label: "Allow narration here again", kbd: "Del", fn: edDelete }];
   return [{ label: "Add a marker here", kbd: "B", fn: () => edAddMarker(at) }, { label: "Add text here", fn: () => { if (at != null) edGoto(at); setTimeout(edAddText, 60); } },
     { label: "Add a caption here", fn: () => { if (at != null) edGoto(at); setTimeout(edAddCaption, 60); } },
+    { label: "Keep narration clear here", fn: () => edAddQuiet(at) },
     { label: ed.loop ? "Stop looping" : "Loop the whole Short", fn: () => { ed.sel = null; edLoopToggle(); } },
     { label: "Fit the Short in view", kbd: "Z", fn: edFitZoom }, { label: ed.snap ? "Turn snapping off" : "Turn snapping on", fn: edSnapToggle }];
 }
@@ -1462,6 +1552,10 @@ function edInspector() {
       <div class="row" style="margin-top:10px"><button class="primary" onclick="edAddPick()">＋ Add to Short</button>
         <button onclick="$('#edvid').currentTime=ed.pick[0];$('#edvid').play()">▶ Play it</button><div class="grow"></div>
         <button onclick="edSetMarks(null,null);ed.sel=null;edDraw();edInspector()">Clear marks</button></div>`;
+  } else if (ed.sel?.kind === "qz" && s.quiet[ed.sel.i]) {
+    const r = edQuietOut(s.quiet[ed.sel.i]) || [0, 0];
+    html = `<h2>Narration-free moment · ${(r[1] - r[0]).toFixed(1)} s</h2><div class="small muted">From ${r[0].toFixed(1)} s to ${r[1].toFixed(1)} s. New scripts and lines without a fixed spot stay out of it; it follows its moment when you re-cut.</div>
+      <div class="row" style="margin-top:10px"><button onclick="edJump(${r[0]})">Go to</button><div class="grow"></div><button onclick="edDelete()">${ic("trash")} Allow narration again</button></div>`;
   } else if (ed.sel?.kind === "vo" && s.voice?.lines[ed.sel.i]) {
     const k = ed.sel.i, l = s.voice.lines[k];
     html = `<h2>Voice line ${k + 1}${l.dropped ? "" : ` · ${(l.end - l.start).toFixed(1)} s`}</h2>
@@ -1470,6 +1564,9 @@ function edInspector() {
       <div class="row"><button onclick="edVoText(${k})">Say this instead</button><span class="small faint grow">Records the new words (other lines keep their audio).</span></div>
       <div class="edrow"><label>Mood</label><select aria-label="Mood" onchange="edVoMood(${k},this.value)">${["", ...ED_MOODS].map(m => `<option value="${m}" ${m === (l.mood || "") ? "selected" : ""}>${m ? m[0].toUpperCase() + m.slice(1) : "As planned"}</option>`).join("")}</select></div>
       <div class="row" style="margin-top:8px"><button onclick="edVoListen()" ${l.dropped ? "disabled" : ""}>▶ Listen</button><button onclick="edVoRetake()">↻ New take${l.take ? ` (take ${l.take + 1})` : ""}</button><div class="grow"></div><button onclick="edDelete()">${ic("trash")} Delete</button></div>
+      ${(edPacing()[k] || []).map(m => `<div class="small" style="color:var(--accent2);margin-top:4px">⏱ ${esc(m)}</div>`).join("")}
+      <div class="sect"><h2>Rewrite</h2><div class="row"><input id="edvohint" style="flex:1" placeholder="Optional: what to change (shorter, funnier…)" aria-label="What to change"><button onclick="edVoRewrite(${k},this)">Rewrite…</button></div>
+        ${ed.voAlt?.k === k ? ed.voAlt.options.map((o, i) => `<button class="ghost" style="display:block;width:100%;text-align:left;margin-top:4px;white-space:normal" onclick="edVoPick(${k},${i})">“${esc(o)}”</button>`).join("") + `<div class="small faint">Pick one to record it; your line stays until you do.</div>` : `<div class="small faint">Three versions sized to fit this line's spot, by the same fact rules as the script.</div>`}</div>
       ${edVoIssues(k)}${ed.voBusy ? `<div class="small muted" style="margin-top:6px"><span class="spin"></span> Updating…</div>` : ""}`;
   } else if (ed.sel?.kind === "cap" && s.captions[ed.sel.i]) {
     const c = s.captions[ed.sel.i], i = ed.sel.i;
@@ -1550,6 +1647,7 @@ function edInspector() {
       ${s.markers.length ? `<div class="small muted" style="margin-top:8px">${s.markers.length} marker${s.markers.length > 1 ? "s" : ""}${s.markers.some(m => edSrcToOut(m.src_s) == null) ? ", some at moments that aren't in the Short now" : ""}.</div>` : ""}`;
   const mx = s.mix, sl = (k, label, lo, hi) => `<div class="edrow"><label>${label}</label><input type="range" min="${lo}" max="${hi}" step="1" value="${mx[k]}" aria-label="${label} volume in decibels"
     oninput="edMix('${k}',this.value,true);this.nextElementSibling.textContent=(this.value>0?'+':'')+this.value+' dB'"><span class="small">${mx[k] > 0 ? "+" : ""}${mx[k]} dB</span></div>`;
+  html += edScriptBox();
   html += `<div class="sect"><h2>Mixer</h2>${sl("game_db", "Game", -30, 12)}${ed.audio?.music ? sl("music_db", "Music", -30, 12) : ""}${s.voice ? sl("voice_db", "Voice", -20, 12) : ""}
     <div class="small faint">On top of what the style planned (0 dB = as planned). Heard after Update preview; the export is loudness-matched.</div></div>`;
   html += `<div class="sect"><h2>Captions</h2>
@@ -1664,6 +1762,7 @@ function edDuplicate() {
 }
 function edDelete() {
   const items = edSelAll(), s = ed.st; if (!items.length) return;
+  if (items.length === 1 && items[0].kind === "qz") { s.quiet.splice(items[0].i, 1); ed.sel = null; edDraw(); edInspector(); return edCommit("Allow narration again"); }
   if (items.length === 1 && items[0].kind === "vo") {
     const k = items[0].i, ls = edVoiceLines(); ls.splice(k, 1); ed.sel = null; return edVoiceApply(ls, "Delete voice line");
   }

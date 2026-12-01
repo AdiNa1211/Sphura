@@ -130,6 +130,7 @@ class EditorSave(BaseModel):
     caption_style: str | None = None
     export_preset: str | None = None  # 1080p60 | 1080p30 | 720p
     mix: dict[str, Any] | None = None  # game_db, music_db, voice_db, music_shift_s
+    quiet: list[dict[str, Any]] | None = None  # narration-free: src_a, src_b (recording time)
 
 
 class EditorAudio(BaseModel):
@@ -551,6 +552,17 @@ def build_router(dependencies: list[Any]) -> APIRouter:
         state = engine.clips.editor_state(clip_id)
         return {k: state[k] for k in ("voice", "narration", "version", "draft_fresh")}
 
+    @r.post("/v1/clips/{clip_id}/voiceover/lines/{index}/rewrite", dependencies=dependencies)
+    def clip_voiceover_rewrite(
+        clip_id: str, index: int, body: dict[str, Any], engine: Engine
+    ) -> dict[str, Any]:
+        clip = engine.voiceover.get(clip_id)
+        opts = engine.voiceover.rewrite_line(
+            clip, index, int(body.get("max_words") or 12), str(body.get("tone") or ""),
+            str(body.get("hint") or ""),
+        )  # fmt: skip
+        return {"options": opts}
+
     @r.get("/v1/clips/{clip_id}/voiceover/report", dependencies=dependencies)
     def clip_voiceover_report(
         clip_id: str, engine: Engine, refresh: bool = False
@@ -862,7 +874,7 @@ def build_router(dependencies: list[Any]) -> APIRouter:
             plan=body.render != "none", base_version=body.base_version,
             speed=body.speed, segment_audio=body.segment_audio, markers=body.markers,
             captions=body.captions, narration=body.narration, caption_style=body.caption_style,
-            export_preset=body.export_preset, mix=body.mix,
+            export_preset=body.export_preset, mix=body.mix, quiet=body.quiet,
         )  # fmt: skip
         if body.render == "none":
             return {"job_id": None, "version": clip.version}

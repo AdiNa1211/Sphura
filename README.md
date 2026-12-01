@@ -53,6 +53,8 @@ Development history: [CHANGELOG.md](CHANGELOG.md) · Technical design: [docs/ARC
 | **Voice Intelligence** | A per-game pronunciation dictionary (Kratos, Jörmungandr, Hræsvelgr…) built from your footage, wikis and the AI, which you can verify and edit; 8 narrator personalities; a mood and pace per line; natural phrasing (numbers, years, abbreviations said properly). |
 | **Voice quality checks** | After recording: speaker consistency, loudness, clipping and pace are measured; game names are checked by listening back with speech recognition; any single line can be redone without re-recording the rest. A benchmark compares the voice engines on 7 scene types with your own ratings. Nothing is rejected automatically. |
 | **Lore Studio** | Indexes your footage once (a frame every 10 s plus the speech) into scenes with characters and places, collects facts from Fandom and Wikipedia with sources, and suggests lore and story Shorts that use your own clips. |
+| **Lore scripts** | Turns a story idea into a narration script in one of 6 styles (Cinematic storyteller, Lore expert, Documentary, Dark & mysterious, Gaming hype, Casual & funny). Every fact cites its sources, fan theories must be said to be theories, quotes must really be spoken in your footage, and a second AI pass checks each line against its sources. You edit, rewrite or keep each line, then approve the script. |
+| **Lore Shorts** | An approved script becomes a 9:16 Short: every line is voiced, the footage is cut to each line's length from its own scenes, quotes play from the game itself, the game sound dips under the narrator, and captions, music and a description with source credits are added. It opens in the timeline editor like any Short. |
 
 **Everything else**
 
@@ -61,6 +63,7 @@ Development history: [CHANGELOG.md](CHANGELOG.md) · Technical design: [docs/ARC
 | **YouTube downloads** | A queue and library for videos, playlists and channels you own or have permission to use: one link box that detects which it is, live progress with what's left, quality choice, any download folder (external drives included), pause/resume, crash recovery, and **Open in editor**. |
 | **Taste learning** | 👍 / 👎 on moments and Shorts, and future rankings learn what you like. |
 | **Hardware-aware** | Tests which GPU encoders actually work (NVENC, QSV, AMF, …) and uses the GPU for transcription when it can, falling back to the CPU safely. |
+| **Storage** | Scans SPHURA's data, your exports and download folders and shows what takes space by category (footage, renders, previews, AI music, voice, models…) and which project uses each file. Read-only for now. |
 | **Themes** | Four colour themes (Graphite, Midnight, Mono, Ember), switchable at the bottom of the sidebar. |
 
 ## Screenshots
@@ -194,7 +197,9 @@ Then:
 
 **Voice-overs:** on a Short, press the 🎙 button, pick a voice, **Write script with AI**, edit the lines (each has a mood), then **Apply & re-render**. The **Voice quality** report appears underneath; **Redo** re-records one line. Names, personality and delivery are set in **Voice Intelligence**.
 
-**Lore Studio:** pick the game, index your footage on the **Footage** tab (runs in the background, about 20–30 min per hour of footage), then **Discover story ideas**. Every fact links to its source on the **Sources** tab.
+**Lore Studio:** pick the game, index your footage on the **Footage** tab (runs in the background, about 20–30 min per hour of footage), then **Discover story ideas**. Every fact links to its source on the **Sources** tab. On an idea, press **Write script** and pick a style. On the **Scripts** tab, fix or **Keep** the flagged lines, press **Approve script**, then choose a narrator and press **Make the Short**. When it's ready, **Open in editor** to fine-tune and export.
+
+**Storage:** open **Storage** in the sidebar and press **Scan** to see what uses space. Click a category to list its files.
 
 **Highlight reel:** press **★ Highlight reel → + New highlight reel**, drop in your clips (or **Add videos…**), press **Find highlights**, review and arrange the picks, choose a platform preset, then **Generate video**.
 

@@ -2,6 +2,13 @@
 
 The full development history of SPHURA, phase by phase. This was the project README until the docs were reorganised; the new [README](README.md) covers setup and usage.
 
+## 2026-12-01
+
+- **Lore scripts:** a story idea becomes a cited narration script in one of 6 styles. Facts need a source, theories must be hedged, quotes must be in the footage, and an AI pass checks each line against its sources. Lines can be edited, rewritten by the AI or kept after review; a script must be approved before it's voiced.
+- **Lore Shorts:** an approved script becomes a 9:16 Short cut from one recording: lines voiced first and footage cut to their length, quotes played from the game's audio, game sound lowered under the narrator, captions, music and a description with source credits. It opens in the timeline editor.
+- **Storage Manager (step 1):** a read-only scan of SPHURA's data, exports and download folders, grouped by category, with which project uses each file.
+- **Voices:** a stress test for the Qwen engines (29 clips, checked by listening back), clearing a rating, one preview playing at a time, choosing the default narrator voice, and an in-app confirm dialog.
+
 ## 2026-11-22
 
 - **Shorts Intelligence (phase 1):** a new section that researches public YouTube Shorts for God of War Ragnarök, Phantom Blade Zero and similar action games through the official YouTube Data API (your own free key). Every refresh stores public metrics as a snapshot, so changes are tracked; Shorts are never duplicated. Each Short gets an Observed Performance Score (reach vs channel size, age-adjusted views, engagement), categories (viral, trending, small creator, consistent) with the reason, and metadata patterns of the top quarter. See section 20 of the architecture doc.

@@ -30,11 +30,19 @@ def _parse(text: str) -> dict[str, Any]:
 
 
 class LoreScriptService:
-    def __init__(self, repo: Any, llm: LLMProvider | None, root: Path) -> None:
+    def __init__(self, repo: Any, llm: LLMProvider | None, root: Path, voiceover: Any = None,
+                 clips: Any = None, clip_repo: Any = None, assets: Any = None,
+                 queries: Any = None) -> None:  # fmt: skip
         self._repo = repo  # SqliteLoreRepository
         self._llm = llm
         self._root = root
         self._lock = threading.Lock()
+        self._vo = voiceover
+        self._clips = clips  # ClipService
+        self._clip_repo = clip_repo
+        self._assets = assets
+        self._queries = queries
+        self._making: set[str] = set()  # scripts whose Short is being made right now
 
     # ---------- storage ----------
 
@@ -62,6 +70,13 @@ class LoreScriptService:
         segs = s.get("segments") or []
         text = " ".join(x["text"] for x in segs)
         open_ = [x["id"] for x in segs if x["check"]["status"] != "ok" and not x.get("keep")]
+        sh = s.get("short")
+        if sh and sh.get("status") == "working" and s["id"] not in self._making:
+            s["short"] = {
+                **sh,
+                "status": "failed",
+                "error": "Stopped when SPHURA closed: make it again",
+            }
         return {
             **s,
             "words": LS.words(text),
@@ -297,3 +312,119 @@ class LoreScriptService:
             )
         s.update(status="approved", approved_at=_now())
         return self._save(s)
+
+    # ---------- Phase 3: the Short ----------
+
+    def make_short(self, sid: str, voice: str) -> dict[str, Any]:
+        """Voices the approved script, cuts the footage to it and renders a 9:16 Short.
+        Making it again replaces the same Short, so edits to the script carry over."""
+        s = self._raw(sid)
+        if s.get("status") != "approved":
+            raise SphuraError("Approve the script first")
+        if (s.get("short") or {}).get("status") == "working":
+            raise SphuraError("The Short is already being made")
+        voices = {v["id"] for v in self._vo.status()["voices"] if v["ready"]}
+        if voice not in voices:
+            raise SphuraError("That voice isn't installed")
+        s["short"] = {**(s.get("short") or {}), "status": "working", "voice": voice,
+                      "step": "Voicing the narration", "error": None, "warnings": []}  # fmt: skip
+        self._making.add(sid)
+        self._save(s)
+        threading.Thread(
+            target=self._short, args=(s, voice), daemon=True, name="lore-short"
+        ).start()
+        return self._view(s)
+
+    def _step(self, s: dict[str, Any], text: str) -> None:
+        s["short"]["step"] = text
+        self._save(s)
+
+    def _short(self, s: dict[str, Any], voice: str) -> None:
+        try:
+            s["short"].update(self._cut(s, voice), status="ready", step="")
+        except Exception as e:
+            log.exception("lore short failed")
+            s["short"].update(status="failed", error=str(e) or type(e).__name__)
+        self._making.discard(s["id"])
+        self._save(s)
+
+    def _cut(self, s: dict[str, Any], voice: str) -> dict[str, Any]:
+        from sphura.application.clips import shorts_folder
+        from sphura.domain.models import AspectRatio, Clip, TextOverlay, TimeRange
+        from sphura.pipeline.fx_context import TOGGLES
+
+        segs, scenes = s["segments"], s["scenes"]
+        aid = LS.main_asset(segs, scenes)
+        asset = self._assets.get(aid) if aid else None
+        if aid is None or asset is None or asset.media_info is None:
+            raise SphuraError("The video these scenes come from isn't in SPHURA any more")
+        pid = next(sc["project_id"] for sc in scenes.values() if sc["asset_id"] == aid)
+        src_s = float(asset.media_info.duration_s)
+        spans = [LS.quote_span(x, scenes, aid) if x["kind"] == "quote" else None for x in segs]
+        said = [{"kind": "fact", "text": x["text"]} for x, sp in zip(segs, spans, strict=True)
+                if sp is None]  # fmt: skip
+        durs = iter(self._vo.durations(said, voice, s["game"]))
+        dur_per = [None if sp is not None else next(durs) for sp in spans]
+        self._step(s, "Cutting the footage")
+        cut = LS.cut_short(segs, spans, dur_per, scenes, self._repo.scenes(asset_id=aid), aid,
+                           src_s)  # fmt: skip
+        if not cut["parts"]:
+            raise SphuraError("No footage could be matched to the script")
+        old_id = (s.get("short") or {}).get("clip_id")
+        clip = self._clip_repo.get(old_id) if old_id else None
+        if clip is None or clip.asset_id != aid:
+            clip = Clip(project_id=pid, asset_id=aid, title=s["title"], segments=[],
+                        aspect=AspectRatio.VERTICAL, candidate_id=f"lore:{s['id']}")  # fmt: skip
+        clip.title = s["title"]
+        clip.segments = [TimeRange(p["start_s"], p["end_s"]) for p in cut["parts"]]
+        # Game sound low under the narrator, full when a quote is heard from the game
+        clip.segment_audio = [{"gain_db": 0.0 if p["game"] else -9.0, "mute": False}
+                              for p in cut["parts"]]  # fmt: skip
+        clip.effects, clip.captions, clip.crop_path = [], [], []
+        first = cut["starts"][0] + 2.5 if cut["starts"] else 3.0
+        clip.overlays = [TextOverlay(s["title"], 0.1, round(min(3.0, first), 2), "hook")]
+        t = 0.0
+        for p in cut["parts"]:
+            d = p["end_s"] - p["start_s"]
+            if p["game"]:
+                clip.overlays.append(TextOverlay(segs[p["line"]]["text"], round(t, 2),
+                                                 round(t + d, 2), "plain", y=0.62))  # fmt: skip
+            t += d
+        name = self._queries.project(pid).name
+        # Narration-led: no punch-ins, shakes or cold open unless switched on in the editor
+        fx_off = clip.publish.get("fx_off") if clip.publish.get("lore_script") else sorted(TOGGLES)
+        clip.publish = {**_copy(s), "export_dir": str(shorts_folder(name) / "lore"),
+                        "lore_script": s["id"], "fx_off": fx_off}  # fmt: skip
+        self._clip_repo.save(clip)
+        self._step(s, "Laying the narration")
+        self._vo.apply(clip, voice, said, starts=cut["starts"])
+        warns = list(cut["warnings"])
+        try:
+            self._clips.set_music(clip.id, "auto")
+        except Exception as e:
+            warns.append(f"No music added: {e}")
+        self._step(s, "Rendering")
+        job = self._clips.rerender(clip.id)
+        return {"clip_id": clip.id, "project_id": pid, "job_id": job.id, "warnings": warns,
+                "seconds": cut["duration_s"], "made_at": _now()}  # fmt: skip
+
+
+def _copy(s: dict[str, Any]) -> dict[str, Any]:
+    """Title, description with source credits (CC BY-SA asks for them) and hashtags."""
+    seen, credits = set(), []
+    for p in s["passages"].values():
+        if p.get("url") and p["url"] not in seen:
+            seen.add(p["url"])
+            credits.append(f"{p['site']}: {p['page']} ({p['url']}) {p.get('license', '')}".strip())
+    game = {"gow": "#GodOfWar #GodOfWarRagnarok", "pbz": "#PhantomBladeZero"}.get(s["game"], "")
+    desc = s["idea"].get("pitch", "")
+    if any(x["kind"] == "theory" for x in s["segments"]):
+        desc += "\n\nParts of this are fan theories, not confirmed lore."
+    if credits:
+        desc += "\n\nSources:\n" + "\n".join(credits[:8])
+    return {
+        "title": s["title"][:100],
+        "description": desc.strip(),
+        "hashtags": f"{game} #Lore #Shorts".strip(),
+        "edited": True,
+    }

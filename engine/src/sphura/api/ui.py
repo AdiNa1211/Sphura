@@ -979,6 +979,10 @@ def build_router(dependencies: list[Any]) -> APIRouter:
     def lore_script_approve(sid: str, engine: Engine) -> dict[str, Any]:
         return engine.lore_scripts.approve(sid)
 
+    @r.post("/v1/lore/scripts/{sid}/short", dependencies=dependencies)
+    def lore_short(sid: str, body: dict[str, Any], engine: Engine) -> dict[str, Any]:
+        return engine.lore_scripts.make_short(sid, str(body.get("voice") or ""))
+
     @r.post("/v1/lore/scripts/{sid}/lines/{line_id}/rewrite", dependencies=dependencies)
     def lore_line_rewrite(
         sid: str, line_id: str, body: LoreLineRewrite, engine: Engine

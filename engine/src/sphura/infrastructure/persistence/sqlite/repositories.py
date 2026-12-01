@@ -403,7 +403,9 @@ class SqliteClipRepository:
         rows = self._db.conn.execute(
             "SELECT id, candidate_id FROM clips WHERE project_id = ?", (project_id,)
         ).fetchall()
-        stale = [r["id"] for r in rows if r["candidate_id"] not in candidate_ids]
+        # Lore Shorts aren't cut from a highlight: they stay when the highlights change
+        stale = [r["id"] for r in rows if r["candidate_id"] not in candidate_ids
+                 and not str(r["candidate_id"] or "").startswith("lore:")]  # fmt: skip
         self._db.conn.executemany("DELETE FROM clips WHERE id = ?", [(i,) for i in stale])
         return len(stale)
 

@@ -278,3 +278,101 @@ def rewrite_prompt(seg: dict[str, Any], passages: dict[str, Any], style: str, hi
 
 def mentions(text: str, name: str) -> bool:
     return plain(name) in plain(text)
+
+
+# ---------- Phase 3: cutting a narration-led Short from an approved script ----------
+
+LEAD_S, TAIL_S, MIN_PART_S = 0.12, 0.25, 1.2
+
+
+def main_asset(segs: list[dict[str, Any]], scenes: dict[str, Any]) -> str | None:
+    """The video most lines' scenes come from: a Short is cut from one recording."""
+    count: dict[str, int] = {}
+    for x in segs:
+        for s in x["scenes"]:
+            if s in scenes:
+                count[scenes[s]["asset_id"]] = count.get(scenes[s]["asset_id"], 0) + 1
+    if not count:
+        first = next(iter(scenes.values()), None)
+        return first["asset_id"] if first else None
+    return max(count, key=lambda a: count[a])
+
+
+def quote_span(
+    seg: dict[str, Any], scenes: dict[str, Any], asset: str
+) -> tuple[float, float] | None:
+    """Where the quoted words are said in the main video, to play them from the footage."""
+    for sid in seg["scenes"]:
+        sc = scenes.get(sid)
+        if not sc or sc["asset_id"] != asset:
+            continue
+        lines = sc.get("dialogue") or []
+        for i, d in enumerate(lines):
+            if _quote_in(seg["text"], {"dialogue": [d]}):
+                nxt = lines[i + 1]["t"] if i + 1 < len(lines) else None
+                est = words(d["text"]) / WORDS_PER_S + 0.6
+                end = min(d["t"] + est, nxt) if nxt and nxt > d["t"] + 0.8 else d["t"] + est
+                return round(max(0.0, d["t"] - 0.15), 2), round(min(end, d["t"] + 8.0), 2)
+    return None
+
+
+def _named(text: str, sc: dict[str, Any]) -> int:
+    return sum(1 for c in sc.get("characters") or [] if mentions(text, c))
+
+
+def cut_short(segs: list[dict[str, Any]], spans: list[tuple[float, float] | None],
+              durations: list[float | None], scenes: dict[str, Any], pool: list[dict[str, Any]],
+              asset: str, src_s: float) -> dict[str, Any]:  # fmt: skip
+    """Footage per line: narrated lines run over their own scenes (or the closest match in
+    this video); quotes play from the footage. Returns parts, narration starts, warnings."""
+    used: dict[str, float] = {}  # scene id -> next unused second
+    heard = [sp for sp in spans if sp is not None]  # quotes: don't also show them under narration
+    parts: list[dict[str, Any]] = []
+    starts: list[float] = []
+    warns: list[str] = []
+    t = 0.0
+    for i, (x, span, dur) in enumerate(zip(segs, spans, durations, strict=True)):
+        if span is not None:  # a quote, heard from the game itself
+            parts.append({"line": i, "start_s": span[0], "end_s": span[1], "game": True})
+            t += span[1] - span[0]
+            continue
+        need = max(MIN_PART_S, (dur or 0.0) + LEAD_S + TAIL_S)
+        starts.append(round(t + LEAD_S, 2))
+        own = [scenes[s] for s in x["scenes"] if s in scenes and scenes[s]["asset_id"] == asset]
+        if x["scenes"] and not own:
+            warns.append(f"Line {i + 1}: its scene is in another video, so a scene from this "
+                         "one is shown instead")  # fmt: skip
+        text = x["text"]
+        rest = sorted(
+            (sc for sc in pool if sc not in own),
+            key=lambda sc: (-_named(text, sc), sc.get("kind") != "cinematic"),
+        )
+        if not own and not rest:
+            warns.append(f"Line {i + 1}: no footage to show")
+            continue
+        # A long line is shown over two scenes when it has them
+        n = 2 if need > 5 and len(own) + len(rest) > 1 else 1
+        each = need / n
+
+        def start(sc: dict[str, Any], each: float = each) -> float:
+            a = float(used.get(sc["id"], sc["start_s"]))
+            for q0, q1 in heard:
+                if a < q1 and a + each > q0:
+                    a = q1
+            return a
+
+        def fits(sc: dict[str, Any], each: float = each) -> bool:
+            return bool(start(sc) + each <= max(sc["end_s"], sc["start_s"] + each) + 3)
+
+        picks = [sc for sc in [*own, *rest] if fits(sc)][:n]
+        if len(picks) < n:  # everything used up: show the line's own scene again
+            picks += [sc for sc in [*own, *rest] if sc not in picks][: n - len(picks)]
+            for sc in picks:
+                used.pop(sc["id"], None)
+        for sc in picks:
+            a = min(start(sc), max(0.0, src_s - each))
+            parts.append({"line": i, "start_s": round(a, 2), "end_s": round(a + each, 2),
+                          "game": False})  # fmt: skip
+            used[sc["id"]] = a + each
+        t += need
+    return {"parts": parts, "starts": starts, "warnings": warns, "duration_s": round(t, 2)}

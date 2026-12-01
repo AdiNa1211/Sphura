@@ -328,37 +328,34 @@ class VoiceoverService:
 
     # --- voicing -----------------------------------------------------------------------
 
-    def apply(self, clip: Clip, voice: str, lines: list[dict[str, Any]]) -> dict[str, Any]:
+    def apply(self, clip: Clip, voice: str, lines: list[dict[str, Any]],
+              starts: list[float] | None = None) -> dict[str, Any]:  # fmt: skip
         """Speaks the approved lines, places them and stores the track on the clip.
-        Returns the effect (with lines that didn't fit marked as dropped)."""
+        Returns the effect (with lines that didn't fit marked as dropped). `starts`: fixed
+        start times (narration-led Shorts), instead of fitting lines between the speech."""
         if voice not in VOICES:
             raise SphuraError("unknown voice")
-        lines = [N.line(str(x.get("kind", "reaction")), str(x.get("text", "")).strip(),
-                        str(x.get("fact_id", "")), str(x.get("source", "")),
-                        x.get("direction") if isinstance(x.get("direction"), dict) else None)
-                 | ({"take": int(x["take"])} if x.get("take") else {})
-                 for x in lines if str(x.get("text", "")).strip()]  # fmt: skip
+        lines = _clean(lines)
         game = self.game_of(clip)
+        old = next((e for e in clip.effects if e["type"] == "voiceover"), None)
+        if starts is None and old and old.get("fixed") and len(old["lines"]) == len(lines):
+            starts = [float(x.get("start", 0.0)) for x in old["lines"]]  # a new take, same spot
         clip.effects = [e for e in clip.effects if e["type"] != "voiceover"]
         if not lines:
             self._clips.save(clip)
             return {}
-        # One narration: each line starts in the voice the one before ended on, so moods
-        # only switch reference when they really change (see voice_intel.smooth_moods)
-        plans, prev = [], None
-        for ln in lines:
-            take = {"take": ln["take"]} if ln.get("take") else None
-            pl = self.plan(ln["text"], voice, game, ln.get("direction"), take, None, prev)
-            prev = pl.get("last_group")
-            plans.append(pl)
-            ln["key"] = pl["key"]
-        audio = [_read(self._spoken(pl, voice)) for pl in plans]
+        audio = self._voice(lines, voice, game)
         total = clip.output_duration_s
-        transcript = self._optional(self._queries.transcript, clip.project_id)
-        spans = N.speech_spans(clip, transcript)
-        starts = N.place([len(a) / sr for a, sr in audio], spans, total)
+        fixed = starts is not None and len(starts) == len(lines)
+        placed_at: list[float | None]
+        if starts is not None and fixed:
+            placed_at = list(starts)
+        else:
+            transcript = self._optional(self._queries.transcript, clip.project_id)
+            spans = N.speech_spans(clip, transcript)
+            placed_at = N.place([len(a) / sr for a, sr in audio], spans, total)
         placed, parts = [], []
-        for ln, (a, sr), t in zip(lines, audio, starts, strict=True):
+        for ln, (a, sr), t in zip(lines, audio, placed_at, strict=True):
             if t is None:
                 placed.append({**ln, "dropped": True})
                 continue
@@ -368,10 +365,29 @@ class VoiceoverService:
         out = self._storage.artifact_path(clip.project_id, "voice", f"{clip.id}.wav")
         _write(out, track, 48000)
         effect = {"type": "voiceover", "path": str(out), "voice": voice, "lines": placed,
-                  "version": 1}  # fmt: skip
+                  "version": 1} | ({"fixed": True} if fixed else {})  # fmt: skip
         clip.effects.append(effect)
         self._clips.save(clip)
         return effect
+
+    def durations(self, lines: list[dict[str, Any]], voice: str, game: str | None) -> list[float]:
+        """Seconds each line takes when spoken (voiced now and cached, so apply is instant)."""
+        if voice not in VOICES:
+            raise SphuraError("unknown voice")
+        return [round(len(a) / sr, 3) for a, sr in self._voice(_clean(lines), voice, game)]
+
+    def _voice(self, lines: list[dict[str, Any]], voice: str,
+               game: str | None) -> list[tuple[np.ndarray, int]]:  # fmt: skip
+        # One narration: each line starts in the voice the one before ended on, so moods
+        # only switch reference when they really change (see voice_intel.smooth_moods)
+        plans, prev = [], None
+        for ln in lines:
+            take = {"take": ln["take"]} if ln.get("take") else None
+            pl = self.plan(ln["text"], voice, game, ln.get("direction"), take, None, prev)
+            prev = pl.get("last_group")
+            plans.append(pl)
+            ln["key"] = pl["key"]
+        return [_read(self._spoken(pl, voice)) for pl in plans]
 
     def remove(self, clip: Clip) -> None:
         clip.effects = [e for e in clip.effects if e["type"] != "voiceover"]
@@ -405,6 +421,14 @@ class VoiceoverService:
             return fn(project_id)
         except Exception:
             return None
+
+
+def _clean(lines: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [N.line(str(x.get("kind", "reaction")), str(x.get("text", "")).strip(),
+                   str(x.get("fact_id", "")), str(x.get("source", "")),
+                   x.get("direction") if isinstance(x.get("direction"), dict) else None)
+            | ({"take": int(x["take"])} if x.get("take") else {})
+            for x in lines if str(x.get("text", "")).strip()]  # fmt: skip
 
 
 def _lang(voice: str) -> str:

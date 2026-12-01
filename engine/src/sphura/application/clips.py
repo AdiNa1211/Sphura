@@ -733,6 +733,7 @@ class ClipService:
             "id": clip.id, "project_id": clip.project_id, "title": clip.title,
             "style": clip.style, "aspect": clip.aspect.value,
             "out_w": g.out_w, "out_h": g.out_h, "bar_h": g.bar_h,
+            "src_aspect": round(v.display_width / v.display_height, 4), "video_h": g.video_h,
             "source_duration": asset.media_info.duration_s,
             "segments": [[s.start_s, s.end_s] for s in clip.segments],
             "segments_out": _segments_out(clip),
@@ -1141,15 +1142,16 @@ class ClipService:
     def draft_path(self, clip_id: str) -> Path:
         return self._draft_info(self._get(clip_id))[0]
 
-    def frame_slot(self, clip_id: str, t: float) -> tuple[Path, str, float]:
+    def frame_slot(self, clip_id: str, t: float, width: int = 160) -> tuple[Path, str, float]:
         """Cache file, source and snapped time of a filmstrip frame (every 0.5 s of the
-        recording, shared by all Shorts of the stream)."""
+        recording, shared by all Shorts of the stream); wider ones for framing."""
         clip = self._get(clip_id)
         asset = self._assets.get(clip.asset_id)
         if asset is None:
             raise NotFoundError("source video not found")
         half = max(0, round(t * 2))
-        path = self._storage.artifact_path(clip.project_id, "thumbs", f"strip_{half}.jpg")
+        name = f"strip_{half}.jpg" if width == 160 else f"strip_{half}_w{width}.jpg"
+        path = self._storage.artifact_path(clip.project_id, "thumbs", name)
         return path, asset.source_uri, half / 2
 
     def source_path(self, clip_id: str) -> Path:

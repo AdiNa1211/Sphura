@@ -899,11 +899,12 @@ def build_router(dependencies: list[Any]) -> APIRouter:
         return FileResponse(path, media_type="video/mp4", headers={"Cache-Control": "no-store"})
 
     @r.get("/v1/clips/{clip_id}/frame.jpg", dependencies=dependencies)
-    def strip_frame(clip_id: str, t: float, engine: Engine) -> FileResponse:
-        path, uri, at = engine.clips.frame_slot(clip_id, t)
+    def strip_frame(clip_id: str, t: float, engine: Engine, w: int = 160) -> FileResponse:
+        w = 640 if w > 160 else 160  # filmstrip, or a bigger frame to frame a part on
+        path, uri, at = engine.clips.frame_slot(clip_id, t, w)
         if not path.is_file():
             try:
-                jpeg = engine.sampler.sample(uri, [at], 160)[0]
+                jpeg = engine.sampler.sample(uri, [at], w)[0]
             except Exception as e:  # e.g. past the end of the recording
                 raise HTTPException(404, "no frame there") from e
             path.write_bytes(jpeg)

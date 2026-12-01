@@ -8,7 +8,7 @@ The full development history of SPHURA, phase by phase. This was the project REA
 - **Editor audio and voice-over (M4):** a Voice-over track (drag a line to move it; change its words, mood or take; delete; place lines that didn't fit; quality warnings per line; undo), a mixer (game, music, voice) and music in the editor (change the song, move it by beats).
 - **Script Studio (M5):** narration-free moments (marked or suggested; new narration stays out of them; they follow re-cuts), a coverage bar, pacing checks per line (too fast, over dialogue, no breathing room, on the key hit, past the end) and AI rewrites of one line with 3 versions that fit its spot.
 - **Editor AI suggestions (M6):** dead air, an earlier hook, cuts on the beat, music under dialogue and narration over dialogue, each with Show, Apply (one undo step) and Skip; new title and description written from the edited cut; a note saying what the automatic re-plan changed.
-- **Editor framing and export (M7):** per-part framing (Auto, Left, Centre, Right, Custom position); export quality 1080p up to 60 fps, 1080p 30 fps or 720p (fastest); time left while exporting.
+- **Editor framing and export (M7):** per-part framing (Auto, Left, Centre, Right, Custom position, or drag the 9:16 window on the preview); export quality 1080p up to 60 fps, 1080p 30 fps or 720p (fastest); time left while exporting.
 
 ## 2026-12-01
 

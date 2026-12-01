@@ -240,7 +240,7 @@ function renderEditor() {
           <button id="edm-rec" onclick="edMode(true)" title="See the whole recording and add more footage to the Short">${ic("reel")} Full recording</button></div>
         <div id="edframe" class="edframe" style="aspect-ratio:${s.out_w}/${s.out_h}">
           <video id="edvid" playsinline preload="auto"></video><div id="edtext" class="edtext"></div><div id="edlive" class="edlive" hidden>LIVE · straight from the recording</div>
-          <video id="edtrimv" class="edtrimv" muted playsinline preload="auto" hidden></video><div id="edtrimlab" class="edtrimlab" hidden></div></div>
+          <video id="edtrimv" class="edtrimv" muted playsinline preload="auto" hidden></video><div id="edtrimlab" class="edtrimlab" hidden></div><div id="edfr" class="edfr" hidden></div></div>
         <div class="edbar" id="edbar"></div>
       </div>
       <div class="card" id="edinspector"></div>
@@ -327,7 +327,7 @@ function edToolbar() {
 function edNote() {
   // Says which edits the preview doesn't show yet
   const st = $("#edstatus"); if (!st || ed.busy || ed.live) return;
-  const todo = [ed.dirtyFx && "effects", ed.dirtyBar && "layout", ed.dirtySpeed && "speed", ed.dirtyAudio && "volume"].filter(Boolean);
+  const todo = [ed.dirtyFx && "effects", ed.dirtyBar && "layout", ed.dirtySpeed && "speed", ed.dirtyAudio && "volume or framing"].filter(Boolean);
   if (todo.length) st.textContent = `Not in the preview yet: ${todo.join(", ")}. Press Update preview.`;
   else if (/^Not in the preview/.test(st.textContent)) st.textContent = "";
 }
@@ -1768,6 +1768,7 @@ function edJump(t) { if (ed.orig) edMode(false); edGoto(t + 0.05); setTimeout(ed
 function edSetTime(i, k, v) { const o = ed.st.overlays[i]; o[k] = Math.max(0, +v); if (o.end_s <= o.start_s) o.end_s = o.start_s + 0.5; ed.pending = "Change text timing"; edDraw(); edDrawText(edNow()); }
 const ED_FRAMES = [["auto", "Auto"], ["left", "Left"], ["center", "Centre"], ["right", "Right"], ["custom", "Custom"]];
 function edFramingBox(i) {
+  if (ed.fr != null && ed.fr !== i) setTimeout(() => edFrameOn(null), 0);
   const s = ed.st;
   if (s.out_w > s.out_h) return "";
   const f = s.seg_audio[i]?.frame || { mode: "auto" };
@@ -1775,7 +1776,32 @@ function edFramingBox(i) {
     <div class="row" role="group" aria-label="Framing of this part">${ED_FRAMES.map(([k, l]) => `<button class="${f.mode === k ? "primary" : ""}" onclick="edFrame(${i},'${k}')">${l}</button>`).join("")}</div>
     ${f.mode === "custom" ? `<div class="edrow"><label>Position</label><input type="range" min="0" max="100" step="1" aria-label="Horizontal position" value="${Math.round((f.x ?? 0.5) * 100)}"
       oninput="edFrame(${i},'custom',this.value/100,true);$('#edfx').textContent=this.value+'%'"><span class="small" id="edfx">${Math.round((f.x ?? 0.5) * 100)}%</span></div>` : ""}
+    <div class="row" style="margin-top:6px"><button onclick="edFrameOn(${i})">${ed.fr === i ? "Done framing" : "Frame it on the preview"}</button></div>
     <div class="small faint">${f.mode === "auto" ? "SPHURA's camera follows the characters and the action." : "The camera holds still for this part."} Shows after Update preview.</div>`}</div>`;
+}
+function edFrameOn(i) {
+  // The part's whole recording frame over the preview, with the 9:16 window to drag
+  const box = $("#edfr"); if (!box) return;
+  if (ed.fr === i || i == null) { ed.fr = null; box.hidden = true; box.innerHTML = ""; edInspector(); return; }
+  ed.fr = i; $("#edvid")?.pause();
+  const s = ed.st, [a, b] = s.segments[i], mid = (a + b) / 2, frac = Math.min(1, (s.out_w / (s.video_h || s.out_h)) / (s.src_aspect || 16 / 9));
+  box.hidden = false;
+  box.innerHTML = `<div class="edfrin" style="aspect-ratio:${s.src_aspect || 16 / 9}"><img src="/v1/clips/${s.id}/frame.jpg?t=${mid.toFixed(1)}&w=640" alt="Part ${i + 1} of the recording" draggable="false">
+    <div class="edfrwin" id="edfrwin" style="width:${frac * 100}%" tabindex="0" role="slider" aria-label="Framing of part ${i + 1}" aria-valuemin="0" aria-valuemax="100"></div></div>
+    <div class="edfrtip">Part ${i + 1}: drag the box to what should stay in the Short · ←/→ to nudge</div>`;
+  const win = $("#edfrwin"), inn = box.querySelector(".edfrin");
+  const place = cx => { const l = Math.min(Math.max(cx - frac / 2, 0), 1 - frac); win.style.left = l * 100 + "%"; win.setAttribute("aria-valuenow", Math.round(cx * 100)); win.classList.toggle("auto", !s.seg_audio[i]?.frame); };
+  const cur = () => { const f = s.seg_audio[i]?.frame; return !f ? 0.5 : f.mode === "custom" ? f.x : { left: 0, center: 0.5, right: 1 }[f.mode]; };
+  place(cur());
+  const set = cx => { cx = Math.min(Math.max(cx, frac / 2), 1 - frac / 2); edFrame(i, "custom", cx, true); place(cx); };
+  win.onpointerdown = e => {
+    e.preventDefault(); win.setPointerCapture(e.pointerId);
+    const r = inn.getBoundingClientRect(), off = e.clientX - win.getBoundingClientRect().left;
+    win.onpointermove = m => set((m.clientX - off - r.left) / r.width + frac / 2);
+    win.onpointerup = () => { win.onpointermove = win.onpointerup = null; edCommit(`Framing of part ${i + 1}`); edInspector(); };
+  };
+  win.onkeydown = e => { if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); e.stopPropagation(); set(cur() + (e.key === "ArrowLeft" ? -0.02 : 0.02)); edCommit(`Framing of part ${i + 1}`); } };
+  edInspector();
 }
 function edFrame(i, mode, x, typing) {
   const a = edAudioOf(i);

@@ -32,7 +32,8 @@ def _parse(text: str) -> dict[str, Any]:
 class LoreScriptService:
     def __init__(self, repo: Any, llm: LLMProvider | None, root: Path, voiceover: Any = None,
                  clips: Any = None, clip_repo: Any = None, assets: Any = None,
-                 queries: Any = None) -> None:  # fmt: skip
+                 queries: Any = None, stitcher: Any = None,
+                 ingest: Any = None) -> None:  # fmt: skip
         self._repo = repo  # SqliteLoreRepository
         self._llm = llm
         self._root = root
@@ -43,6 +44,41 @@ class LoreScriptService:
         self._assets = assets
         self._queries = queries
         self._making: set[str] = set()  # scripts whose Short is being made right now
+        self._stitcher = stitcher  # (parts, out, width, height, fps) -> joined video
+        self._ingest = ingest
+
+    def _usable(self, asset_id: str) -> bool:
+        a = self._assets.get(asset_id) if self._assets else None
+        return bool(a and a.media_info and a.media_info.video and Path(a.source_uri).is_file())
+
+    def _stitch(self, s: dict[str, Any], parts: list[dict[str, Any]], main: Any) -> tuple[str, Any]:
+        """One video made of every part's stretch, in order, added to SPHURA as the source of
+        this Short (its own stream "Lore · <title>"). Parts are moved onto its timeline."""
+        from sphura.pipeline.tracks import choose_mix_track
+
+        v = main.media_info.primary_video
+        rows = []
+        for p in parts:
+            a = self._assets.get(p["asset_id"])
+            mix = choose_mix_track(a.media_info.audio)
+            rows.append((a.source_uri, p["start_s"], p["end_s"], mix.index if mix else None))
+        out = self._root.parent / "stitched" / f"{s['id']}.mp4"
+        self._stitcher(rows, out, v.width, v.height, min(v.fps or 30.0, 60.0))
+        pid = (s.get("short") or {}).get("stitch_project")
+        try:
+            r = self._ingest.ingest_local_file(
+                out, project_id=pid, project_name=f"Lore · {s['title']}"
+            )
+        except Exception:  # the stream was deleted: start a new one
+            r = self._ingest.ingest_local_file(out, project_name=f"Lore · {s['title']}")
+        s["short"]["stitch_project"] = r.project.id
+        t = 0.0
+        for p in parts:
+            d = p["end_s"] - p["start_s"]
+            p.update(from_asset=p["asset_id"], from_s=p["start_s"], start_s=round(t, 3),
+                     end_s=round(t + d, 3), asset_id=r.asset.id)  # fmt: skip
+            t += d
+        return r.project.id, r.asset
 
     # ---------- storage ----------
 
@@ -412,9 +448,15 @@ class LoreScriptService:
             raise SphuraError("The video these scenes come from isn't in SPHURA any more")
         pid = next(sc["project_id"] for sc in scenes.values() if sc["asset_id"] == aid)
         src_s = float(asset.media_info.duration_s)
-        spans = [LS.quote_span(x, scenes, aid) if x["kind"] == "quote" else None for x in segs]
-        said = [{"kind": "fact", "text": x["text"]} for x, sp in zip(segs, spans, strict=True)
-                if sp is None]  # fmt: skip
+        # Scenes from several recordings: cut from all of them, then stitch one source video
+        vids = [v for v in LS.videos_of(segs, scenes) if self._usable(v)]
+        multi = self._stitcher is not None and len(vids) > 1 and s.get("multi", True)
+        if not multi:
+            vids = [aid]
+        spans = [LS.quote_span(x, scenes, vids) if x["kind"] == "quote" else None for x in segs]
+        tone = LS.STYLES.get(s.get("style") or "", ("", "", ""))[2]  # the style's narrator
+        said = [{"kind": "fact", "text": x["text"], "personality": tone}
+                for x, sp in zip(segs, spans, strict=True) if sp is None]  # fmt: skip
 
         def voiced(done: int, total: int) -> None:
             s["short"].update(done=done, total=total)
@@ -425,13 +467,21 @@ class LoreScriptService:
         dur_per = [None if sp is not None else next(durs) for sp in spans]
         self._step(s, "Cutting the footage")
         long = s.get("format") == "long"
-        cut = LS.cut_short(segs, spans, dur_per, scenes, self._repo.scenes(asset_id=aid), aid,
-                           src_s, max_shot=7.0 if long else 5.0)  # fmt: skip
+        pool = [sc for v in vids for sc in self._repo.scenes(asset_id=v)]
+        lens = {v: float(self._assets.get(v).media_info.duration_s) for v in vids}
+        cut = LS.cut_short(segs, spans, dur_per, scenes, pool, None if multi else aid,
+                           lens if multi else src_s, max_shot=7.0 if long else 5.0)  # fmt: skip
+        if multi and len({p["asset_id"] for p in cut["parts"]}) > 1:
+            self._step(s, "Joining scenes from your videos")
+            pid, asset = self._stitch(s, cut["parts"], asset)
+            aid = asset.id
         if not cut["parts"]:
             raise SphuraError("No footage could be matched to the script")
         old_id = (s.get("short") or {}).get("clip_id")
         clip = self._clip_repo.get(old_id) if old_id else None
         aspect = AspectRatio.LANDSCAPE if long else AspectRatio.VERTICAL
+        if clip is not None and clip.project_id == pid:
+            clip.asset_id = aid  # a stitched source made again: same Short, new file
         if clip is None or clip.asset_id != aid:
             clip = Clip(project_id=pid, asset_id=aid, title=s["title"], segments=[],
                         aspect=aspect, candidate_id=f"lore:{s['id']}")  # fmt: skip
@@ -461,10 +511,14 @@ class LoreScriptService:
         chapters = LS.chapter_marks(s.get("chapters") or [], marks) if long else []
         name = self._queries.project(pid).name
         # Narration-led: no punch-ins, shakes or cold open unless switched on in the editor
-        fx_off = clip.publish.get("fx_off") if clip.publish.get("lore_script") else sorted(TOGGLES)
+        fx_off = (clip.publish.get("fx_off") if clip.publish.get("lore_script")
+                  else sorted(set(TOGGLES) - {"detail"}))  # fmt: skip
         folder = shorts_folder(name) / ("lore-long" if long else "lore")
         clip.publish = {**_copy(s, chapters), "export_dir": str(folder),
                         "lore_script": s["id"], "fx_off": fx_off}  # fmt: skip
+        if "detail" not in (fx_off or []):
+            hidden = s["idea"].get("category") == "hidden"
+            clip.effects += LS.detail_zooms(segs, cut["parts"], hidden)
         self._clip_repo.save(clip)
         self._step(s, "Laying the narration")
         self._vo.apply(clip, voice, said, starts=cut["starts"])

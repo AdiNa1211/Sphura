@@ -126,6 +126,7 @@ class ClipService:
         self._analyze = analyze
         self._recent_moods: dict[str, list[str]] = {}  # per project: vary music between clips
         self._ctx: tuple[Any, Any] = (None, None)  # (judgement, transcript) of the clip in hand
+        self.on_replan: Callable[[Clip], Any] | None = None  # set by the container (voice-over)
 
     def generate(
         self,
@@ -407,8 +408,12 @@ class ClipService:
         fx = plan_effects(clip, peak_s, tl, wav, kind)
         voice = [e for e in clip.effects if e["type"] == "voiceover"]  # narration stays
         subs = next((e for e in clip.effects if e["type"] == "subs"), None)
-        fx = filter_off(fx, list(clip.publish.get("fx_off") or []))
-        clip.effects = _keep_user_speed(clip, fx) + voice
+        off = list(clip.publish.get("fx_off") or [])
+        lore = (
+            [] if "detail" in off else _follow_cut(clip, [e for e in clip.effects if e.get("lore")])
+        )
+        fx = filter_off(fx, off)
+        clip.effects = _keep_user_speed(clip, fx) + lore + voice
         if subs is not None:  # captions you edited stay; planned ones follow the new cut
             clip.effects.append(subs if subs.get("edited") else self._resub(clip, subs))
         clip.crop_path = []  # the teaser adds footage the camera must cover
@@ -748,7 +753,8 @@ class ClipService:
                           "owner": o.owner}
                          for o in clip.overlays],
             "fx_off": list(clip.publish.get("fx_off") or []),
-            "fx_kind": kind, "fx_label": LABELS.get(kind, ""), "toggles": list(TOGGLES),
+            "fx_kind": kind, "fx_label": LABELS.get(kind, ""),
+            "toggles": [t for t in TOGGLES if t != "detail" or clip.publish.get("lore_script")],
             "caption_bar": bool(clip.publish.get("caption_bar")),
             "music": gen.get("label") or (Path(music["path"]).stem if music else None),
             "version": clip.version,
@@ -795,6 +801,10 @@ class ClipService:
         path = side.with_name(str(name)) if name else side.with_suffix(".mp4")
         key = info.get("key") if isinstance(info, dict) and path.is_file() else None
         return path, None if key is None else str(key)
+
+    def draft_file(self, clip: Clip) -> Path:
+        """The current preview file of a clip (whether or not it exists yet)."""
+        return self._draft_info(clip)[0]
 
     def _draft_key(self, clip: Clip) -> str | None:
         return self._draft_info(clip)[1]
@@ -1103,6 +1113,8 @@ class ClipService:
         note = _what_changed(before, _fx_counts(clip.effects), kept)
         clip.publish = {k: v for k, v in clip.publish.items() if k != "replan_pending"}
         clip.publish["replan_note"] = note
+        if self.on_replan is not None:
+            self.on_replan(clip)  # narration of Lore Shorts follows the new cut
         return True
 
     @staticmethod
@@ -1134,13 +1146,15 @@ class ClipService:
             return True
         return False
 
-    def draft(self, clip_id: str, full: bool = False) -> Job:
-        """Quick preview render without burned-in text (the editor draws text live)."""
+    def draft(self, clip_id: str, full: bool = False, solo: str | None = None) -> Job:
+        """Quick preview render without burned-in text (the editor draws text live).
+        solo: "game", "music" or "voice" plays only that track in this preview."""
         self.flush_plan(clip_id)
         clip = self._get(clip_id)
+        solo = solo if solo in ("game", "music", "voice") else None
         return self._queue.enqueue(
             Job(type=JobType.RENDER, project_id=clip.project_id,
-                payload={"clip_id": clip.id, "draft": True, "full": full})
+                payload={"clip_id": clip.id, "draft": True, "full": full, "solo": solo})
         )  # fmt: skip
 
     def draft_path(self, clip_id: str) -> Path:
@@ -1299,6 +1313,10 @@ class RenderHandler:
             preview = copy.copy(clip)
             preview.overlays = []  # the editor shows text and captions live on top
             preview.effects = _no_captions(clip.effects)
+            if solo := ctx.job.payload.get("solo"):  # listen to one track; never the export
+                um = dict(clip.publish.get("mix") or {})
+                um.update({f"{k}_off": 1.0 for k in ("game", "music", "voice") if k != solo})
+                preview.publish = {**clip.publish, "mix": um}
             draft = self._storage.artifact_path(clip.project_id, "drafts", f"{clip.id}.mp4")
             ctx.report("render", 0.0, clip.title)
             done = self._renderer.render(
@@ -1308,7 +1326,13 @@ class RenderHandler:
             )  # fmt: skip
             # Which edit this draft shows (and which file): the editor treats older ones as stale
             draft.with_suffix(".json").write_text(
-                json.dumps({"key": draft_key(clip), "file": done.path.name})
+                json.dumps(
+                    {
+                        "key": draft_key(clip) + (f"|solo:{solo}" if solo else ""),
+                        "file": done.path.name,
+                        "solo": solo,
+                    }
+                )
             )
             for prev in draft.parent.glob(f"{clip.id}*.mp4"):
                 if prev != done.path:
@@ -1461,6 +1485,23 @@ def draft_key(clip: Clip) -> str:
         sel["segment_audio"] = d["segment_audio"]
     blob = json.dumps([sel, pub], sort_keys=True, default=str)
     return hashlib.sha1(blob.encode()).hexdigest()[:16]
+
+
+def _follow_cut(clip: Clip, fx: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Effects pinned to a stretch of the recording (src_a..src_b), moved to where that
+    stretch now sits in the Short; dropped when it was cut out."""
+    out = []
+    for e in fx:
+        a, b, pre = float(e["src_a"]), float(e["src_b"]), 0.0
+        for seg in clip.segments:
+            lo, hi = max(a, seg.start_s), min(b, seg.end_s)
+            if hi - lo >= 1.0:
+                s0 = clip.to_output_time(pre + lo - seg.start_s)
+                s1 = clip.to_output_time(pre + hi - seg.start_s)
+                out.append({**e, "start_s": round(s0 + 0.15, 2), "end_s": round(s1 - 0.1, 2)})
+                break
+            pre += seg.duration_s
+    return out
 
 
 def _no_captions(effects: list[dict[str, Any]]) -> list[dict[str, Any]]:

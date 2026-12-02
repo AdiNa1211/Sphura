@@ -330,12 +330,13 @@ class VoiceoverService:
     # --- voicing -----------------------------------------------------------------------
 
     def apply(self, clip: Clip, voice: str, lines: list[dict[str, Any]],
-              starts: list[float] | None = None) -> dict[str, Any]:  # fmt: skip
+              starts: list[float | None] | None = None) -> dict[str, Any]:  # fmt: skip
         """Speaks the approved lines, places them and stores the track on the clip.
         Returns the effect (with lines that didn't fit marked as dropped). `starts`: fixed
         start times (narration-led Shorts), instead of fitting lines between the speech."""
         if voice not in VOICES:
             raise SphuraError("unknown voice")
+        anchors = [x.get("src") for x in lines if str(x.get("text", "")).strip()]
         lines = _clean(lines)
         game = self.game_of(clip)
         old = next((e for e in clip.effects if e["type"] == "voiceover"), None)
@@ -356,12 +357,15 @@ class VoiceoverService:
             spans = sorted(N.speech_spans(clip, transcript) + quiet_spans(clip))
             placed_at = N.place([len(a) / sr for a, sr in audio], spans, total)
         placed, parts = [], []
-        for ln, (a, sr), t in zip(lines, audio, placed_at, strict=True):
-            if t is None:
-                placed.append({**ln, "dropped": True})
+        for ln, (a, sr), t, src in zip(lines, audio, placed_at, anchors, strict=True):
+            if t is None:  # anchored to a moment that was cut out: kept, so it can come back
+                lost = {"src": src, "lost": True} if fixed and src is not None else {}
+                placed.append({**ln, "dropped": True, **lost})
                 continue
             parts.append((t, a, sr))
-            placed.append({**ln, "start": t, "end": round(t + len(a) / sr, 2)})
+            # Fixed lines remember their moment of the recording, so they follow later cuts
+            anchor = {"src": round(_out_to_src(clip, t), 3)} if fixed else {}
+            placed.append({**ln, "start": t, "end": round(t + len(a) / sr, 2), **anchor})
         track = N.mix_track(parts, total)
         out = self._storage.artifact_path(clip.project_id, "voice", f"{clip.id}.wav")
         _write(out, track, 48000)
@@ -370,6 +374,21 @@ class VoiceoverService:
         clip.effects.append(effect)
         self._clips.save(clip)
         return effect
+
+    def reanchor(self, clip: Clip) -> bool:
+        """After the cut changed: each fixed line goes back to its moment of the recording;
+        a line whose moment was cut out is kept aside (lost) until the moment returns."""
+        e = next((e for e in clip.effects if e["type"] == "voiceover"), None)
+        if not e or not e.get("fixed") or clip.render_segments() != clip.segments:
+            return False  # placed between the speech, or a teaser in front: nothing to follow
+        lines = e.get("lines") or []
+        if not lines or any(ln.get("src") is None for ln in lines):
+            return False
+        starts = [_src_to_out(clip, float(ln["src"])) for ln in lines]
+        if starts == [None if ln.get("dropped") else ln.get("start") for ln in lines]:
+            return False
+        self.apply(clip, str(e.get("voice") or ""), [dict(ln) for ln in lines], starts)
+        return True
 
     def edit_lines(self, clip: Clip, lines: list[dict[str, Any]],
                    voice: str | None = None) -> dict[str, Any]:  # fmt: skip
@@ -433,8 +452,9 @@ class VoiceoverService:
         # only switch reference when they really change (see voice_intel.smooth_moods)
         plans, prev = [], None
         for ln in lines:
-            take = {"take": ln["take"]} if ln.get("take") else None
-            pl = self.plan(ln["text"], voice, game, ln.get("direction"), take, None, prev)
+            # take: a re-voiced line; personality: a Lore script's style picks the narrator
+            ov = {k: ln[k] for k in ("take", "personality") if ln.get(k)} or None
+            pl = self.plan(ln["text"], voice, game, ln.get("direction"), ov, None, prev)
             prev = pl.get("last_group")
             plans.append(pl)
             ln["key"] = pl["key"]
@@ -479,11 +499,32 @@ class VoiceoverService:
             return None
 
 
+def _src_to_out(clip: Clip, src: float) -> float | None:
+    """Recording time -> time in the Short, or None when that moment isn't in the cut."""
+    pre = 0.0
+    for seg in clip.segments:
+        if seg.start_s - 0.05 <= src < seg.end_s:
+            return round(clip.to_output_time(pre + max(0.0, src - seg.start_s)), 2)
+        pre += seg.duration_s
+    return None
+
+
+def _out_to_src(clip: Clip, t: float) -> float:
+    """Time in the Short -> recording time (speed changes undone by bisection)."""
+    lo, hi = 0.0, sum(s.duration_s for s in clip.segments)
+    for _ in range(40):
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if clip.to_output_time(mid) < t else (lo, mid)
+    return clip.to_source_time(lo)
+
+
 def _clean(lines: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [N.line(str(x.get("kind", "reaction")), str(x.get("text", "")).strip(),
                    str(x.get("fact_id", "")), str(x.get("source", "")),
                    x.get("direction") if isinstance(x.get("direction"), dict) else None)
             | ({"take": int(x["take"])} if x.get("take") else {})
+            | ({"personality": x["personality"]} if x.get("personality") in VI.PERSONALITIES
+               else {})
             for x in lines if str(x.get("text", "")).strip()]  # fmt: skip
 
 

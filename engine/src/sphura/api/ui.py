@@ -114,6 +114,11 @@ class AddDownloads(BaseModel):
     confirm_rights: bool = False
 
 
+class StorageDelete(BaseModel):
+    ids: list[str] = Field(min_length=1, max_length=20000)
+    in_use_ok: bool = False  # the person confirmed deleting files a Short still uses
+
+
 class EditorSave(BaseModel):
     segments: list[list[float]] | None = None
     overlays: list[dict[str, Any]] | None = None
@@ -131,6 +136,7 @@ class EditorSave(BaseModel):
     export_preset: str | None = None  # 1080p60 | 1080p30 | 720p
     mix: dict[str, Any] | None = None  # game_db, music_db, voice_db, music_shift_s
     quiet: list[dict[str, Any]] | None = None  # narration-free: src_a, src_b (recording time)
+    solo: str | None = None  # preview only: "game", "music" or "voice" alone
 
 
 class EditorAudio(BaseModel):
@@ -207,6 +213,10 @@ def build_router(dependencies: list[Any]) -> APIRouter:
         offset: int = 0, limit: int = 200,
     ) -> dict[str, Any]:  # fmt: skip
         return engine.storage_manager.files(category, q, sort, offset, limit)
+
+    @r.post("/v1/storage/delete", dependencies=dependencies)
+    def storage_delete(body: StorageDelete, engine: Engine) -> dict[str, Any]:
+        return engine.storage_manager.delete(body.ids, body.in_use_ok)
 
     @r.get("/v1/library/recent", dependencies=dependencies)
     def recent() -> list[dict[str, Any]]:
@@ -888,7 +898,8 @@ def build_router(dependencies: list[Any]) -> APIRouter:
         )  # fmt: skip
         if body.render == "none":
             return {"job_id": None, "version": clip.version}
-        job = clips.draft(clip_id, body.full) if body.render == "draft" else clips.rerender(clip_id)
+        job = (clips.draft(clip_id, body.full, body.solo) if body.render == "draft"
+               else clips.rerender(clip_id))  # fmt: skip
         return {"job_id": job.id, "duration": round(clip.output_duration_s, 3),
                 "version": clip.version}  # fmt: skip
 

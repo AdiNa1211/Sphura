@@ -135,6 +135,12 @@ class QueryService:
         found.sort(key=lambda c: c.rank or 10**6)
         return [(c, self._clips.output_of(c.id)) for c in found]
 
+    def all_clips(self, project_id: str) -> list[tuple[Clip, str | None]]:
+        """Every stored clip of the project, current or not, with its rendered file."""
+        if self._clips is None:
+            return []
+        return [(c, self._clips.output_of(c.id)) for c in self._clips.list_for_project(project_id)]
+
     def clip_output(self, clip_id: str) -> str | None:
         return self._clips.output_of(clip_id) if self._clips else None
 

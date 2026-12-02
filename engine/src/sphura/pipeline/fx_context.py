@@ -44,6 +44,7 @@ TOGGLES = {
     "vignette": ("vignette",),
     "letterbox": ("letterbox",),
     "sfx": ("sfx",),
+    "detail": (),  # Lore Shorts: slow push-in where a line points at a detail (kept in _plan)
 }
 
 

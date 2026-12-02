@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Collection
 from typing import Any
 
 from sphura.pipeline.lore import GAMES, _mmss, _quote_in, _short, plain
@@ -396,6 +397,16 @@ def mentions(text: str, name: str) -> bool:
 LEAD_S, TAIL_S, MIN_PART_S = 0.12, 0.25, 1.2
 
 
+def videos_of(segs: list[dict[str, Any]], scenes: dict[str, Any]) -> list[str]:
+    """Every video a line's own scenes come from, most used first."""
+    count: dict[str, int] = {}
+    for x in segs:
+        for s in x["scenes"]:
+            if s in scenes:
+                count[scenes[s]["asset_id"]] = count.get(scenes[s]["asset_id"], 0) + 1
+    return sorted(count, key=lambda a: -count[a])
+
+
 def main_asset(segs: list[dict[str, Any]], scenes: dict[str, Any]) -> str | None:
     """The video most lines' scenes come from: a Short is cut from one recording."""
     count: dict[str, int] = {}
@@ -410,12 +421,14 @@ def main_asset(segs: list[dict[str, Any]], scenes: dict[str, Any]) -> str | None
 
 
 def quote_span(
-    seg: dict[str, Any], scenes: dict[str, Any], asset: str
-) -> tuple[float, float] | None:
-    """Where the quoted words are said in the main video, to play them from the footage."""
+    seg: dict[str, Any], scenes: dict[str, Any], asset: str | Collection[str]
+) -> tuple[float, float, str] | None:
+    """Where the quoted words are said (in the main video, or any of several), to play them
+    from the footage: (start, end, video)."""
+    ok = {asset} if isinstance(asset, str) else set(asset)
     for sid in seg["scenes"]:
         sc = scenes.get(sid)
-        if not sc or sc["asset_id"] != asset:
+        if not sc or sc["asset_id"] not in ok:
             continue
         lines = sc.get("dialogue") or []
         for i, d in enumerate(lines):
@@ -423,7 +436,8 @@ def quote_span(
                 nxt = lines[i + 1]["t"] if i + 1 < len(lines) else None
                 est = words(d["text"]) / WORDS_PER_S + 0.6
                 end = min(d["t"] + est, nxt) if nxt and nxt > d["t"] + 0.8 else d["t"] + est
-                return round(max(0.0, d["t"] - 0.15), 2), round(min(end, d["t"] + 8.0), 2)
+                a, b = round(max(0.0, d["t"] - 0.15), 2), round(min(end, d["t"] + 8.0), 2)
+                return a, b, str(sc["asset_id"])
     return None
 
 
@@ -431,11 +445,38 @@ def _named(text: str, sc: dict[str, Any]) -> int:
     return sum(1 for c in sc.get("characters") or [] if mentions(text, c))
 
 
-def cut_short(segs: list[dict[str, Any]], spans: list[tuple[float, float] | None],
+_DETAIL = re.compile(
+    r"\b(look|notice|see|spot|hidden|detail|easter egg|carv\w*|symbol\w*|mural|inscri\w*|"
+    r"rune\w*|painting|statue|engrav\w*|background|in the corner|closer)\b",
+    re.I,
+)
+
+
+def detail_zooms(segs: list[dict[str, Any]], parts: list[dict[str, Any]],
+                 hidden: bool) -> list[dict[str, Any]]:  # fmt: skip
+    """A slow push-in on footage that shows what a line points at: every narrated part of a
+    hidden-detail idea, else lines that ask the viewer to look. Times are on the Short; the
+    recording range rides along so the zoom follows later cuts."""
+    out, t = [], 0.0
+    for p in parts:
+        d = p["end_s"] - p["start_s"]
+        text = segs[p["line"]]["text"]
+        if not p["game"] and p.get("own") and d >= 1.5 and (hidden or _DETAIL.search(text)):
+            out.append({"type": "push", "start_s": round(t + 0.15, 2),
+                        "end_s": round(t + d - 0.1, 2), "zoom": 0.16, "lore": True,
+                        "src_a": p["start_s"], "src_b": p["end_s"]})  # fmt: skip
+        t += d
+    return out
+
+
+def cut_short(segs: list[dict[str, Any]], spans: list[tuple[float, float, str] | None],
               durations: list[float | None], scenes: dict[str, Any], pool: list[dict[str, Any]],
-              asset: str, src_s: float, max_shot: float = 5.0) -> dict[str, Any]:  # fmt: skip
+              asset: str | None, src_s: float | dict[str, float],
+              max_shot: float = 5.0) -> dict[str, Any]:  # fmt: skip
     """Footage per line: narrated lines run over their own scenes (or the closest match in
-    this video); quotes play from the footage. Returns parts, narration starts, warnings."""
+    this video); quotes play from the footage. Returns parts, narration starts, warnings.
+    asset None: scenes from every video in `pool` may be used (stitched afterwards); parts
+    then say which video they come from, and src_s maps each video to its length."""
     used: dict[str, float] = {}  # scene id -> next unused second
     heard = [sp for sp in spans if sp is not None]  # quotes: don't also show them under narration
     parts: list[dict[str, Any]] = []
@@ -444,12 +485,14 @@ def cut_short(segs: list[dict[str, Any]], spans: list[tuple[float, float] | None
     t = 0.0
     for i, (x, span, dur) in enumerate(zip(segs, spans, durations, strict=True)):
         if span is not None:  # a quote, heard from the game itself
-            parts.append({"line": i, "start_s": span[0], "end_s": span[1], "game": True})
+            parts.append({"line": i, "start_s": span[0], "end_s": span[1], "game": True,
+                          "asset_id": span[2]})  # fmt: skip
             t += span[1] - span[0]
             continue
         need = max(MIN_PART_S, (dur or 0.0) + LEAD_S + TAIL_S)
         starts.append(round(t + LEAD_S, 2))
-        own = [scenes[s] for s in x["scenes"] if s in scenes and scenes[s]["asset_id"] == asset]
+        own = [scenes[s] for s in x["scenes"]
+               if s in scenes and (asset is None or scenes[s]["asset_id"] == asset)]  # fmt: skip
         if x["scenes"] and not own:
             warns.append(f"Line {i + 1}: its scene is in another video, so a scene from this "
                          "one is shown instead")  # fmt: skip
@@ -467,8 +510,8 @@ def cut_short(segs: list[dict[str, Any]], spans: list[tuple[float, float] | None
 
         def start(sc: dict[str, Any], each: float = each) -> float:
             a = float(used.get(sc["id"], sc["start_s"]))
-            for q0, q1 in heard:
-                if a < q1 and a + each > q0:
+            for q0, q1, qa in heard:
+                if qa == sc["asset_id"] and a < q1 and a + each > q0:
                     a = q1
             return a
 
@@ -481,9 +524,10 @@ def cut_short(segs: list[dict[str, Any]], spans: list[tuple[float, float] | None
             for sc in picks:
                 used.pop(sc["id"], None)
         for sc in picks:
-            a = min(start(sc), max(0.0, src_s - each))
+            length = src_s if isinstance(src_s, (int, float)) else src_s.get(sc["asset_id"], 1e9)
+            a = min(start(sc), max(0.0, length - each))
             parts.append({"line": i, "start_s": round(a, 2), "end_s": round(a + each, 2),
-                          "game": False})  # fmt: skip
+                          "game": False, "own": sc in own, "asset_id": sc["asset_id"]})  # fmt: skip
             used[sc["id"]] = a + each
         t += need
     return {"parts": parts, "starts": starts, "warnings": warns, "duration_s": round(t, 2)}

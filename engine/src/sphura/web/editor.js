@@ -141,7 +141,7 @@ document.addEventListener("wheel", e => {
 }, { passive: true });
 const ED_STYLES = { plain: "Subtitle", hook: "Pop-in hook", caps: "Caps opener", bar: "Meme caption bar" };
 const FX_NAMES = { cold_open: "Cold open (climax first)", zoom: "Zoom punches", shake: "Camera shake", slowmo: "Slow motion",
-  flash: "Flashes & glitches", rgb: "RGB split", trail: "Motion trail", vignette: "Vignette", letterbox: "Letterbox bars", sfx: "Sound effects" };
+  flash: "Flashes & glitches", rgb: "RGB split", trail: "Motion trail", vignette: "Vignette", letterbox: "Letterbox bars", sfx: "Sound effects", detail: "Zoom in on details the narrator points at" };
 const ED_TRACKS = [["video", "Video", 48], ["audio", "Game audio", 34], ["music", "Music", 34], ["text", "Text", 0], ["caps", "Captions", 0]];
 const ED_SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2];
 const ED_FRAME = 1 / 30;
@@ -371,7 +371,8 @@ function edPrevUI(cls, text, act = "") {
   box.className = "edprev " + cls; st.innerHTML = text; st.title = st.textContent; $("#edprevact").innerHTML = act;
 }
 function edStale() {
-  return [ed.dirtyCuts && "cuts", ed.dirtyFx && "effects", ed.dirtyBar && "layout", ed.dirtySpeed && "speed", (ed.dirtyAudio || ed.dirtyMix) && "sound"].filter(Boolean);
+  return [ed.dirtyCuts && "cuts", ed.dirtyFx && "effects", ed.dirtyBar && "layout", ed.dirtySpeed && "speed", (ed.dirtyAudio || ed.dirtyMix) && "sound",
+    (ed.solo || null) !== (ed.prevSolo || null) && (ed.solo ? "solo" : "all tracks")].filter(Boolean);
 }
 function edNote() {
   // Says whether the preview shows the edits; a stale preview re-renders itself after a pause
@@ -380,9 +381,10 @@ function edNote() {
   if (ed.st.source_missing) edPrevUI("err", "Recording not found: the preview can't update");
   else if (todo.length) edPrevUI("stale", `Preview out of date: ${todo.join(", ")}${ed.live ? " · playing live from the recording" : ""}`,
     `<button class="small ghost" onclick="edRender('draft')">Update now</button>`);
-  else if (!/^Preview (updated|up to date)|^Cancelled|^Couldn|SPHURA re-planned/.test($("#edstatus").textContent) || !$("#edstatus").textContent) edPrevUI("", "Preview up to date");
+  else if (!/^Preview (updated|up to date)|^Cancelled|^Couldn|SPHURA re-planned/.test($("#edstatus").textContent) || !$("#edstatus").textContent) edPrevUI("", "Preview up to date" + edSoloNote());
   edAutoQueue();
 }
+function edSoloNote() { return ed.prevSolo ? ` · solo: ${{ game: "game audio", music: "music", voice: "voice-over" }[ed.prevSolo]} (not in the export)` : ""; }
 function edAutoQueue(now) {
   // Re-render the preview once editing pauses: never mid-drag, mid-playback or while typing
   clearTimeout(ed.autoT);
@@ -840,12 +842,17 @@ const ED_MUTE = { audio: "game", music: "music", vo: "voice" };
 function edHeadBtns(id) {
   // Mute changes the export (mix *_off); lock only stops accidental edits on this machine
   const m = ED_MUTE[id], off = m && ed.st.mix?.[m + "_off"], lk = !!ed.th.locked?.[id], lab = id === "audio" ? "game audio" : id === "vo" ? "voice-over" : id;
-  return `<span class="edhb">${m ? `<button class="${off ? "on" : ""}" aria-pressed="${!!off}" onclick="edTrackMute('${id}')" aria-label="${off ? "Unmute" : "Mute"} the ${lab} track" title="${off ? "Unmute" : "Mute"} the ${lab} in the Short">${ic(off ? "mute" : "volume")}</button>` : ""}
+  const so = m && ed.solo === m;
+  return `<span class="edhb">${m ? `<button class="${so ? "on" : ""}" aria-pressed="${so}" onclick="edTrackSolo('${id}')" aria-label="${so ? "Stop soloing" : "Solo"} the ${lab} track" title="${so ? "Hear all tracks again" : `Hear only the ${lab} in the preview (not the export)`}">${ic("solo")}</button>` : ""}${m ? `<button class="${off ? "on" : ""}" aria-pressed="${!!off}" onclick="edTrackMute('${id}')" aria-label="${off ? "Unmute" : "Mute"} the ${lab} track" title="${off ? "Unmute" : "Mute"} the ${lab} in the Short">${ic(off ? "mute" : "volume")}</button>` : ""}
     <button class="${lk ? "on" : ""}" aria-pressed="${lk}" onclick="edTrackLock('${id}')" aria-label="${lk ? "Unlock" : "Lock"} the ${lab} track" title="${lk ? "Unlock" : "Lock"} the ${lab} track against edits">${ic("lock")}</button></span>`;
 }
 function edTrackMute(id) {
   const k = ED_MUTE[id] + "_off", mx = { ...ed.st.mix }; if (mx[k]) delete mx[k]; else mx[k] = 1;
   ed.st.mix = mx; ed.pending = `${mx[k] ? "Mute" : "Unmute"} the ${id === "audio" ? "game audio" : id === "vo" ? "voice-over" : id} track`; edCommit(); edDraw(); edInspector();
+}
+function edTrackSolo(id) {
+  // Preview-only: the next preview render mutes the other tracks; exports ignore it
+  ed.solo = ed.solo === ED_MUTE[id] ? null : ED_MUTE[id]; edDraw(); edNote(); edAutoQueue(true);
 }
 function edTrackLock(id) {
   ed.th.locked = { ...(ed.th.locked || {}), [id]: !ed.th.locked?.[id] }; edSaveTracks();
@@ -915,7 +922,7 @@ function edDraw() {
   const pace = s.voice ? edPacing() : {};
   const vo = vl.map((l, k) => l.dropped || l.start == null ? "" : `<div class="edblk vo ${edIsSel("vo", k) ? "on" : ""} ${ed.voBad?.has(k) || pace[k] ? "warn" : ""}" data-vo="${k}" style="transform:translateX(${l.start * pps}px);width:${Math.max(8, (l.end - l.start) * pps)}px"
       title="${esc(l.text)}${l.mood ? " · " + l.mood : ""}${pace[k] ? " · " + esc(pace[k].join("; ")) : ""} · drag to move"><span>${ed.voBad?.has(k) || pace[k] ? ic("alert") : ""}${esc(l.text)}</span></div>`).join("")
-    + (drop ? `<button class="edvodrop" onclick="edSelect('vo',${vl.findIndex(l => l.dropped)})" title="Lines that didn't fit between the dialogue: select one to place it">${drop} line${drop > 1 ? "s" : ""} didn't fit</button>` : "")
+    + (drop ? `<button class="edvodrop" onclick="edSelect('vo',${vl.findIndex(l => l.dropped)})" title="Lines that are out of the Short: select one to place it">${drop} line${drop > 1 ? "s" : ""} ${vl.some(l => l.dropped && l.lost) ? "out of the cut" : "didn't fit"}</button>` : "")
     + (vl.length ? "" : `<span class="ednone">No voice-over: add one from the Shorts page</span>`);
   const th = { video: edTrackH("video", 48), audio: edTrackH("audio", 34), music: edTrackH("music", 34), text: Math.max(ed.th.closed.text ? 12 : 0, edTrackH("text", 0), ed.th.closed.text ? 0 : Math.max(1, lanes.length) * 28 + 8) };
   $("#edtl").innerHTML = `<div class="edinner" style="width:${W}px">
@@ -1741,7 +1748,7 @@ function edInspector() {
   } else if (ed.sel?.kind === "vo" && s.voice?.lines[ed.sel.i]) {
     const k = ed.sel.i, l = s.voice.lines[k];
     html = `<h2>Voice line ${k + 1}${l.dropped ? "" : ` · ${(l.end - l.start).toFixed(1)} s`}</h2>
-      ${l.dropped ? `<div class="small" style="color:var(--bad)">This line didn't fit between the dialogue, so it isn't in the Short. Place it at the playhead to use it.</div><div class="row" style="margin-top:6px"><button class="primary" onclick="edVoPlace(${k})">Place at playhead</button></div>` : `<div class="small muted">Says it at ${l.start.toFixed(1)} s. Drag it on the Voice-over track to move it.</div>`}
+      ${l.dropped ? `<div class="small" style="color:var(--bad)">${l.lost ? "Its moment of the recording was cut out, so it isn't in the Short. It comes back if you restore that part, or place it at the playhead." : "This line didn't fit between the dialogue, so it isn't in the Short. Place it at the playhead to use it."}</div><div class="row" style="margin-top:6px"><button class="primary" onclick="edVoPlace(${k})">Place at playhead</button></div>` : `<div class="small muted">Says it at ${l.start.toFixed(1)} s. Drag it on the Voice-over track to move it.</div>`}
       <textarea id="edvotext" rows="3" style="width:100%;margin-top:8px" aria-label="What the narrator says">${esc(l.text)}</textarea>
       <div class="row"><button onclick="edVoText(${k})">Say this instead</button><span class="small faint grow">Records the new words (other lines keep their audio).</span></div>
       <div class="edrow"><label>Mood</label><select aria-label="Mood" onchange="edVoMood(${k},this.value)">${["", ...ED_MOODS].map(m => `<option value="${m}" ${m === (l.mood || "") ? "selected" : ""}>${m ? m[0].toUpperCase() + m.slice(1) : "As planned"}</option>`).join("")}</select></div>
@@ -2004,7 +2011,7 @@ async function edRender(kind, quiet) {
   const stop = () => `<button class="small ghost" onclick="edCancelRender()">Cancel</button>`;
   edPrevUI("busy", `<span class="spin"></span> ${label}…`, stop());
   try {
-    const full = localStorage.getItem("sphura_preview") === "full", body = { render: kind, full };
+    const full = localStorage.getItem("sphura_preview") === "full", body = { render: kind, full, solo: kind === "draft" ? ed.solo || null : null };
     if (!quiet) Object.assign(body, edBody(ed.st), { base_version: ed.st.version });
     const r = await api(`/v1/clips/${ed.st.id}/editor`, { method: "PUT", body });
     ed.job = r.job_id;
@@ -2034,10 +2041,11 @@ async function edRender(kind, quiet) {
     ed.base = edSnap(); ed.saved = server; ed.rendered = ed.st.draft_fresh || kind === "final" ? server : null; edFlags();
     if (!edSelValid(ed.sel)) ed.sel = null;
     ed.audioKey = null; ed.busy = false; ed.job = null; // cuts, speed and music may have changed
+    if (kind === "draft") ed.prevSolo = body.solo;
     if (kind === "final") toast("Exported to your Shorts folder");
     renderEditor(); $("#edtl").scrollLeft = sl;
     const note = ed.st.replan_note && ed.st.replan_note !== ed.lastNote ? (ed.lastNote = ed.st.replan_note) : "";
-    edPrevUI("", esc(note || (kind === "final" ? "Exported to your Shorts folder" : `Preview updated${full ? " (full quality)" : ""}`)));
+    edPrevUI("", esc(note || (kind === "final" ? "Exported to your Shorts folder" : `Preview updated${full ? " (full quality)" : ""}${edSoloNote()}`)));
     const v = $("#edvid"); v.onloadeddata = () => { v.currentTime = Math.min(t, ed.st.duration); edTick(); };
     if (local) { edQueueSave(); edNote(); }
   } catch (e) {

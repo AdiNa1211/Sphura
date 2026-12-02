@@ -41,6 +41,7 @@ from sphura.infrastructure.media.ffmpeg.music import MusicLibrary
 from sphura.infrastructure.media.ffmpeg.probe import FfprobeMediaProbe
 from sphura.infrastructure.media.ffmpeg.render import FFmpegRenderer
 from sphura.infrastructure.media.ffmpeg.stills import FFmpegFrameSampler, polish_wav, retime_wav
+from sphura.infrastructure.media.ffmpeg.stitch import stitch
 from sphura.infrastructure.media.ffmpeg.toolchain import FFmpegToolchain
 from sphura.infrastructure.media.sniff import MagicBytesSniffer
 from sphura.infrastructure.media.ytdlp import YouTubeImporter
@@ -250,6 +251,7 @@ def build_local_engine(settings: Settings) -> LocalEngine:
         lambda path, speed: retime_wav(toolchain.ffmpeg, path, speed),
         lambda path, mode: polish_wav(toolchain.ffmpeg, path, mode),
     )
+    clips.on_replan = voiceover.reanchor
     voice_qa = VoiceQAService(voiceover, voice_intel, whisper, SpeakerEmbedder(settings.models_dir),
                               settings.data_dir / "voice_reports")  # fmt: skip
     return LocalEngine(
@@ -299,6 +301,8 @@ def build_local_engine(settings: Settings) -> LocalEngine:
             clip_repo,
             assets,
             queries,
+            lambda parts, out, w, h, fps: stitch(toolchain.ffmpeg, parts, out, w, h, fps),
+            ingest,
         ),
         trending=TrendingService(queries, clips, research, llm),
         voiceover=voiceover,
@@ -319,6 +323,7 @@ def build_local_engine(settings: Settings) -> LocalEngine:
                 SqliteDownloadRepository(db),
                 SqliteReelRepository(db),
                 [(p, cat) for p, _, cat in storage_places()],
+                clips.draft_file,
             ),
         ),
     )

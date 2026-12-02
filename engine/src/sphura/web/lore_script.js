@@ -123,7 +123,8 @@ function lsShortBox(s) {
       ${(sh.warnings || []).length ? `<div class="small" style="color:var(--accent2);margin-top:6px">${sh.warnings.map(esc).join("<br>")}</div>` : ""}`
     : sh.status === "failed" ? `<div class="small err" style="margin-top:8px">The ${noun} couldn't be made: ${esc(sh.error || "")}</div>` : "";
   return `<div class="card lsshort"><div class="row" style="gap:8px"><div class="grow"><b>Make the ${noun}</b>
-      <div class="small muted">${long ? "16:9 with chapter titles and YouTube chapters in the description" : "9:16"}, narrated line by line over your footage. Quotes play from the game itself.</div></div>${sel}${make}</div>${done}</div>`;
+      <div class="small muted">${long ? "16:9 with chapter titles and YouTube chapters in the description" : "9:16"}, narrated line by line over your footage, joining scenes from several of your videos when the script uses them. Quotes play from the game itself.
+        The narrator reads in the script's style (${esc((LS.styles?.find(x => x.id === s.style) || {}).label || s.style)}).</div></div>${sel}${make}</div>${done}</div>`;
 }
 async function lsMakeShort(btn) {
   btn.disabled = true;

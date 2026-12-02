@@ -356,8 +356,8 @@ function edToolbar() {
       + `<i class="sep"></i>` + edBtn(ic("plus") + " Add footage", true, "", "edMode(true)");
   } else {
     const p = ed.pick, overlap = p && ed.st.segments.some(([a, b]) => p[0] < b && p[1] > a);
-    const note = p ? `Marked ${hms(p[0])}–${hms(p[1])} (${(p[1] - p[0]).toFixed(1)} s)`
-      : ed.mA != null ? `Start marked at ${hms(ed.mA)}. Now mark the end.` : ed.mB != null ? `End marked at ${hms(ed.mB)}. Now mark the start.` : "Mark a start and an end, drag across the recording, or click a moment";
+    const note = p ? `Marked ${edTC(p[0])}–${edTC(p[1])} (${(p[1] - p[0]).toFixed(1)} s)`
+      : ed.mA != null ? `Start marked at ${edTC(ed.mA)}. Now mark the end.` : ed.mB != null ? `End marked at ${edTC(ed.mB)}. Now mark the start.` : "Mark a start and an end, drag across the recording, or click a moment";
     tools.innerHTML = edBtn(ic("inout") + " Mark start<kbd>I</kbd>", true, "", "edMark(0)") + edBtn("Mark end<kbd>O</kbd>", true, "", "edMark(1)")
       + edBtn(ic("plus") + " Add to Short", !!p, "Mark a start and an end first", "edAddPick()", "primary")
       + edBtn("Remove from Short", !!overlap, p ? "The marked stretch isn't in your Short" : "Mark the stretch to remove first", "edRemovePick()")
@@ -445,7 +445,7 @@ function edHover(e) {
   const x = e.clientX - inner.getBoundingClientRect().left;
   if (x < 0) { h.hidden = true; return; }
   const t = x / (ed.orig ? ed.spps : ed.pps);
-  h.hidden = false; h.style.transform = `translateX(${x}px)`; h.textContent = ed.orig ? hms(t) : `${t.toFixed(2)} s`;
+  h.hidden = false; h.style.transform = `translateX(${x}px)`; h.textContent = edTC(t);
 }
 async function edSourceView() {
   const z = $("#edzoom"), box = $("#edtl"), segs = ed.st.segments;
@@ -539,14 +539,24 @@ function edNow() {
   const so = edSegOut(); const i = ed.st.segments.findIndex(([a, b]) => v.currentTime >= a && v.currentTime <= b);
   return i < 0 ? 0 : so[i][0] + (v.currentTime - ed.st.segments[i][0]);
 }
-function edTC(t) {
-  // Short time as m:ss.ff (frames at 30 fps)
-  t = Math.max(0, t); const m = Math.floor(t / 60), sec = Math.floor(t % 60), f = Math.floor((t % 1) * 30 + 1e-6);
-  return `${m}:${String(sec).padStart(2, "0")}.${String(f).padStart(2, "0")}`;
+function edTC(t, short) {
+  // Every point in time as [h:]m:ss.ff (frames at 30 fps); short drops .00 for ruler labels
+  const F = Math.round(Math.max(0, t) * 30), T = Math.floor(F / 30), f = F % 30;
+  const h = Math.floor(T / 3600), m = Math.floor(T % 3600 / 60), sec = T % 60;
+  const p2 = n => String(n).padStart(2, "0"), base = h ? `${h}:${p2(m)}:${p2(sec)}` : `${m}:${p2(sec)}`;
+  return short && !f ? base : `${base}.${p2(f)}`;
+}
+function edParseTC(v) {
+  // Accepts 1:02.15 (frames), 1:02, 0:01:02.15 or plain seconds like 62.5
+  v = String(v).trim(); if (!v.includes(":")) return +v;
+  const [rest, fr] = v.split("."), parts = rest.split(":").map(Number);
+  const secs = parts.reduce((a, n) => a * 60 + n, 0);
+  // Two digits under 30 are frames, as shown; anything else is a decimal fraction
+  return fr == null ? secs : secs + (/^\d\d$/.test(fr) && +fr < 30 ? +fr / 30 : +`0.${fr}`);
 }
 function edSrcLabel(t) {
   const i = ed.st.segments.findIndex(([a, b]) => t >= a && t <= b);
-  return `${hms(t)} in the recording${i >= 0 ? ` · part ${i + 1}` : ""}`;
+  return `${edTC(t)} in the recording${i >= 0 ? ` · part ${i + 1}` : ""}`;
 }
 function edTick() {
   const v = $("#edvid"); if (!v || !ed) return;
@@ -717,9 +727,9 @@ function edDrawSource() {
 
   const step = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600].find(x => x * pps >= 70) || 3600;
   let ruler = "";
-  for (let t = 0; t <= src; t += step) ruler += `<span style="left:${t * pps}px">${hms(t)}</span>`;
-  const mks = s.markers.map((m, k) => `<i class="edmk ${edIsSel("mk", k) ? "on" : ""}" data-mk="${k}" style="transform:translateX(${m.src_s * pps}px)" title="${esc(m.label || "Marker")}: ${hms(m.src_s)}"><b>${esc(m.label || "")}</b></i>`).join("");
-  const parts = s.segments.map(([a, b], i) => `<div class="edblk seg src ${edIsSel("seg", i) ? "on" : ""}" data-i="${i}" style="left:${a * pps}px;width:${Math.max(4, (b - a) * pps)}px" title="Part ${i + 1} of your Short: ${hms(a)} to ${hms(b)}">
+  for (let t = 0; t <= src; t += step) ruler += `<span style="left:${t * pps}px">${edTC(t, true)}</span>`;
+  const mks = s.markers.map((m, k) => `<i class="edmk ${edIsSel("mk", k) ? "on" : ""}" data-mk="${k}" style="transform:translateX(${m.src_s * pps}px)" title="${esc(m.label || "Marker")}: ${edTC(m.src_s)}"><b>${esc(m.label || "")}</b></i>`).join("");
+  const parts = s.segments.map(([a, b], i) => `<div class="edblk seg src ${edIsSel("seg", i) ? "on" : ""}" data-i="${i}" style="left:${a * pps}px;width:${Math.max(4, (b - a) * pps)}px" title="Part ${i + 1} of your Short: ${edTC(a)} to ${edTC(b)}">
       ${edFilm(a, b, Math.max(4, (b - a) * pps))}<i class="h l" title="Drag left to add earlier footage"></i><span>${i + 1}</span><i class="h r" title="Drag right to add later footage"></i></div>`).join("");
   const marks = (ed.mA != null && !ed.pick ? `<i class="edmark" data-l="start" style="left:${ed.mA * pps}px"></i>` : "")
     + (ed.mB != null && !ed.pick ? `<i class="edmark" data-l="end" style="left:${ed.mB * pps}px"></i>` : "");
@@ -728,7 +738,7 @@ function edDrawSource() {
   const moms = (ed.moments || []).map((m, k) => {
     let lane = lanes.findIndex(end => end <= m.start_s); if (lane < 0) { lane = lanes.length; lanes.push(0); } lanes[lane] = m.end_s + 2 / pps;
     const inShort = s.segments.some(([a, b]) => m.start_s < b && m.end_s > a);
-    const title = m.ai?.title || `Moment at ${hms(m.peak_s)}`;
+    const title = m.ai?.title || `Moment at ${edTC(m.peak_s)}`;
     return `<div class="edblk mom ${inShort ? "in" : ""} ${ed.sel?.kind === "mom" && ed.sel.i === k ? "on" : ""}" data-k="${k}" style="left:${m.start_s * pps}px;width:${Math.max(4, (m.end_s - m.start_s) * pps)}px;top:${4 + lane * 26}px"
       title="#${m.rank} ${esc(title)}${m.tier ? " (" + m.tier + ")" : ""}${inShort ? " · already in this Short" : ""}"><span>#${m.rank} ${esc(title)}</span></div>`;
   }).join("");
@@ -776,6 +786,7 @@ function edPickMoment(k) {
   $("#edvid").currentTime = m.start_s; ed.sel = { kind: "mom", i: k }; ed.multi = []; edDraw(); edInspector(); setTimeout(edTick, 80);
 }
 function edSetMarks(a, b) {
+  if (!isFinite(a) || !isFinite(b)) return;
   ed.mA = a; ed.mB = b;
   ed.pick = a != null && b != null && b - a >= 0.3 ? [a, b] : null;
 }
@@ -872,7 +883,7 @@ function edRuler(total, pps) {
   const step = [0.5, 1, 2, 5, 10, 15, 30, 60].find(x => x * pps >= 56) || 60;
   ed.tick = step * pps / 2;
   let html = "";
-  for (let t = 0; t <= total + 1e-6; t += step) html += `<span style="left:${t * pps}px">${t >= 60 ? hms(t) : +t.toFixed(1) + "s"}</span>`;
+  for (let t = 0; t <= total + 1e-6; t += step) html += `<span style="left:${t * pps}px">${edTC(t, true)}</span>`;
   return html;
 }
 function edDraw() {
@@ -886,7 +897,7 @@ function edDraw() {
   const segs = so.map(([a, b], i) => {
     const w = Math.max(6, (b - a) * pps);
     return `<div class="edblk seg ${edIsSel("seg", i) ? "on" : ""}" data-seg="${i}" style="transform:translateX(${a * pps}px);width:${w}px">
-      ${edFilm(s.segments[i][0], s.segments[i][1], w)}<i class="h l" title="Drag left to add earlier footage, right to cut the start"></i><span>Part ${i + 1} · ${(s.segments[i][1] - s.segments[i][0]).toFixed(1)}s</span><i class="h r" title="Drag right to add later footage, left to cut the end"></i></div>`;
+      ${edFilm(s.segments[i][0], s.segments[i][1], w)}<i class="h l" title="Drag left to add earlier footage, right to cut the start"></i><span>Part ${i + 1} · ${(s.segments[i][1] - s.segments[i][0]).toFixed(1)} s</span><i class="h r" title="Drag right to add later footage, left to cut the end"></i></div>`;
   }).join("");
   const spd = ed.dirtyCuts ? "" : s.speed.map((p, k) => {
     const [a, b] = edSpeedOut(p);
@@ -1171,7 +1182,7 @@ function edDragSeg(ev, i) {
   const label = () => {
     const t = edge === "l" ? seg[0] : seg[1], grown = edge === "l" ? a0 - seg[0] : seg[1] - b0;
     lab.hidden = false;
-    lab.textContent = `Part ${i + 1} ${edge === "l" ? "starts" : "ends"} at ${hms(t)} · ${(seg[1] - seg[0]).toFixed(1)} s`
+    lab.textContent = `Part ${i + 1} ${edge === "l" ? "starts" : "ends"} at ${edTC(t)} · ${(seg[1] - seg[0]).toFixed(1)} s`
       + (Math.abs(grown) >= 0.05 ? ` (${grown > 0 ? "+" : "−"}${Math.abs(grown).toFixed(1)} s)` : "")
       + ((edge === "l" ? seg[0] <= lo + 0.01 : seg[1] >= hi - 0.01) ? (edge === "l" ? (lo > 0 ? " · reached the previous part" : " · start of the recording") : (hi < src ? " · reached the next part" : " · end of the recording")) : "");
   };
@@ -1399,7 +1410,7 @@ function edKeyHit() {
 function edSuggestQuiet() {
   const out = [], kh = edKeyHit();
   if (kh != null) out.push(["The key hit", kh - 0.5, kh + 0.7]);
-  for (const c of ed.st.captions) out.push([`${c.speaker || "Dialogue"} at ${c.start.toFixed(1)} s`, c.start - 0.15, c.end + 0.15]);
+  for (const c of ed.st.captions) out.push([`${c.speaker || "Dialogue"} at ${edTC(c.start)}`, c.start - 0.15, c.end + 0.15]);
   const have = edQuietSpans();
   return out.filter(([, a, b]) => !have.some(([x, y]) => a < y && b > x));
 }
@@ -1468,7 +1479,7 @@ function edSuggestions() {
       const flush = (a, b) => {
         const x = a + 0.3, y = b - 0.3;
         if (y - x >= 1.0 && !talk.some(([p, q]) => p < b && q > a)) out.push({ id: `dead${i}-${a.toFixed(1)}`, kind: "edit", range: [a, b],
-          title: `Cut ${(y - x).toFixed(1)} s of dead air in part ${i + 1}`, why: `The game is quiet from ${a.toFixed(1)} s to ${b.toFixed(1)} s and nobody speaks.`, uses: "game audio levels, captions, voice-over",
+          title: `Cut ${(y - x).toFixed(1)} s of dead air in part ${i + 1}`, why: `The game is quiet from ${edTC(a)} to ${edTC(b)} and nobody speaks.`, uses: "game audio levels, captions, voice-over",
           apply: () => edCutOut(i, x, y) });
       };
       env.forEach((v, k) => { const t = o0 + k * f; if (v < 0.12) run ??= t; else { if (run != null && t - run >= 1.6) flush(run, t); run = null; } });
@@ -1480,7 +1491,7 @@ function edSuggestions() {
   if (kh != null && kh > 6 && !ed.dirtyCuts && (so[0][1] - so[0][0]) > 2.5) {
     const cut = Math.min(kh - 3, so[0][1] - so[0][0] - 1.5);
     if (cut >= 1) out.push({ id: "hook", kind: "edit", range: [so[0][0], so[0][0] + cut], title: `Start ${cut.toFixed(1)} s later so the key hit comes sooner`,
-      why: `The key hit is at ${kh.toFixed(1)} s; viewers decide in the first 2–3 s.`, uses: "speed pieces / music drop as the key hit",
+      why: `The key hit is at ${edTC(kh)}; viewers decide in the first 2–3 s.`, uses: "speed pieces / music drop as the key hit",
       apply: () => { s.segments[0][0] = +(s.segments[0][0] + cut / (edPartFactor(0) || 1)).toFixed(3); ed.dirtyCuts = true; } });
   }
   // Cuts on the beat: part ends within 150 ms of a beat
@@ -1716,9 +1727,9 @@ function edInspector() {
     html = `<h2>Text · ${(o.end_s - o.start_s).toFixed(1)} s ${o.owner === "user" ? `<span class="badge">yours</span>` : `<span class="badge" title="Written by SPHURA: it's re-planned when you change cuts, until you edit it">${ic("spark")} AI</span>`}</h2>
       <textarea rows="2" style="width:100%" aria-label="Text" oninput="ed.st.overlays[${i}].text=this.value;ed.pending='Edit text';edDraw();edDrawText(edNow())">${esc(o.text)}</textarea>
       <div class="edrow"><label>Style</label><select aria-label="Text style" onchange="ed.st.overlays[${i}].style=this.value;ed.pending='Change text style';edDrawText(edNow())">${Object.entries(ED_STYLES).filter(([k]) => k !== "bar" || s.style === "meme" || s.caption_bar).map(([k, l]) => `<option value="${k}" ${k === o.style ? "selected" : ""}>${l}</option>`).join("")}</select></div>
-      <div class="edrow"><label>Shows</label><input type="number" step="0.1" aria-label="Starts at" value="${o.start_s.toFixed(1)}" onchange="edSetTime(${i},'start_s',this.value)"> to <input type="number" step="0.1" aria-label="Ends at" value="${o.end_s.toFixed(1)}" onchange="edSetTime(${i},'end_s',this.value)"> s</div>
+      <div class="edrow"><label>Shows</label><input type="text" inputmode="decimal" class="edtc" spellcheck="false" aria-label="Starts at" value="${edTC(o.start_s)}" onchange="edSetTime(${i},'start_s',edParseTC(this.value))"> to <input type="text" inputmode="decimal" class="edtc" spellcheck="false" aria-label="Ends at" value="${edTC(o.end_s)}" onchange="edSetTime(${i},'end_s',edParseTC(this.value))"></div>
       <div class="edrow"><label>Size</label><span class="edseg" role="group" aria-label="Size presets">${[["S", 0.7], ["M", 1], ["L", 1.4], ["XL", 1.9]].map(([l, v]) =>
-        `<button class="${Math.abs((o.size || 1) - v) < 0.01 ? "primary" : ""}" onclick="edSize(${i},null,${v})">${l}</button>`).join("")}</span>
+        `<button class="${Math.abs((o.size || 1) - v) < 0.01 ? "on" : ""}" aria-pressed="${Math.abs((o.size || 1) - v) < 0.01}" onclick="edSize(${i},null,${v})">${l}</button>`).join("")}</span>
         <input type="number" min="40" max="300" step="5" style="width:64px" aria-label="Size in percent" value="${Math.round((o.size || 1) * 100)}" onchange="edSize(${i},null,this.value/100)"> %</div>
       <div class="edhint">Or drag the corner handle of the text on the preview, or scroll over it.</div>
       <div class="edrow"><label>Colour</label><input type="color" aria-label="Colour" value="${o.color || "#ffffff"}" oninput="ed.st.overlays[${i}].color=this.value;ed.pending='Change text colour';edDrawText(edNow())">
@@ -1731,24 +1742,24 @@ function edInspector() {
     const total = s.segments.reduce((t, [x, y]) => t + y - x, 0);
     const overlap = s.segments.findIndex(([x, y]) => a < y && b > x);
     html = `<h2>${m ? `Moment #${m.rank}` : "Add to your Short"}</h2>
-      ${m ? `<div><b>${esc(m.ai?.title || "Moment at " + hms(m.peak_s))}</b> ${m.tier ? `<span class="badge">${esc(m.tier)}</span>` : ""}</div>
+      ${m ? `<div><b>${esc(m.ai?.title || "Moment at " + edTC(m.peak_s))}</b> ${m.tier ? `<span class="badge">${esc(m.tier)}</span>` : ""}</div>
         ${m.ai?.what_happens ? `<div class="small muted" style="margin-top:4px">${esc(m.ai.what_happens)}</div>` : ""}` : ""}
-      <div class="edrow"><label>Start</label><input type="number" step="0.1" aria-label="Start" value="${a.toFixed(1)}" onchange="edSetMarks(Math.min(+this.value,ed.pick[1]-0.3),ed.pick[1]);edDraw();edInspector()"> <span class="small muted">${hms(a)}</span></div>
-      <div class="edrow"><label>End</label><input type="number" step="0.1" aria-label="End" value="${b.toFixed(1)}" onchange="edSetMarks(ed.pick[0],Math.max(+this.value,ed.pick[0]+0.3));edDraw();edInspector()"> <span class="small muted">${hms(b)}</span></div>
+      <div class="edrow"><label>Start</label><input type="text" inputmode="decimal" class="edtc" spellcheck="false" aria-label="Start" value="${edTC(a)}" onchange="edSetMarks(Math.min(edParseTC(this.value),ed.pick[1]-0.3),ed.pick[1]);edDraw();edInspector()"> <span class="small muted">${edTC(a)}</span></div>
+      <div class="edrow"><label>End</label><input type="text" inputmode="decimal" class="edtc" spellcheck="false" aria-label="End" value="${edTC(b)}" onchange="edSetMarks(ed.pick[0],Math.max(edParseTC(this.value),ed.pick[0]+0.3));edDraw();edInspector()"> <span class="small muted">${edTC(b)}</span></div>
       <div class="small muted" style="margin-top:6px">${(b - a).toFixed(1)} s · your Short would be about ${Math.round(total + b - a)} s before effects.
         ${overlap >= 0 && edSorted(s.segments) ? `<br>Overlaps part ${overlap + 1}: they'll be joined into one part.` : ""}
         ${edSorted(s.segments) ? "It goes in where it happens in the recording." : "It goes in before the first part that comes later in the recording; drag it anywhere afterwards."}</div>
-      <div class="row" style="margin-top:10px"><button class="primary" onclick="edAddPick()">${ic("plus")} Add to Short</button>
+      <div class="row" style="margin-top:10px"><button onclick="edAddPick()">${ic("plus")} Add to Short</button>
         <button onclick="$('#edvid').currentTime=ed.pick[0];$('#edvid').play()">${ic("play")} Play it</button><div class="grow"></div>
         <button onclick="edSetMarks(null,null);ed.sel=null;edDraw();edInspector()">Clear marks</button></div>`;
   } else if (ed.sel?.kind === "qz" && s.quiet[ed.sel.i]) {
     const r = edQuietOut(s.quiet[ed.sel.i]) || [0, 0];
-    html = `<h2>Narration-free moment · ${(r[1] - r[0]).toFixed(1)} s</h2><div class="small muted">From ${r[0].toFixed(1)} s to ${r[1].toFixed(1)} s. New scripts and lines without a fixed spot stay out of it; it follows its moment when you re-cut.</div>
+    html = `<h2>Narration-free moment · ${(r[1] - r[0]).toFixed(1)} s</h2><div class="small muted">From ${edTC(r[0])} to ${edTC(r[1])}. New scripts and lines without a fixed spot stay out of it; it follows its moment when you re-cut.</div>
       <div class="row" style="margin-top:10px"><button onclick="edJump(${r[0]})">Go to</button><div class="grow"></div><button onclick="edDelete()">${ic("trash")} Allow narration again</button></div>`;
   } else if (ed.sel?.kind === "vo" && s.voice?.lines[ed.sel.i]) {
     const k = ed.sel.i, l = s.voice.lines[k];
     html = `<h2>Voice line ${k + 1}${l.dropped ? "" : ` · ${(l.end - l.start).toFixed(1)} s`}</h2>
-      ${l.dropped ? `<div class="small" style="color:var(--bad)">${l.lost ? "Its moment of the recording was cut out, so it isn't in the Short. It comes back if you restore that part, or place it at the playhead." : "This line didn't fit between the dialogue, so it isn't in the Short. Place it at the playhead to use it."}</div><div class="row" style="margin-top:6px"><button class="primary" onclick="edVoPlace(${k})">Place at playhead</button></div>` : `<div class="small muted">Says it at ${l.start.toFixed(1)} s. Drag it on the Voice-over track to move it.</div>`}
+      ${l.dropped ? `<div class="small" style="color:var(--bad)">${l.lost ? "Its moment of the recording was cut out, so it isn't in the Short. It comes back if you restore that part, or place it at the playhead." : "This line didn't fit between the dialogue, so it isn't in the Short. Place it at the playhead to use it."}</div><div class="row" style="margin-top:6px"><button class="primary" onclick="edVoPlace(${k})">Place at playhead</button></div>` : `<div class="small muted">Says it at ${edTC(l.start)}. Drag it on the Voice-over track to move it.</div>`}
       <textarea id="edvotext" rows="3" style="width:100%;margin-top:8px" aria-label="What the narrator says">${esc(l.text)}</textarea>
       <div class="row"><button onclick="edVoText(${k})">Say this instead</button><span class="small faint grow">Records the new words (other lines keep their audio).</span></div>
       <div class="edrow"><label>Mood</label><select aria-label="Mood" onchange="edVoMood(${k},this.value)">${["", ...ED_MOODS].map(m => `<option value="${m}" ${m === (l.mood || "") ? "selected" : ""}>${m ? m[0].toUpperCase() + m.slice(1) : "As planned"}</option>`).join("")}</select></div>
@@ -1762,23 +1773,23 @@ function edInspector() {
     html = `<h2>Caption · ${(c.end - c.start).toFixed(1)} s</h2><div class="small muted">A line said in the game, shown at the bottom.</div>
       <div class="edrow"><label>Speaker</label><input type="text" style="flex:1" aria-label="Speaker" value="${esc(c.speaker)}" placeholder="Who says it (optional)" oninput="ed.st.captions[${i}].speaker=this.value;ed.pending='Edit caption speaker';edDraw();edDrawText(edNow())"></div>
       <textarea id="edcaptext" rows="3" style="width:100%" aria-label="Caption text" oninput="ed.st.captions[${i}].text=this.value;ed.pending='Edit caption';edDraw();edDrawText(edNow())">${esc(c.text)}</textarea>
-      <div class="edrow"><label>Shows</label><input type="number" step="0.1" aria-label="Starts at" value="${c.start.toFixed(1)}" onchange="edSetCapTime(${i},'start',this.value)"> to <input type="number" step="0.1" aria-label="Ends at" value="${c.end.toFixed(1)}" onchange="edSetCapTime(${i},'end',this.value)"> s</div>
+      <div class="edrow"><label>Shows</label><input type="text" inputmode="decimal" class="edtc" spellcheck="false" aria-label="Starts at" value="${edTC(c.start)}" onchange="edSetCapTime(${i},'start',edParseTC(this.value))"> to <input type="text" inputmode="decimal" class="edtc" spellcheck="false" aria-label="Ends at" value="${edTC(c.end)}" onchange="edSetCapTime(${i},'end',edParseTC(this.value))"></div>
       <div class="small faint">Drag its edges on the Captions track to retime it, or its middle to move it.</div>
       <div class="row" style="margin-top:10px"><button onclick="edJump(${c.start})">Go to</button><button onclick="edFixNames()">${ic("text")} Fix a name everywhere</button><div class="grow"></div><button onclick="edDelete()">${ic("trash")} Delete</button></div>`;
   } else if (ed.sel?.kind === "nar" && s.narration[ed.sel.i]) {
     const n = s.narration[ed.sel.i], k = ed.sel.i;
-    html = `<h2>Narration caption</h2><div class="small muted">What's shown while the narrator says this line (${n.start.toFixed(1)}–${n.end.toFixed(1)} s). Its timing follows the voice; changing the text here doesn't change what's said.</div>
+    html = `<h2>Narration caption</h2><div class="small muted">What's shown while the narrator says this line (${edTC(n.start)} to ${edTC(n.end)}). Its timing follows the voice; changing the text here doesn't change what's said.</div>
       <textarea id="edcaptext" rows="3" style="width:100%;margin-top:8px" aria-label="Narration caption" oninput="ed.st.narration[${k}].text=this.value;ed.pending='Edit narration caption';edDraw();edDrawText(edNow())">${esc(n.text)}</textarea>
       <div class="row" style="margin-top:10px"><button onclick="edJump(${n.start})">Go to</button><button onclick="edFixNames()">${ic("text")} Fix a name everywhere</button></div>`;
   } else if (ed.sel?.kind === "music" && ed.audio?.music) {
     html = edMusicHtml();
   } else if (ed.sel?.kind === "seg" && s.segments[ed.sel.i]) {
     const [a, b] = s.segments[ed.sel.i], i = ed.sel.i, au = s.seg_audio[i] || { gain_db: 0, mute: false }, f = edPartFactor(i);
-    html = `<h2>Part ${i + 1} · ${(b - a).toFixed(1)} s</h2><div class="small muted">From the original recording: ${hms(a)} to ${hms(b)}. Its video and game audio are trimmed together.</div>
+    html = `<h2>Part ${i + 1} · ${(b - a).toFixed(1)} s</h2><div class="small muted">From the original recording: ${edTC(a)} to ${edTC(b)}. Its video and game audio are trimmed together.</div>
       <div class="edrow"><label>Starts</label><span class="edseg"><button onclick="edNudge(${i},0,event.shiftKey?-1:-0.1)" aria-label="0.1 s earlier" title="0.1 s earlier (−1 s: Shift+click)">−</button>
-        <input type="number" step="0.1" aria-label="Starts at (recording seconds)" value="${a.toFixed(1)}" onchange="edSetSeg(${i},0,this.value)"><button onclick="edNudge(${i},0,event.shiftKey?1:0.1)" aria-label="0.1 s later" title="0.1 s later (+1 s: Shift+click)">+</button></span> <span class="small faint">s in the recording</span></div>
+        <input type="text" inputmode="decimal" class="edtc" spellcheck="false" aria-label="Starts at in the recording" value="${edTC(a)}" onchange="edSetSeg(${i},0,edParseTC(this.value))"><button onclick="edNudge(${i},0,event.shiftKey?1:0.1)" aria-label="0.1 s later" title="0.1 s later (+1 s: Shift+click)">+</button></span></div>
       <div class="edrow"><label>Ends</label><span class="edseg"><button onclick="edNudge(${i},1,event.shiftKey?-1:-0.1)" aria-label="0.1 s earlier" title="0.1 s earlier (−1 s: Shift+click)">−</button>
-        <input type="number" step="0.1" aria-label="Ends at (recording seconds)" value="${b.toFixed(1)}" onchange="edSetSeg(${i},1,this.value)"><button onclick="edNudge(${i},1,event.shiftKey?1:0.1)" aria-label="0.1 s later" title="0.1 s later (+1 s: Shift+click)">+</button></span> <span class="small faint">s in the recording</span></div>
+        <input type="text" inputmode="decimal" class="edtc" spellcheck="false" aria-label="Ends at in the recording" value="${edTC(b)}" onchange="edSetSeg(${i},1,edParseTC(this.value))"><button onclick="edNudge(${i},1,event.shiftKey?1:0.1)" aria-label="0.1 s later" title="0.1 s later (+1 s: Shift+click)">+</button></span></div>
       <div class="small faint" style="margin:8px 0">Drag its edges in the timeline: outward adds footage, inward cuts. Drag the middle to move it.</div>
       <div class="sect"><h2>Sound</h2>
         <label class="small"><input type="checkbox" ${au.mute ? "checked" : ""} onchange="edSetAudio(${i},{mute:this.checked})"> Mute this part's game audio <kbd>M</kbd></label>
@@ -1790,7 +1801,7 @@ function edInspector() {
       <div class="sect"><h2>Captions</h2><div class="row"><button onclick="edRetranscribe(${i},this)" ${ed.dirtyCuts ? "disabled title='Wait for the preview to update, so the captions line up with the new cut'" : ""}>Re-transcribe</button>
         <span class="small muted grow">Hears this part's speech again and replaces its captions (names fixed from your dictionary). Undo brings the old ones back.</span></div></div>
       <div class="sect"><h2>Speed</h2>${ed.dirtyCuts ? `<div class="small muted">Speed is re-planned for your new cut when the preview updates; then you can change it.</div>`
-        : `<div class="row" id="edpartspeed" role="group" aria-label="Speed of this part">${ED_SPEEDS.map(v => `<button class="${f === v ? "primary" : ""}" onclick="edPartSpeed(${i},${v})">${v}×</button>`).join("")}</div>
+        : `<div class="row" id="edpartspeed" role="group" aria-label="Speed of this part">${ED_SPEEDS.map(v => `<button class="${f === v ? "on" : ""}" aria-pressed="${f === v}" onclick="edPartSpeed(${i},${v})">${v}×</button>`).join("")}</div>
         <div class="small faint" style="margin-top:4px">${f == null ? "Mixed: SPHURA ramps the speed inside this part. Pick one to use a single speed, or click a badge on the timeline to change one piece." : "Applies to the whole part. Speed badges on the video track show each change."}</div>`}</div>
       <div class="row" style="margin-top:10px"><button onclick="edMovePart(${i},${i - 1})" ${i ? "" : "disabled title='Already first'"} aria-label="Move earlier">Move earlier</button><button onclick="edMovePart(${i},${i + 1})" ${i < s.segments.length - 1 ? "" : "disabled title='Already last'"} aria-label="Move later">Move later</button>
         ${edSorted(s.segments) ? "" : `<button onclick="edRecordingOrder()" title="Put every part back in the order it happens in the recording">Recording order</button>`}<div class="grow"></div>
@@ -1798,15 +1809,15 @@ function edInspector() {
   } else if (ed.sel?.kind === "spd" && s.speed[ed.sel.i] && !ed.dirtyCuts) {
     const k = ed.sel.i, p = s.speed[k], [a, b] = edSpeedOut(p);
     html = `<h2>${p.freeze ? "Freeze frame" : `Speed ${edFx2(p.factor)}×`} · ${(b - a).toFixed(2)} s ${p.owner === "user" ? `<span class="badge">yours</span>` : `<span class="badge" title="Planned by SPHURA around the key hit">${ic("spark")} AI</span>`}</h2>
-      <div class="small muted">${p.freeze ? "Freeze frame" : p.factor < 1 ? "Slow motion" : p.factor > 1 ? "Sped up" : "Normal speed"} from ${a.toFixed(2)} s to ${b.toFixed(2)} s of the Short (${(p.end_s - p.start_s).toFixed(2)} s of footage).</div>
-      <div class="row" style="margin-top:8px" role="group" aria-label="Speed">${ED_SPEEDS.filter(v => v !== 1).map(v => `<button class="${p.factor === v ? "primary" : ""}" onclick="edSetFactor(${k},${v})">${v}×</button>`).join("")}</div>
+      <div class="small muted">${p.freeze ? "Freeze frame" : p.factor < 1 ? "Slow motion" : p.factor > 1 ? "Sped up" : "Normal speed"} from ${edTC(a)} to ${edTC(b)} of the Short (${(p.end_s - p.start_s).toFixed(2)} s of footage).</div>
+      <div class="row" style="margin-top:8px" role="group" aria-label="Speed">${ED_SPEEDS.filter(v => v !== 1).map(v => `<button class="${p.factor === v ? "on" : ""}" aria-pressed="${p.factor === v}" onclick="edSetFactor(${k},${v})">${v}×</button>`).join("")}</div>
       <div class="edrow"><label>Factor</label><input type="number" min="0.25" max="2" step="0.05" aria-label="Speed factor" value="${p.factor}" onchange="edSetFactor(${k},+this.value)"> ×</div>
       <div class="small faint" style="margin-top:6px">Drag the badge to move it. Your changes stay when SPHURA re-plans the effects after a cut.</div>
       <div class="row" style="margin-top:10px"><button onclick="edJump(${a})">Go to</button><div class="grow"></div><button onclick="edDelete()">${ic("trash")} Delete</button></div>`;
   } else if (ed.sel?.kind === "mk" && s.markers[ed.sel.i]) {
     const k = ed.sel.i, m = s.markers[k], t = edSrcToOut(m.src_s);
     html = `<h2>Marker</h2><input type="text" style="width:100%" aria-label="Marker name" value="${esc(m.label)}" placeholder="e.g. the hit" oninput="ed.st.markers[${k}].label=this.value;ed.pending='Rename marker';edDraw()">
-      <div class="small muted" style="margin-top:6px">At ${hms(m.src_s)} in the recording${t == null ? ": that moment isn't in the Short right now." : `, ${t.toFixed(2)} s into the Short.`} It stays with that moment when you change cuts, and edges snap to it.</div>
+      <div class="small muted" style="margin-top:6px">At ${edTC(m.src_s)} in the recording${t == null ? ": that moment isn't in the Short right now." : `, ${t.toFixed(2)} s into the Short.`} It stays with that moment when you change cuts, and edges snap to it.</div>
       <div class="row" style="margin-top:10px">${t == null ? "" : `<button onclick="edJump(${t})">Go to</button>`}<div class="grow"></div><button onclick="edDelete()">${ic("trash")} Delete</button></div>`;
   } else if (ed.orig) html = `<h2>Add footage</h2><div class="small muted">Click a yellow moment, or mark a start <kbd>I</kbd> and end <kbd>O</kbd>, then press <b>Add to Short</b>.</div>
       <details style="margin-top:8px" class="small"><summary>More tips</summary><ol class="edhelp">
@@ -1851,9 +1862,9 @@ function edMusicHtml() {
   const s = ed.st, m = ed.audio.music, kind = { ai: "AI music", score: "SPHURA score", track: "Your track" }[m.kind];
   const html = `<h2>Music</h2><div><b>${esc(m.name)}</b></div>
       <div class="small muted">${[kind, m.mood, m.bpm && m.bpm + " BPM"].filter(Boolean).map(esc).join(" · ")}</div>
-      <div class="edrow"><label>Starts</label><span class="small">${m.in_s > 0.05 ? `at ${m.in_s.toFixed(1)} s, after the cold open` : "at the start"}</span></div>
+      <div class="edrow"><label>Starts</label><span class="small">${m.in_s > 0.05 ? `at ${edTC(m.in_s)}, after the cold open` : "at the start"}</span></div>
       <div class="edrow"><label>Volume</label><span class="small">${m.gain_db != null ? `${m.gain_db} dB, ` : ""}${m.duck ? "backs off when the game gets loud" : "music-led: the game audio sits underneath"}</span></div>
-      ${m.dip ? `<div class="edrow"><label>Drop</label><span class="small">Drops out at ${m.dip[0].toFixed(1)} s so the key hit lands clean</span></div>` : ""}
+      ${m.dip ? `<div class="edrow"><label>Drop</label><span class="small">Drops out at ${edTC(m.dip[0])} so the key hit lands clean</span></div>` : ""}
       ${m.credit ? `<div class="edrow"><label>Credit</label><span class="small">${esc(m.credit)}</span></div>` : ""}
       <div class="small muted" style="margin-top:8px">The ticks on the track are its beats; cuts and the key hit are lined up with them, and edges snap to them.
         ${ed.dirtyCuts ? "<br><b>Your cut changes re-sync the same song when the preview updates.</b>" : ""}</div>
@@ -1864,7 +1875,7 @@ function edMusicHtml() {
   return html;
 }
 function edJump(t) { if (ed.orig) edMode(false); edGoto(t + 0.05); setTimeout(edTick, 60); }
-function edSetTime(i, k, v) { const o = ed.st.overlays[i]; o[k] = Math.max(0, +v); if (o.end_s <= o.start_s) o.end_s = o.start_s + 0.5; ed.pending = "Change text timing"; edDraw(); edDrawText(edNow()); }
+function edSetTime(i, k, v) { if (!isFinite(v)) return edInspector(); const o = ed.st.overlays[i]; o[k] = Math.max(0, +v); if (o.end_s <= o.start_s) o.end_s = o.start_s + 0.5; ed.pending = "Change text timing"; edDraw(); edDrawText(edNow()); }
 const ED_FRAMES = [["auto", "Auto"], ["left", "Left"], ["center", "Centre"], ["right", "Right"], ["custom", "Custom"]];
 function edFramingBox(i) {
   if (ed.fr != null && ed.fr !== i) setTimeout(() => edFrameOn(null), 0);
@@ -1872,7 +1883,7 @@ function edFramingBox(i) {
   if (s.out_w > s.out_h) return "";
   const f = s.seg_audio[i]?.frame || { mode: "auto" };
   return `<div class="sect"><h2>Framing</h2>${s.layout === "fit" ? `<div class="small muted">This Short shows the whole frame over a blurred background, so there's nothing to frame.</div>` : `
-    <div class="row" role="group" aria-label="Framing of this part">${ED_FRAMES.map(([k, l]) => `<button class="${f.mode === k ? "primary" : ""}" onclick="edFrame(${i},'${k}')">${l}</button>`).join("")}</div>
+    <div class="row" role="group" aria-label="Framing of this part">${ED_FRAMES.map(([k, l]) => `<button class="${f.mode === k ? "on" : ""}" aria-pressed="${f.mode === k}" onclick="edFrame(${i},'${k}')">${l}</button>`).join("")}</div>
     ${f.mode === "custom" ? `<div class="edrow"><label>Position</label><input type="range" min="0" max="100" step="1" aria-label="Horizontal position" value="${Math.round((f.x ?? 0.5) * 100)}"
       oninput="edFrame(${i},'custom',this.value/100,true);$('#edfx').textContent=this.value+'%'"><span class="small" id="edfx">${Math.round((f.x ?? 0.5) * 100)}%</span></div>` : ""}
     <div class="row" style="margin-top:6px"><button onclick="edFrameOn(${i})">${ed.fr === i ? "Done framing" : "Frame it on the preview"}</button></div>
@@ -1908,8 +1919,8 @@ function edFrame(i, mode, x, typing) {
   ed.st.seg_audio[i] = a; ed.pending = `Framing of part ${i + 1}`;
   edFlags(); if (!typing) edInspector();
 }
-function edSetCapTime(i, k, v) { const c = ed.st.captions[i]; c[k] = Math.max(0, +(+v).toFixed(2)); if (c.end <= c.start + 0.2) c.end = +(c.start + 0.5).toFixed(2); ed.pending = "Change caption timing"; edDraw(); edDrawText(edNow()); }
-function edSetSeg(i, j, v) { const seg = ed.st.segments[i]; seg[j] = Math.max(0, Math.min(ed.st.source_duration, +v)); if (seg[1] - seg[0] < 0.3) seg[j] = j ? seg[0] + 0.3 : seg[1] - 0.3; ed.dirtyCuts = true; ed.pending = `Trim part ${i + 1}`; edDraw(); edInspector(); if (ed.orig) $("#edvid").currentTime = seg[j]; }
+function edSetCapTime(i, k, v) { if (!isFinite(v)) return edInspector(); const c = ed.st.captions[i]; c[k] = Math.max(0, +(+v).toFixed(2)); if (c.end <= c.start + 0.2) c.end = +(c.start + 0.5).toFixed(2); ed.pending = "Change caption timing"; edDraw(); edDrawText(edNow()); }
+function edSetSeg(i, j, v) { if (!isFinite(v)) return edInspector(); const seg = ed.st.segments[i]; seg[j] = Math.max(0, Math.min(ed.st.source_duration, +v)); if (seg[1] - seg[0] < 0.3) seg[j] = j ? seg[0] + 0.3 : seg[1] - 0.3; ed.dirtyCuts = true; ed.pending = `Trim part ${i + 1}`; edDraw(); edInspector(); if (ed.orig) $("#edvid").currentTime = seg[j]; }
 function edNudge(i, j, d) { edSetSeg(i, j, ed.st.segments[i][j] + d); }
 function edFx(k, on) { const off = new Set(ed.st.fx_off); on ? off.delete(k) : off.add(k); ed.st.fx_off = [...off]; ed.dirtyFx = true; edCommit(`${on ? "Turn on" : "Turn off"} ${FX_NAMES[k] || k}`); }
 function edSetAudio(i, ch, typing) {
@@ -2006,7 +2017,7 @@ function edDelete() {
 
 async function edRender(kind, quiet) {
   if (ed.busy) return;
-  clearTimeout(ed.autoT); edCommit(); clearTimeout(ed.saveT); ed.busy = true; ed.job = null;
+  clearTimeout(ed.autoT); edCommit(); clearTimeout(ed.saveT); ed.busy = true; ed.job = null; ed.kind = kind;
   const startSnap = edSnap(), label = kind === "draft" ? "Updating preview" : "Exporting";
   const stop = () => `<button class="small ghost" onclick="edCancelRender()">Cancel</button>`;
   edPrevUI("busy", `<span class="spin"></span> ${label}…`, stop());
@@ -2014,7 +2025,7 @@ async function edRender(kind, quiet) {
     const full = localStorage.getItem("sphura_preview") === "full", body = { render: kind, full, solo: kind === "draft" ? ed.solo || null : null };
     if (!quiet) Object.assign(body, edBody(ed.st), { base_version: ed.st.version });
     const r = await api(`/v1/clips/${ed.st.id}/editor`, { method: "PUT", body });
-    ed.job = r.job_id;
+    ed.job = r.job_id; if (ed.exportNext) edCancelRender();
     let t0 = null;
     const eta = p => {
       // Time left from the pace so far, once the render itself is under way
@@ -2050,10 +2061,23 @@ async function edRender(kind, quiet) {
     if (local) { edQueueSave(); edNote(); }
   } catch (e) {
     ed.busy = false;
+    // A cancelled render still saved the edits, so take the new version or the next save conflicts
+    if (e.cancelled && ed.job) try { ed.st.version = (await api(`/v1/clips/${ed.st.id}/editor`)).version; ed.saved = startSnap; if (edSnap() !== startSnap) edQueueSave(); } catch { /* next save reports it */ }
     if (/another tab/.test(e.message)) { ed.conflict = true; edSaveUI(`<span class="err">Changed in another tab or window.</span> <button class="small" onclick="openEditor('${ed.st.id}')">Reload</button>`); }
     if (e.cancelled) edPrevUI("stale", kind === "final" ? "Export cancelled" : "Cancelled: the preview is out of date", `<button class="small ghost" onclick="edRender('${kind}')">${kind === "final" ? "Export again" : "Update now"}</button>`);
     else edPrevUI("err", `Couldn't ${kind === "final" ? "export" : "update the preview"}: ${esc(e.message)}`, `<button class="small ghost" onclick="edRender('${kind}')">Try again</button>`);
-  } finally { if (ed) { ed.busy = false; ed.job = null; } }
+  } finally {
+    if (ed) { ed.busy = false; ed.job = null; ed.kind = null; }
+    if (ed?.exportNext) { ed.exportNext = false; edRender("final"); }
+  }
+}
+function edExport() {
+  // A preview render gives way to Export: cancel it, then export once it stops
+  edExportPanel(false);
+  if (!ed.busy) return edRender("final");
+  if (ed.kind !== "draft" || ed.exportNext) return;
+  ed.exportNext = true; edPrevUI("busy", `<span class="spin"></span> Stopping the preview to export…`);
+  if (ed.job) edCancelRender();
 }
 async function edCancelRender() {
   if (!ed?.job) return;
@@ -2069,8 +2093,8 @@ function edExportPanel(open) {
     <div class="edexpdir" title="${esc(s.export_dir || "")}"><span>${esc(s.export_dir || "your Shorts folder")}</span>${s.export_dir ? `<button class="small ghost" onclick="openFolder(ed.st.export_dir)">${ic("folder")} Open</button>` : ""}</div>
     <div class="edrow"><label for="edexpq">Quality</label><select id="edexpq" class="grow" onchange="ed.st.export_preset=this.value;ed.pending='Change export quality';edCommit()">
       ${opts.map(([k, l, n]) => `<option value="${k}" ${k === s.export_preset ? "selected" : ""}>${l} · ${n}</option>`).join("")}</select></div>
-    ${ed.busy ? `<div class="edhint">Wait for the current render to finish, or cancel it.</div>` : ""}
-    <div class="row"><button class="ghost" onclick="edExportPanel(false)">Close</button><button class="primary" ${ed.busy ? "disabled" : ""} onclick="edExportPanel(false);edRender('final')">${ic("export")} Export</button></div>`;
+    ${ed.kind === "final" ? `<div class="edhint">Already exporting.</div>` : ed.busy ? `<div class="edhint">The preview update in progress stops so the export can start.</div>` : ""}
+    <div class="row"><button class="ghost" onclick="edExportPanel(false)">Close</button><button class="primary" ${ed.kind === "final" ? "disabled" : ""} onclick="edExport()">${ic("export")} Export</button></div>`;
   p.onkeydown = e => { if (e.key === "Escape") { edExportPanel(false); $("#edexpbtn").focus(); } e.stopPropagation(); };
   $("#edexpq").focus();
 }

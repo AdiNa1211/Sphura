@@ -1,5 +1,5 @@
 // SPHURA Storage Manager (loaded before the main script; shares its globals)
-const SM = { cat: "", q: "", sort: "size", limit: 100, timer: null, data: null, sel: new Map(), open: "" };
+const SM = { cat: "", q: "", sort: "size", limit: 30, timer: null, data: null, sel: new Map(), open: "" };
 const SM_COLORS = { footage: "#4a6890", downloads: "#6f8fb5", renders: "#5f8a6c", exports: "#3f6f5e", music_ai: "#8a74a8",
   voice: "#a6784b", drafts: "#b39245", proxy: "#b8714a", analysis: "#8a8478", thumbs: "#7d9a5a", temp: "#b85c52",
   music_lib: "#9a6a8a", models: "#5c6470", app: "#4f4a43" };
@@ -57,15 +57,12 @@ function smDraw() {
           <div class="small faint">${s.files.toLocaleString()} files in ${s.roots.length} places</div></div><div class="grow"></div>
         ${d.errors ? `<div class="small" style="color:var(--accent2)" title="${esc((d.error_paths || []).join("\n"))}">${d.errors} item${d.errors > 1 ? "s" : ""} couldn't be read (in use or no access)</div>` : ""}</div>
       <div class="smbar" role="img" aria-label="Storage by category">${bar}</div>
-      <div class="smlegend">${cats.map(c => `<button class="smleg ${SM.cat === c.id ? "on" : ""}" onclick="smPick('${c.id}')"><i style="background:${SM_COLORS[c.id]}"></i>${esc(c.label)} <b>${smSize(c.bytes)}</b></button>`).join("")}</div>
       <details class="small" style="margin-top:10px"><summary class="muted">Folders scanned</summary>
         <ul class="smroots">${s.roots.map(r => `<li><span class="faint">${esc(r.label)}:</span> ${esc(r.path)}</li>`).join("")}<li><span class="faint">Recordings:</span> wherever your streams' recordings are</li></ul></details></div>
-    <div class="smcats">${cats.map(c => `<div class="card smcat ${SM.cat === c.id ? "on" : ""}" role="button" tabindex="0" aria-pressed="${SM.cat === c.id}" onclick="smPick('${c.id}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();smPick('${c.id}')}">
-        <div class="row"><i class="smdot" style="background:${SM_COLORS[c.id]}"></i><b class="grow">${esc(c.label)}</b><b>${smSize(c.bytes)}</b></div>
-        <div class="small muted" style="margin-top:4px">${esc(c.about)}</div>
-        <div class="small faint" style="margin-top:6px">${c.files.toLocaleString()} file${c.files === 1 ? "" : "s"} · ${Math.round(100 * c.bytes / Math.max(1, s.bytes))}%</div></div>`).join("")}</div>
     <div class="card" id="smsug">${smSuggestions(d.suggestions || [])}</div>
-    <div class="card"><h2>Largest files</h2>${smTable(s.largest, true)}</div>
+    <div class="smcats">${cats.map(c => `<div class="card smcat ${SM.cat === c.id ? "on" : ""}" title="${esc(c.about)}" role="button" tabindex="0" aria-pressed="${SM.cat === c.id}" onclick="smPick('${c.id}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();smPick('${c.id}')}">
+        <div class="row"><i class="smdot" style="background:${SM_COLORS[c.id]}"></i><b class="grow">${esc(c.label)}</b><b>${smSize(c.bytes)}</b></div>
+        <div class="small faint">${c.files.toLocaleString()} file${c.files === 1 ? "" : "s"} · ${Math.round(100 * c.bytes / Math.max(1, s.bytes))}%</div></div>`).join("")}</div>
     <div class="card" id="smbrowse"></div>
     <div class="smselbar" id="smselbar" hidden></div>`;
   smBrowse(); smSelBar();
@@ -139,7 +136,7 @@ function smSkipped() {
     <button class="ghost small" onclick="SM.skipped=null;this.parentElement.remove()">Dismiss</button></div>`);
 }
 function smPick(cat) {
-  SM.cat = SM.cat === cat ? "" : cat; SM.limit = 100; smDraw();
+  SM.cat = SM.cat === cat ? "" : cat; SM.limit = 30; smDraw();
   $("#smbrowse")?.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 function smTable(rows, showCat, pick) {
@@ -160,7 +157,7 @@ async function smBrowse() {
   if (!el.dataset.ready) {
     el.dataset.ready = "1";
     el.innerHTML = `<div class="row"><h2 class="grow" style="margin:0">Browse files</h2>
-        <select id="smcat" style="width:auto" aria-label="Category" onchange="SM.cat=this.value;SM.limit=100;smDraw()"><option value="">All categories</option>${cats.map(c => `<option value="${c.id}" ${SM.cat === c.id ? "selected" : ""}>${esc(c.label)}</option>`).join("")}</select>
+        <select id="smcat" style="width:auto" aria-label="Category" onchange="SM.cat=this.value;SM.limit=30;smDraw()"><option value="">All categories</option>${cats.map(c => `<option value="${c.id}" ${SM.cat === c.id ? "selected" : ""}>${esc(c.label)}</option>`).join("")}</select>
         <input type="search" id="smq" style="width:220px" placeholder="Search name, folder or use" aria-label="Search files" value="${esc(SM.q)}" oninput="clearTimeout(SM.qt);SM.qt=setTimeout(()=>{SM.q=this.value;SM.limit=100;smBrowse()},250)">
         <select id="smsort" style="width:auto" aria-label="Sort" onchange="SM.sort=this.value;smBrowse()">${[["size", "Largest first"], ["oldest", "Oldest first"], ["recent", "Recently modified"], ["name", "Name"], ["type", "File type"]].map(([k, l]) => `<option value="${k}" ${SM.sort === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
       <div id="smlist" style="margin-top:10px"></div>`;

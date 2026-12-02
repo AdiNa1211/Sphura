@@ -39,9 +39,11 @@
   button:hover:not(:disabled) { background: var(--raised); border-color: #4a4640; }
   button:focus-visible, .tab:focus-visible, .nav:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   button:disabled { opacity: .38; cursor: default; }
-  button.primary:disabled { background: var(--raised); border-color: var(--line2); color: var(--muted); opacity: .7; }
-  input[type=checkbox] { accent-color: var(--accent); }
+  input[type=checkbox] { accent-color: var(--muted); }
   button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  /* Disabled is neutral, never a dimmed yellow; a selected toggle is raised ink, not the pencil */
+  button.primary:disabled { background: var(--raised); border-color: var(--line2); color: var(--faint); opacity: 1; }
+  button.on { background: var(--raised); border-color: var(--faint); color: var(--text); }
   button.primary:hover:not(:disabled) { background: var(--accent-h); border-color: var(--accent-h); }
   button.ghost { background: transparent; border-color: transparent; color: var(--muted); }
   button.ghost:hover:not(:disabled) { background: var(--panel2); border-color: transparent; color: var(--text); }
@@ -50,7 +52,7 @@
   input[type=text], input[type=number], input[type=password], textarea, select { font: inherit; color: var(--text); background: var(--bg);
            border: 1px solid var(--line2); border-radius: var(--r-sm); padding: 5px 9px; }
   input:focus, textarea:focus, select:focus { outline: none; border-color: var(--accent); }
-  input[type=checkbox], input[type=radio] { accent-color: var(--accent); }
+  input[type=checkbox], input[type=radio] { accent-color: var(--muted); }
   a { color: var(--text); text-decoration: underline; text-decoration-color: var(--line2); text-underline-offset: 2px; }
   a:hover { text-decoration-color: var(--accent); }
   details > summary { cursor: pointer; list-style: none; color: var(--muted); user-select: none; }
@@ -69,7 +71,7 @@
   .logo { font-weight: 800; font-size: 15px; letter-spacing: .06em; padding: 4px 8px 14px; }
   .logo span { color: var(--accent); }
   aside > button.primary { justify-content: center; margin-bottom: 10px; }
-  aside h3 { margin: 14px 8px 4px; font-size: var(--fs-xs); font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: var(--faint); }
+  aside h3 { margin: 16px 8px 4px; font-size: var(--fs-sm); font-weight: 600; color: var(--faint); }
   .nav { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: var(--r-sm); color: var(--muted); cursor: pointer; user-select: none; }
   .nav:hover { background: var(--panel2); color: var(--text); }
   .nav.on { background: var(--raised); color: var(--text); }
@@ -86,7 +88,7 @@
   main { padding: var(--s5) var(--s6) 80px; min-width: 0; }
   main > * { max-width: 1320px; }
   main.wide > * { max-width: none; }
-  h1 { font-size: var(--fs-lg); font-weight: 650; margin: 0 0 2px; letter-spacing: -.01em; }
+  h1 { font-size: var(--fs-lg); font-weight: 600; margin: 0 0 2px; letter-spacing: -.01em; }
   h2 { font-size: var(--fs-md); font-weight: 600; margin: 0 0 var(--s2); }
   .sub { color: var(--muted); margin-bottom: var(--s4); font-size: var(--fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .pagehead { display: flex; align-items: flex-start; gap: var(--s3); margin-bottom: var(--s4); }
@@ -94,16 +96,22 @@
 
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: var(--s4); margin-bottom: var(--s3); }
   .card.flat { background: transparent; border: 0; padding: 0; }
+  /* A card inside a card is a section of it, not another box */
+  .card .card { background: transparent; border: 0; border-top: 1px solid var(--line); border-radius: 0; padding: var(--s3) 0 0; margin: var(--s3) 0 0; }
   .row { display: flex; gap: var(--s2); align-items: center; flex-wrap: wrap; }
   .grow { flex: 1; min-width: 0; }
   .muted { color: var(--muted); } .small { font-size: var(--fs-sm); } .faint { color: var(--faint); }
   .err { color: var(--bad); white-space: pre-wrap; }
   .clamp2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 
-  .rec { display: flex; align-items: center; gap: var(--s3); padding: var(--s2) 10px; border-radius: var(--r-sm); border: 1px solid var(--line); margin-bottom: 6px; background: var(--panel2); }
+  .rec { display: flex; align-items: center; gap: var(--s3); padding: var(--s3) 0; border-top: 1px solid var(--line); }
+  h2 + .rec, .rec:first-child { border-top: 0; }
   .rec .name { font-weight: 500; word-break: break-all; }
-  .badge { font-size: var(--fs-xs); font-weight: 600; padding: 1px 7px; border-radius: 4px; text-transform: uppercase; letter-spacing: .05em; background: var(--raised); color: var(--muted); white-space: nowrap; }
-  .b-obs { color: var(--c-mus-i); } .b-top { background: var(--accent-bg); color: var(--accent); } .b-strong { color: var(--blue); }
+  .dlwhere { padding: 0 0 var(--s3); margin-bottom: var(--s3); border-bottom: 1px solid var(--line); }
+  .dladd { margin-bottom: var(--s5); } .dladd label { display: block; margin-bottom: 6px; }
+  .dllist h2 { margin-bottom: var(--s1); }
+  .badge { font-size: var(--fs-xs); font-weight: 500; padding: 1px 7px; border-radius: 3px; background: var(--raised); color: var(--muted); white-space: nowrap; }
+  .b-obs { color: var(--c-mus-i); } .b-top { background: var(--c-mom); color: #f0d98a; } .b-strong { color: var(--blue); }
   .b-maybe { color: var(--faint); } .b-meme, .b-cinematic, .b-hype { color: var(--muted); }
 
   .stages { display: grid; grid-template-columns: repeat(5, 1fr); gap: var(--s2); margin: var(--s3) 0 var(--s2); }
@@ -121,7 +129,7 @@
   .tab.active { color: var(--text); border-color: var(--accent); }
   .tab .n { font-size: var(--fs-xs); color: var(--faint); margin-left: 5px; font-weight: 500; }
 
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: var(--s3); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: var(--s3); }
   .moment { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; display: flex; flex-direction: column; transition: border-color .12s; }
   .moment:hover { border-color: var(--line2); }
   .moment.rejected { opacity: .45; }
@@ -169,7 +177,7 @@
   .musicrow { display: flex; align-items: center; gap: var(--s2); }
   .musicrow button { padding: 1px 7px; font-size: var(--fs-sm); }
   select { width: 100%; }
-  input[type=range] { width: 100%; accent-color: var(--accent); }
+  input[type=range] { width: 100%; accent-color: var(--muted); }
   .drop { margin-top: var(--s3); border: 1px dashed var(--line2); border-radius: var(--radius); padding: 18px; text-align: center; color: var(--muted); }
   .drop.over { border-color: var(--accent); color: var(--text); background: var(--accent-bg); }
   .empty { text-align: center; padding: 36px var(--s4); color: var(--muted); border: 1px dashed var(--line2); border-radius: var(--radius); }
@@ -374,7 +382,7 @@
   .edbar { display: flex; align-items: center; justify-content: center; gap: 2px; padding: 0 10px; }
   .edbar button, .edtools button, .edtlbar button { background: transparent; border-color: transparent; color: var(--muted); }
   .edbar button:hover:not(:disabled), .edtools button:hover:not(:disabled), .edtlbar button:hover:not(:disabled) { color: var(--text); background: var(--raised); }
-  .edbar button.on, .edtlbar button.on { color: var(--accent); }
+  .edbar button.on, .edtlbar button.on { color: var(--text); background: var(--raised); }
   .edbar button.primary, .edtools button.primary { background: var(--accent); color: var(--on-accent); }
   #edplaybtn { width: 34px; height: 30px; justify-content: center; color: var(--text); }
   #edtime { font: 500 var(--fs) var(--mono); font-variant-numeric: tabular-nums; color: var(--text); padding: 0 10px; white-space: nowrap; }
@@ -391,23 +399,24 @@
   .edtabs button { border: 0; border-radius: 0; background: transparent; color: var(--muted); padding: 0 9px; font-size: var(--fs-sm); border-bottom: 2px solid transparent; margin-bottom: -1px; }
   .edtabs button:hover:not(:disabled) { background: transparent; color: var(--text); }
   .edtabs button[aria-selected=true] { color: var(--text); border-bottom-color: var(--accent); }
-  .edtabs .n { font: 600 10px/14px var(--mono); min-width: 15px; padding: 0 4px; border-radius: 7px; background: var(--accent); color: var(--on-accent); text-align: center; }
+  .edtabs .n { font: 600 10px/14px var(--mono); min-width: 15px; padding: 0 4px; border-radius: 7px; background: var(--raised); color: var(--text); text-align: center; }
   #edinspector { overflow-y: auto; padding: 12px 14px 32px; margin: 0;
     -webkit-mask-image: linear-gradient(#000 calc(100% - 28px), transparent); mask-image: linear-gradient(#000 calc(100% - 28px), transparent); }
   #edinspector h2 { font-size: var(--fs); font-weight: 600; color: var(--text); margin: 0 0 6px; display: flex; align-items: center; gap: 6px; }
   #edinspector .sect { border-top: 1px solid var(--line); margin: 14px -14px 0; padding: 12px 14px 0; }
   #edinspector .sect:first-child { border-top: 0; margin-top: 0; padding-top: 0; }
-  #edinspector textarea, #edinspector input[type=text] { width: 100%; }
+  #edinspector textarea, #edinspector input[type=text]:not(.edtc) { width: 100%; }
   .edrow { display: flex; align-items: center; gap: 4px; margin-top: 8px; flex-wrap: wrap; }
   .edrow label { width: 56px; font-size: var(--fs-sm); color: var(--muted); flex: none; }
   .edrow input[type=number] { width: 66px; padding: 3px 5px; font-family: var(--mono); font-size: var(--fs-sm); }
-  .edrow input[type=range] { flex: 1; min-width: 90px; accent-color: var(--accent); }
+  .edrow input.edtc, .edseg input.edtc { flex: none; width: 82px; padding: 3px 5px; font-family: var(--mono); font-size: var(--fs-sm); }
+  .edrow input[type=range] { flex: 1; min-width: 90px; accent-color: var(--muted); }
   .edrow .val { font: var(--fs-sm) var(--mono); min-width: 52px; text-align: right; color: var(--text); }
   .edrow button { padding: 3px 7px; font-size: var(--fs-sm); }
   .edseg { display: inline-flex; border: 1px solid var(--line2); border-radius: var(--r-sm); overflow: hidden; }
   .edseg button { border: 0; border-radius: 0; padding: 3px 8px; background: transparent; color: var(--muted); font: var(--fs-sm) var(--mono); }
   .edseg button + button { border-left: 1px solid var(--line2); }
-  .edseg button.primary { background: var(--accent); color: var(--on-accent); }
+  .edseg button.on { background: var(--raised); color: var(--text); }
   .edseg input[type=number] { border: 0; border-radius: 0; border-left: 1px solid var(--line2); border-right: 1px solid var(--line2); background: var(--bg); }
   .edhint { font-size: var(--fs-sm); color: var(--faint); margin-top: 6px; }
   .edai { padding: 8px 0; border-bottom: 1px solid var(--line); }
@@ -434,7 +443,7 @@
   .edtools { display: flex; align-items: center; gap: 2px; min-width: 0; }
   .edtools .sep, .edtlbar .sep { width: 1px; height: 18px; background: var(--line2); margin: 0 6px; }
   #edtlhint { font-size: var(--fs-sm); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-  .edtlbar input[type=range] { width: 110px; accent-color: var(--accent); }
+  .edtlbar input[type=range] { width: 110px; accent-color: var(--muted); }
   .edtlbody { display: grid; grid-template-columns: 172px minmax(0, 1fr); overflow-y: auto; overflow-x: hidden; min-height: 0; background: var(--bg); align-content: start; }
   .edheads { background: var(--panel); border-right: 1px solid var(--line); position: relative; z-index: 4; }
   .edhd { display: flex; align-items: center; gap: 4px; padding: 0 6px 0 4px; font-size: var(--fs-sm); color: var(--muted); border-bottom: 1px solid var(--line); overflow: hidden; white-space: nowrap; }
@@ -449,7 +458,7 @@
   .edhb button { border: 0; background: transparent; color: var(--faint); padding: 0; width: 20px; height: 20px; justify-content: center; opacity: .45; }
   .edhb button .ic { width: 13px; height: 13px; }
   .edhd:hover .edhb button, .edhb button:focus-visible, .edhb button.on { opacity: 1; }
-  .edhb button.on { color: var(--accent); }
+  .edhb button.on { color: var(--text); }
   .edhb button:hover { color: var(--text); background: var(--raised); }
   .edtrack.locked { background-image: repeating-linear-gradient(135deg, transparent 0 8px, rgba(255,255,255,.03) 8px 16px); }
   .edtrack.locked .edblk, .edtrack.locked .edspd { pointer-events: none; opacity: .7; }
@@ -584,7 +593,8 @@
   .smleg b { color: var(--text); font-weight: 600; }
   .smleg.on, .smcat.on { border-color: var(--accent); }
   .smleg i, .smdot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; flex: none; }
-  .smcats { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; margin: 14px 0; }
+  .smcats { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 6px; margin: 14px 0; }
+  .smcats .smcat { padding: 8px 12px; }
   .smcat { text-align: left; cursor: pointer; margin: 0; font: inherit; color: inherit; }
   .smcat:hover { border-color: var(--faint); }
   .smroots { margin: 6px 0 0; padding-left: 18px; word-break: break-all; }
@@ -619,7 +629,7 @@
   .si-m b { color: var(--text); font-weight: 600; }
   .si-ops { text-align: center; font-size: 22px; font-weight: 800; }
   .si-ops small { display: block; font-size: 10px; font-weight: 600; color: var(--muted); letter-spacing: .05em; }
-  .b-viral { background: var(--accent-bg); color: var(--accent); } .b-trending { color: var(--blue); }
+  .b-viral { background: var(--c-mom); color: #f0d98a; } .b-trending { color: var(--blue); }
   .b-small_creator { color: var(--good); } .b-consistent { color: var(--accent2); }
   .si-feat { display: grid; grid-template-columns: 1fr 70px 70px; gap: 6px; font-size: 13px; padding: 3px 0; }
   .si-feat .bar { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; margin-top: 6px; }
@@ -851,13 +861,13 @@ async function showDownloads(tab) {
   stopPolling(); state.project = null; loadProjects();
   state.dl = { tab: tab || state.dl?.tab || "queue", sig: {}, playing: null, confirm: null, data: null };
   history.replaceState(null, "", state.dl.tab === "library" ? "#downloads/library" : "#downloads");
-  $("#main").innerHTML = `<div class="row"><h1 class="grow">Downloads</h1><button onclick="dlToggleSettings()">⚙ Settings</button></div>
+  $("#main").innerHTML = `<div class="row"><h1 class="grow">Downloads</h1><button onclick="dlToggleSettings()">${ic("more")} Settings</button></div>
     <div class="sub">Download your YouTube videos and playlists, then turn them into Shorts. Only download videos you own or have permission to use.</div>
     <div id="dlsetup"></div><div id="dlwhere"></div><div id="dlsettings" hidden></div>
     <div class="tabs"><div class="tab" id="t-queue" onclick="dlTab('queue')">Download queue</div>
       <div class="tab" id="t-library" onclick="dlTab('library')">Downloaded videos</div></div>
     <div id="dl-queue">
-      <div class="card"><h2>Add from YouTube</h2>
+      <div class="dladd"><label for="dllink" class="small muted">Add from YouTube</label>
         <div class="row"><input type="text" id="dllink" class="grow" placeholder="Paste a YouTube video, playlist or channel link" oninput="dlKindHint()" onkeydown="if(event.key==='Enter')dlPreview()">
           <span id="dlkind" class="badge" hidden></span>
           <button class="primary" onclick="dlPreview()">Continue</button></div>
@@ -905,7 +915,7 @@ function dlRenderWhere(data) {
   const el = $("#dlwhere"); if (!el || !data.settings) return;
   const f = data.settings.folder, st = data.storage || {}, gone = st.free_bytes == null;
   const sig = `${f}|${gone}|${Math.round((st.free_bytes || 0) / 1e9)}`; if (el.dataset.sig === sig) return; el.dataset.sig = sig;
-  el.innerHTML = `<div class="card row" style="padding:10px 14px">${ic("folder")}
+  el.innerHTML = `<div class="row dlwhere">${ic("folder")}
     <div class="grow" style="min-width:0"><div class="small muted">Download location</div>
       <div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(f)}"><b>${esc(f)}</b>
       <span class="small ${gone ? "err" : "muted"}"> · ${gone ? "drive not connected: plug it in or pick another folder" : `${size(st.free_bytes)} free`}</span></div></div>
@@ -1029,7 +1039,7 @@ function dlRenderQueue(queue) {
   if (sig === state.dl.sig.queue) return; state.dl.sig.queue = sig;
   const el = $("#dlqueue");
   if (!queue.length) { el.innerHTML = `<div class="card muted">The queue is empty. Paste a video or playlist link above. Finished downloads move to <a href="#" onclick="dlTab('library');return false">Downloaded videos</a>.</div>`; return; }
-  el.innerHTML = `<div class="card"><h2>Queue</h2>${queue.map(d => {
+  el.innerHTML = `<div class="dllist"><h2>Queue <span class="muted small">${queue.length}</span></h2>${queue.map(d => {
     const [label, cls] = DST[d.status] || [d.status, "b-maybe"];
     const live = d.status === "downloading";
     const left = d.size_bytes ? Math.max(0, d.size_bytes - (d.done_bytes || 0)) : null;
@@ -1304,7 +1314,7 @@ async function planMake() {
     state.styleFilter = "stories"; localStorage.setItem("cf_style_filter", "stories"); setTab("shorts");
   } catch (e) { toast(e.message); if (b) { b.disabled = false; b.innerHTML = `${ic("scissors")} Make selected`; } }
 }
-const STORY_KIND = { boss: "⚔️ Boss fight", combat: "🗡 Fight", story: "🎭 Story", unexpected: "😮 Unexpected" };
+const STORY_KIND = { boss: "Boss fight", combat: "Fight", story: "Story", unexpected: "Unexpected" };
 const FORMAT_LABEL = { story: "story", combat: "combat", boss: "boss", unexpected: "unexpected", lore: "lore", discovery: "discovery" };
 function storiesCard(stories, hs) {
   // Moments that belong together, collapsed so the grid stays the focus
@@ -1315,7 +1325,7 @@ function storiesCard(stories, hs) {
       <b>${STORY_KIND[s.kind] || esc(s.kind)}</b>${s.names.length ? ` <span class="muted">· ${esc(s.names.slice(0, 3).map(n => n.replace(/\b\w/g, c => c.toUpperCase())).join(", "))}</span>` : ""}
       <div class="small muted">${esc(s.why)}</div>
       <div class="small">${s.moments.map(m => { const h = byId[m]; const role = s.roles[m];
-        return `<a href="#m-${m}">${role === "payoff" ? "🎯 " : role === "setup" ? "▶ " : "↗ "}${esc(h && h.ai ? h.ai.title : "moment")}</a>`; }).join(" → ")}</div></div>`).join("")}</details>`;
+        return `<a href="#m-${m}">${role === "payoff" ? "Payoff: " : role === "setup" ? "Setup: " : "Then: "}${esc(h && h.ai ? h.ai.title : "moment")}</a>`; }).join(" → ")}</div></div>`).join("")}</details>`;
 }
 
 function momentCard(h, rating) {
@@ -1340,8 +1350,8 @@ function momentFacts(h) {
   // Moment database v2: who is there, what is said, what it could become
   const ai = h.ai || {}, out = [];
   const who = [...new Set([...(ai.names || []), ...(ai.characters || [])])];
-  if (who.length) out.push(`👤 ${esc(who.slice(0, 4).join(", "))}`);
-  if ((ai.dialogue || []).length) out.push(`💬 ${ai.dialogue.slice(0, 2).map(([sp, t]) => `${sp ? `<b>${esc(sp)}:</b> ` : ""}"${esc(t)}"`).join(" ")}`);
+  if (who.length) out.push(`With ${esc(who.slice(0, 4).join(", "))}`);
+  if ((ai.dialogue || []).length) out.push(`Says: ${ai.dialogue.slice(0, 2).map(([sp, t]) => `${sp ? `<b>${esc(sp)}:</b> ` : ""}"${esc(t)}"`).join(" ")}`);
   const meta = [];
   if (ai.emotion) meta.push(`emotion ${ai.emotion}/10`);
   if (ai.intensity) meta.push(`action ${ai.intensity}/10`);
@@ -1363,7 +1373,7 @@ function makeShortsForm(hs) {
   const game = localStorage.getItem("cf_game") || "";
   const worthy = hs.filter(h => h.tier === "top" || h.tier === "strong").length;
   return `<div id="trendbox"></div>
-    <div class="row"><h2 class="grow">Make Shorts</h2><button onclick="trendOpen()" title="Shorts from your moments in the kinds of Shorts that get the most views for this game, from public YouTube research">📈 Formats that get views</button></div>
+    <div class="row"><h2 class="grow">Make Shorts</h2><button onclick="trendOpen()" title="Shorts from your moments in the kinds of Shorts that get the most views for this game, from public YouTube research">${ic("trend")} Formats that get views</button></div>
     <div class="muted small">${worthy} moment${worthy === 1 ? "" : "s"} rated TOP/STRONG. Pick one or more styles:</div>
     <div class="styles">${Object.entries(STYLE_INFO).map(([k, [name, desc]]) => `
       <div class="style ${state.styles.has(k) ? "on" : ""}" onclick="toggleStyle('${k}', this)"><b>${name}</b><span class="small muted">${desc}</span>
@@ -1630,7 +1640,7 @@ function musicControls(c, tracks) {
   const opts = [["auto", "Auto (SPHURA decides)"], ["score", "New SPHURA music (makes a different track each time)"], ["none", "No music"], ...tracks.map(t => [t.path, t.name + (t.bpm ? ` · ${t.bpm} BPM` : "")])];
   const vol = m.gain_db ?? (c.style === "cinematic" ? -7 : c.style === "meme" ? -16 : -15);
   return `<div class="musicrow">
-    <span class="small muted">♪ ${m.score ? `${m.score.ai ? "AI music" : "SPHURA score"} · ${esc(m.score.label || MOOD_LABEL[m.score.mood] || m.score.mood)} · ${m.score.bpm} BPM` : m.name ? esc(m.name) : "no music"}${m.choice === "auto" && m.ai && m.name === m.ai.name ? " (AI pick)" : ""}${m.credit ? " · credited" : ""}</span>
+    <span class="small muted">${ic("music")} ${m.score ? `${m.score.ai ? "AI music" : "SPHURA score"} · ${esc(m.score.label || MOOD_LABEL[m.score.mood] || m.score.mood)} · ${m.score.bpm} BPM` : m.name ? esc(m.name) : "no music"}${m.choice === "auto" && m.ai && m.name === m.ai.name ? " (AI pick)" : ""}${m.credit ? " · credited" : ""}</span>
     ${m.work && m.work.busy ? `<span class="small"><span class="spin"></span> Making music…</span>` : `<button class="ghost small" onclick="toggleMusic('${c.id}')">Change</button>`}</div>
     ${m.work && m.work.error ? `<div class="small err">Music change failed: ${esc(m.work.error)}</div>` : ""}
     <div class="edit" id="mus-${c.id}" hidden>
@@ -1774,7 +1784,7 @@ function rlImport(el) {
           <td class="num">${s.width ? `${s.width}×${s.height}${s.fps ? ` · ${Math.round(s.fps)} fps` : ""}` : "–"}</td>
           <td class="num">${s.size ? size(s.size) : "–"}</td>
           <td>${rlSourceStatus(s)}</td>
-          <td class="num">${s.project_id ? `<button onclick="rlPreview('${s.id}')">▶ Preview</button>` : ""} <button title="Remove" onclick="rlRemove('${s.id}')">✕</button></td></tr>`).join("")}</table>`
+          <td class="num">${s.project_id ? `<button onclick="rlPreview('${s.id}')">${ic("play")} Preview</button>` : ""} <button title="Remove" onclick="rlRemove('${s.id}')" aria-label="Remove">${ic("x")}</button></td></tr>`).join("")}</table>`
       : `<div class="muted">No videos yet.</div>`}
       <div class="row" style="margin-top:14px"><div class="grow small muted">Each video is analysed on its own (speech, action, AI judge), two at a time. Videos you analysed before are reused instantly.</div>
         ${r.moments.length ? `<button onclick="RL.step=3;rlRender()">Back to the highlights →</button>` : ""}
@@ -1891,7 +1901,7 @@ function rlReview(el) {
         <div style="text-align:right"><div class="score">${m.score}<small> /100</small></div>
           <div class="small muted">engagement · ${Math.round(m.confidence * 100)}% sure</div>
           <label class="row" style="justify-content:flex-end;margin-top:10px;gap:6px;cursor:pointer"><input type="checkbox" ${on ? "checked" : ""} onchange="rlToggle('${m.id}', this.checked)"> In the reel</label>
-          <button style="margin-top:8px" onclick="rlPreview('${m.source_id}',${a},${b})">▶ Preview</button></div></div>`;
+          <button style="margin-top:8px" onclick="rlPreview('${m.source_id}',${a},${b})">${ic("play")} Preview</button></div></div>`;
     }).join("")}`;
 }
 async function rlSet(settings) { if (await rlCall("", { settings }, "PATCH")) rlBody(); }
@@ -1932,7 +1942,7 @@ function rlArrange(el) {
     <div>
       <div class="card"><div class="row" style="margin-bottom:10px"><h2 class="grow" style="margin:0">Order (${seq.length})</h2>
         <span class="small muted">≈ ${r.selected_s} s before cuts land on the beat</span>
-        <button onclick="rlPlaySeq(0)">▶ Preview the whole sequence</button></div>
+        <button onclick="rlPlaySeq(0)">${ic("play")} Preview the whole sequence</button></div>
         ${seq.length ? seq.map((p, i) => { const m = byId[p.moment_id]; return `<div class="rlseq" id="seq-${i}">
           <div class="n">${i + 1}</div>
           <div class="th" style="background-image:url('${rlThumb(m)}')" onclick="rlPlaySeq(${i})" title="Play from here"></div>
@@ -1941,7 +1951,7 @@ function rlArrange(el) {
               to <button onclick="rlNudge('${m.id}','end_s',-1)">−1s</button><input type="number" step="0.5" value="${p.end_s}" onchange="rlEditPick('${m.id}','end_s',this.value)"><button onclick="rlNudge('${m.id}','end_s',1)">+1s</button>
               <span class="muted">${(p.end_s - p.start_s).toFixed(1)} s</span></div></div>
           <div class="row" style="gap:4px"><button title="Earlier" ${i ? "" : "disabled"} onclick="rlMovePick('${m.id}',-1)">↑</button><button title="Later" ${i < seq.length - 1 ? "" : "disabled"} onclick="rlMovePick('${m.id}',1)">↓</button>
-            <button title="Take it out of the reel" onclick="rlToggle('${m.id}', false)">✕</button></div></div>`; }).join("")
+            <button title="Take it out of the reel" onclick="rlToggle('${m.id}', false)" aria-label="Remove">${ic("x")}</button></div></div>`; }).join("")
           : `<div class="muted">No highlights selected. <a href="#" onclick="RL.step=3;rlRender();return false">Pick some</a>.</div>`}
         <div class="small muted" style="margin-top:8px">Tip: the first clip is your hook and the last one is the payoff. Drag-free: use ↑ ↓.</div></div>
       <div class="card rlplayer" id="rlplayer" hidden><div class="row" style="margin-bottom:8px"><b class="grow" id="rlplaylab"></b><button onclick="rlStopSeq()">Stop</button></div>
@@ -2088,7 +2098,7 @@ function voLines(lines, facts) {
         <select class="vmood" title="Delivery for this line" onchange="voWarm(this)">${VO_MOODS.map(m => `<option ${m === (l.direction?.mood || "neutral") ? "selected" : ""}>${m}</option>`).join("")}</select></div>
       <div><textarea onchange="voWarm(this)">${esc(l.text)}</textarea>${l.dropped ? `<div class="small" style="color:var(--accent2)">Didn't fit in this Short: shorten it or remove another line.</div>` : ""}
         ${l.fact_id ? `<div class="small muted">Fact: ${esc((fx[l.fact_id] || {}).text || l.fact_id)} · <a href="${esc(l.source)}" target="_blank" rel="noopener">source</a></div>` : ""}</div>
-      <div><button title="Listen" onclick="voPreview(this)">▶</button> <button title="A new take of just this line" onclick="voPreview(this, true)">↻</button> <button title="Remove line" onclick="this.closest('.vo-line').remove()">✕</button></div></div>`).join("")
+      <div><button title="Listen" onclick="voPreview(this)">▶</button> <button title="A new take of just this line" onclick="voPreview(this, true)">↻</button> <button title="Remove line" onclick="this.closest('.vo-line').remove()" aria-label="Remove">${ic("x")}</button></div></div>`).join("")
     + `<button class="small" onclick="voAddLine(this)">+ Add a line</button>`;
 }
 function voAddLine(btn) {
@@ -2129,7 +2139,7 @@ async function toggleVoice(id) {
   el.dataset.voiceRoot = "1";
   el.innerHTML = `<div class="vo-setup" data-voice="${voice}">${voSetup(s, voice)}</div>
     <div class="row small"><label>Voice <select onchange="localStorage.setItem('cf_voice', this.value); const b = this.closest('[data-voice-root]').querySelector('.vo-setup'); b.dataset.voice = this.value; b.innerHTML = voSetup(VO.status, this.value); voWarm(this)">${voVoiceOptions(voice)}</select></label>
-      <button onclick="voWrite('${id}')">✍ ${cur.lines ? "Rewrite" : "Write"} script with AI</button></div>
+      <button onclick="voWrite('${id}')">${ic("edit")} ${cur.lines ? "Rewrite" : "Write"} script with AI</button></div>
     <div class="small muted" style="margin:4px 0">Facts come only from SPHURA's fact bank, with sources. Reactions are opinions. Edit anything before applying. Names, personality and delivery: <a href="#" onclick="showVoice();return false">Voice Intelligence</a>.</div>
     <div class="vo-body">${cur.lines ? voLines(cur.lines) : `<div class="small muted">No voice-over yet.</div>`}</div>
     <div class="row" style="margin-top:8px"><div class="grow"></div>${cur.lines ? `<button onclick="voRemove('${id}')">Remove voice-over</button>` : ""}<button class="primary" onclick="voApply('${id}')">Apply & re-render</button></div>
@@ -2183,9 +2193,9 @@ function trendRender() {
   const fmts = Object.fromEntries(p.formats.map(f => [f.id, f]));
   const noResearch = !p.research_count;
   box.innerHTML = `<div class="card" style="border-color:var(--accent)">
-    <div class="row"><h2 class="grow" style="margin:0">📈 Formats that get views · ${esc(p.game_name)}</h2><button onclick="$('#trendbox').innerHTML=''">Close</button></div>
+    <div class="row"><h2 class="grow" style="margin:0">${ic("trend")} Formats that get views · ${esc(p.game_name)}</h2><button onclick="$('#trendbox').innerHTML=''">Close</button></div>
     <div class="small muted" style="margin:4px 0 10px">Every kind of Short in the research, ranked by its median views for this game, with your moments that fit each one. From ${p.research_count} researched Shorts (updated ${siWhen(p.research_updated)}). Matched by ${p.ai ? esc(p.ai) : "keywords (AI judge off)"}. Titles follow the style of what works; nothing is copied.</div>
-    <div class="row small" data-voice-root="1" style="margin-bottom:6px">🎙 Voice-over <select id="trVoice" onchange="TR.voice=this.value; localStorage.setItem('cf_tvoice', this.value); TR.scripts=null; trendRender()">${VO.status ? voVoiceOptions(TR.voice, true) : ""}</select>
+    <div class="row small" data-voice-root="1" style="margin-bottom:6px">${ic("mic")} Voice-over <select id="trVoice" onchange="TR.voice=this.value; localStorage.setItem('cf_tvoice', this.value); TR.scripts=null; trendRender()">${VO.status ? voVoiceOptions(TR.voice, true) : ""}</select>
       <span class="muted">${TR.voice ? "A narrator adds a hook, a sourced fact and a reaction. You review every script before anything is made. The first line in a natural voice takes a minute while the voice loads." : "Off"}</span></div>
     ${TR.voice && VO.status ? `<div class="vo-setup" data-voice="${TR.voice}">${voSetup(VO.status, TR.voice)}</div>` : ""}
     ${noResearch ? `<div class="small" style="color:var(--accent2)">No research yet for this game: open Shorts research and refresh, so formats are backed by evidence.</div>` : ""}
@@ -2202,7 +2212,7 @@ function trendRender() {
             <div class="si-ops" style="width:54px">${m.score}<small>SCORE</small></div></label>
             ${TR.scripts && TR.scripts[m.candidate_id] && TR.picks.has(m.candidate_id) ? `<div class="tr-script" data-cid="${m.candidate_id}" data-voice-root="1" style="margin:0 0 10px 34px"><select hidden>${voVoiceOptions(TR.voice)}</select>${TR.scripts[m.candidate_id].note ? `<div class="small" style="color:var(--accent2)">${esc(TR.scripts[m.candidate_id].note)}</div>` : ""}${voLines(TR.scripts[m.candidate_id].lines, TR.scripts[m.candidate_id].facts)}</div>` : ""}`).join("") : `<div class="small muted" style="padding:6px 0">None of your moments fit this format.</div>`}</div>`;
     }).join("")}
-    ${p.formats.filter(f => !f.makeable && f.evidence.n).map(f => `<div class="small muted" style="margin-top:12px">💡 <b>${esc(f.label)}</b>: ${f.evidence.n} researched Shorts, median ${siNum(f.evidence.median_views)} views (e.g. ${f.evidence.examples.slice(0, 2).map(x => `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title.slice(0, 45))}</a>`).join(", ")}). ${esc(f.edit)}.</div>`).join("")}
+    ${p.formats.filter(f => !f.makeable && f.evidence.n).map(f => `<div class="small muted" style="margin-top:12px">${ic("spark")} <b>${esc(f.label)}</b>: ${f.evidence.n} researched Shorts, median ${siNum(f.evidence.median_views)} views (e.g. ${f.evidence.examples.slice(0, 2).map(x => `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title.slice(0, 45))}</a>`).join(", ")}). ${esc(f.edit)}.</div>`).join("")}
     <div class="row" style="margin-top:14px"><div class="grow small muted">Score = how well the moment fits (45%) + its quality (30%) + how many views the format gets (25%). Ticked: up to 3 per strong format, 2 per weaker one, plus every moment rated 8+.</div>
       <button class="primary" id="trendGo" onclick="trendMake()">Make Shorts</button></div></div>`;
   trendCount();

@@ -415,7 +415,13 @@ class LoreScriptService:
         spans = [LS.quote_span(x, scenes, aid) if x["kind"] == "quote" else None for x in segs]
         said = [{"kind": "fact", "text": x["text"]} for x, sp in zip(segs, spans, strict=True)
                 if sp is None]  # fmt: skip
-        durs = iter(self._vo.durations(said, voice, s["game"]))
+
+        def voiced(done: int, total: int) -> None:
+            s["short"].update(done=done, total=total)
+            self._save(s)
+
+        durs = iter(self._vo.durations(said, voice, s["game"], voiced))
+        s["short"].pop("done", None)
         dur_per = [None if sp is not None else next(durs) for sp in spans]
         self._step(s, "Cutting the footage")
         long = s.get("format") == "long"

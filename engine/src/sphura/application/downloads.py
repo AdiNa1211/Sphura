@@ -389,6 +389,24 @@ class DownloadManager:
             return "analysing"
         return "analysed" if latest.status == JobStatus.SUCCEEDED else "analysis_failed"
 
+    def work_progress(self, d: Download) -> dict[str, Any] | None:
+        """What SPHURA is doing with this video right now (analysis or rendering Shorts),
+        with its progress, for the library card."""
+        if not d.project_id:
+            return None
+        try:
+            jobs = [j for j in self._queries.jobs(d.project_id) if not j.status.is_terminal]
+        except NotFoundError:
+            return None
+        ana = [j for j in jobs if j.type == JobType.ANALYZE]
+        if ana:
+            return {"kind": "analysing", "progress": round(ana[0].progress, 3)}
+        ren = [j for j in jobs if j.type == JobType.RENDER]
+        if ren:
+            p = sum(j.progress for j in ren) / len(ren)
+            return {"kind": "rendering", "count": len(ren), "progress": round(p, 3)}
+        return None
+
     def relink(self) -> int:
         """Finished downloads the user moved into the download folder: found again by the
         "[video id]" in their name, with the streams made from them pointed there too."""
@@ -428,6 +446,7 @@ class DownloadManager:
             if d.status == "completed":
                 item["file_exists"] = bool(d.file_path and Path(d.file_path).is_file())
                 item["editing"] = self.editing_status(d)
+                item["work"] = self.work_progress(d)
             out.append(item)
         return out
 

@@ -467,7 +467,11 @@ def _audio_mix(
 def _user_mix(clip: Clip) -> dict[str, float]:
     """The editor's mixer, on top of what the style planned (all 0 = as planned)."""
     m = clip.publish.get("mix") or {}
-    return {k: float(m.get(k) or 0.0) for k in ("game_db", "music_db", "voice_db", "music_shift_s")}
+    out = {k: float(m.get(k) or 0.0) for k in ("game_db", "music_db", "voice_db", "music_shift_s")}
+    for k in ("game", "music", "voice"):  # a muted track in the editor's track headers
+        if m.get(f"{k}_off"):
+            out[f"{k}_db"] = -90.0
+    return out
 
 
 def _dialogue_captions(clip: Clip) -> list[TextOverlay]:

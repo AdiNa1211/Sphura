@@ -419,14 +419,16 @@ class VoiceoverService:
                               "long). Try again, or edit the line yourself.")  # fmt: skip
         return out
 
-    def durations(self, lines: list[dict[str, Any]], voice: str, game: str | None) -> list[float]:
+    def durations(self, lines: list[dict[str, Any]], voice: str, game: str | None,
+                  on_line: Any = None) -> list[float]:  # fmt: skip
         """Seconds each line takes when spoken (voiced now and cached, so apply is instant)."""
         if voice not in VOICES:
             raise SphuraError("unknown voice")
-        return [round(len(a) / sr, 3) for a, sr in self._voice(_clean(lines), voice, game)]
+        audio = self._voice(_clean(lines), voice, game, on_line)
+        return [round(len(a) / sr, 3) for a, sr in audio]
 
-    def _voice(self, lines: list[dict[str, Any]], voice: str,
-               game: str | None) -> list[tuple[np.ndarray, int]]:  # fmt: skip
+    def _voice(self, lines: list[dict[str, Any]], voice: str, game: str | None,
+               on_line: Any = None) -> list[tuple[np.ndarray, int]]:  # fmt: skip
         # One narration: each line starts in the voice the one before ended on, so moods
         # only switch reference when they really change (see voice_intel.smooth_moods)
         plans, prev = [], None
@@ -436,7 +438,12 @@ class VoiceoverService:
             prev = pl.get("last_group")
             plans.append(pl)
             ln["key"] = pl["key"]
-        return [_read(self._spoken(pl, voice)) for pl in plans]
+        out = []
+        for i, pl in enumerate(plans):
+            out.append(_read(self._spoken(pl, voice)))
+            if on_line:
+                on_line(i + 1, len(plans))
+        return out
 
     def remove(self, clip: Clip) -> None:
         clip.effects = [e for e in clip.effects if e["type"] != "voiceover"]

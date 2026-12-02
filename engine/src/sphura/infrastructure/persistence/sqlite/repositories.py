@@ -213,6 +213,15 @@ class SqliteJobRepository:
         ).fetchall()
         return [self._row(r) for r in rows]
 
+    def recent(self, since: datetime) -> list[Job]:
+        """Unfinished jobs plus those that finished after `since`, oldest first."""
+        rows = self._db.conn.execute(
+            "SELECT * FROM jobs WHERE status IN ('queued', 'running') OR finished_at >= ? "
+            "ORDER BY created_at",
+            (_ts(since),),
+        ).fetchall()
+        return [self._row(r) for r in rows]
+
     def update(self, job: Job) -> None:
         self._db.conn.execute(
             """UPDATE jobs SET status = ?, stage = ?, progress = ?, result = ?, error = ?,

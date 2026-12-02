@@ -10,11 +10,16 @@ async function lsLoad() {
   if (!LS.styles) LS.styles = await api("/v1/lore/styles").catch(() => []);
   LS.scripts = await api(`/v1/lore/${LS.game}/scripts`).catch(() => []);
   if (LS.script) LS.script = await api(`/v1/lore/scripts/${LS.script.id}`).catch(() => null);
+  // The render that follows "Make the Short": its progress, until it's done
+  const jid = LS.script?.short?.status === "ready" && LS.script.short.job_id;
+  if (jid && (LS.job?.id !== jid || lsRendering())) LS.job = await api(`/v1/jobs/${jid}`).catch(() => null);
+  else if (!jid) LS.job = null;
 }
 function lsBusy() {
   const w = s => s?.status === "writing" || s?.short?.status === "working";
-  return w(LS.script) || (LS.scripts || []).some(w);
+  return w(LS.script) || (LS.scripts || []).some(w) || lsRendering();
 }
+function lsRendering() { return !!LS.job && !["succeeded", "failed", "cancelled"].includes(LS.job.status); }
 function lsFor(ideaId) { return (LS.scripts || []).find(s => s.idea_id === ideaId); }
 
 async function lsNew(ideaId) {
@@ -104,7 +109,7 @@ function lsShortBox(s) {
   if (s.status !== "approved") return "";
   const sh = s.short || {};
   const long = s.format === "long", noun = long ? "video" : "Short";
-  if (sh.status === "working") return `<div class="card lsshort"><span class="spin"></span> <b>Making the ${noun}</b> · ${esc(sh.step || "")}
+  if (sh.status === "working") return `<div class="card lsshort"><span class="spin"></span> <b>Making the ${noun}</b> · ${esc(sh.step || "")}${sh.done != null && sh.total ? ` (${sh.done} of ${sh.total})` : ""}
     <div class="small muted" style="margin-top:4px">Voicing every line, cutting your footage to it, then rendering. A few minutes; you can keep working.</div></div>`;
   const vs = (LS.voices?.voices || []).filter(v => v.ready);
   const pick = sh.voice && vs.some(v => v.id === sh.voice) ? sh.voice : LS.voices?.default;
@@ -112,7 +117,8 @@ function lsShortBox(s) {
     : LS.voices ? `<span class="small err">No narrator voice installed: set one up in Voice Intelligence</span>` : `<span class="spin"></span>`;
   const make = `<button class="primary" ${vs.length ? "" : "disabled"} onclick="lsMakeShort(this)">${ic("video")} ${sh.clip_id ? "Make it again" : `Make the ${noun}`}</button>`;
   const done = sh.status === "ready" ? `<div class="row" style="gap:8px;margin-top:8px"><span style="color:var(--good)">${ic("check")}</span>
-      <span class="grow small">${long ? "Video" : "Short"} made: ${lsDur(sh.seconds || 0)}, rendering in the background. Fine-tune it in the editor.</span>
+      <span class="grow small">${long ? "Video" : "Short"} made: ${lsDur(sh.seconds || 0)}. ${lsRendering() ? `<b>Rendering ${pctEta("lore:" + LS.job.id, LS.job.progress || 0)}</b>` : LS.job?.status === "failed" ? `<span class="err">The render failed: ${esc(LS.job.error || "")}</span>` : "Rendered."} Fine-tune it in the editor.</span>
+      <button onclick="lsGoShorts('${sh.project_id}')" title="This video's Shorts tab, Lore filter">${ic("video")} See in Shorts</button>
       <button onclick="openEditor('${sh.clip_id}')">${ic("edit")} Open in editor</button></div>
       ${(sh.warnings || []).length ? `<div class="small" style="color:var(--accent2);margin-top:6px">${sh.warnings.map(esc).join("<br>")}</div>` : ""}`
     : sh.status === "failed" ? `<div class="small err" style="margin-top:8px">The ${noun} couldn't be made: ${esc(sh.error || "")}</div>` : "";
@@ -201,3 +207,8 @@ async function lsDelete() {
   try { await api(`/v1/lore/scripts/${LS.script.id}`, { method: "DELETE" }); LS.script = null; loreLoad(); } catch (e) { toast(e.message); }
 }
 function lsDur(sec) { sec = Math.round(sec || 0); return sec >= 90 ? `~${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")} min` : `~${sec} s`; }
+function lsGoShorts(pid) {
+  // The Short's own stream, on its Shorts tab, showing Lore Shorts
+  state.tab = "shorts"; state.styleFilter = "lore"; localStorage.setItem("cf_style_filter", "lore");
+  openProject(pid);
+}

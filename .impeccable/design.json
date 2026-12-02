@@ -1,0 +1,147 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-02T13:35:33.511464Z",
+  "title": "Design System: SPHURA",
+  "extensions": {
+    "colorMeta": {
+      "grease-yellow": {
+        "role": "primary",
+        "displayName": "Grease Yellow"
+      },
+      "bench-bg": {
+        "role": "neutral",
+        "displayName": "Bench"
+      },
+      "bench-panel": {
+        "role": "neutral",
+        "displayName": "Panel"
+      },
+      "bench-sunk": {
+        "role": "neutral",
+        "displayName": "Viewer Well"
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Ink"
+      }
+    },
+    "typographyMeta": {
+      "timecode": {
+        "displayName": "Timecode",
+        "purpose": "Times, durations, numeric inputs and paths only."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Toolbar buttons, tabs, track names."
+      }
+    },
+    "shadows": [
+      {
+        "name": "float",
+        "value": "0 10px 30px rgba(0,0,0,.45)",
+        "purpose": "Export panel and context menu only."
+      }
+    ],
+    "motion": [
+      {
+        "name": "hover",
+        "value": "120ms ease",
+        "purpose": "Hover and tab state changes."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "compact-inspector",
+        "value": "1100px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The main action in a region: Export, Apply.",
+      "html": "<button class=\"ds-btn-primary\">Export</button>",
+      "css": ".ds-btn-primary{background:#f2c230;color:#1c1604;border:1px solid #f2c230;border-radius:6px;padding:6px 14px;font:500 13px 'Segoe UI',system-ui,sans-serif;cursor:pointer}.ds-btn-primary:hover{background:#ffd24d}.ds-btn-primary:focus-visible{outline:2px solid #f2c230;outline-offset:2px}"
+    },
+    {
+      "name": "Tool Button",
+      "kind": "button",
+      "refersTo": "button-tool",
+      "description": "Timeline and transport tools; yellow icon when on.",
+      "html": "<button class=\"ds-tool\">Split <kbd>S</kbd></button><button class=\"ds-tool on\">Snap</button>",
+      "css": ".ds-tool{background:transparent;border:1px solid transparent;color:#b1a99e;border-radius:4px;padding:3px 8px;font:500 12px 'Segoe UI',system-ui,sans-serif;cursor:pointer}.ds-tool:hover{background:#322f2a;color:#ece7df}.ds-tool.on{color:#f2c230}.ds-tool kbd{font:11px Consolas,monospace;opacity:.75;margin-left:4px}"
+    },
+    {
+      "name": "Inspector Tabs",
+      "kind": "nav",
+      "refersTo": "inspector-tab",
+      "description": "Clip first; whole-Short settings behind the other tabs.",
+      "html": "<div class=\"ds-tabs\"><button aria-selected=\"true\">Clip</button><button>Audio</button><button>Captions</button><button>Style</button><button>Assist <span>1</span></button></div>",
+      "css": ".ds-tabs{display:flex;background:#22201c;border-bottom:1px solid #343029;padding:0 6px}.ds-tabs button{background:none;border:0;border-bottom:2px solid transparent;color:#b1a99e;padding:10px 9px;font:500 12px 'Segoe UI',system-ui,sans-serif;cursor:pointer}.ds-tabs button:hover{color:#ece7df}.ds-tabs button[aria-selected=true]{color:#ece7df;border-bottom-color:#f2c230}.ds-tabs span{font:600 10px Consolas,monospace;background:#f2c230;color:#1c1604;border-radius:7px;padding:0 4px}"
+    },
+    {
+      "name": "Timeline Clip",
+      "kind": "custom",
+      "refersTo": "timeline-clip-video",
+      "description": "Clip in its family tone; selection is a grease-yellow outline.",
+      "html": "<div class=\"ds-lane\"><div class=\"ds-clip\">Part 1 \u00b7 4.8s</div><div class=\"ds-clip on\">Part 2 \u00b7 9.2s</div></div>",
+      "css": ".ds-lane{display:flex;gap:2px;background:#252219;padding:3px;width:420px}.ds-clip{flex:1;height:40px;display:flex;align-items:center;padding:0 10px;background:#2f3b4d;border:1px solid #4a5d7c;border-radius:3px;color:#ece7df;font:12px 'Segoe UI',system-ui,sans-serif}.ds-clip.on{box-shadow:inset 0 0 0 2.5px #f2c230}"
+    },
+    {
+      "name": "Timecode",
+      "kind": "custom",
+      "description": "Transport time in mono m:ss.ff.",
+      "html": "<span class=\"ds-tc\">0:04.12 <span>/ 0:14.00</span></span>",
+      "css": ".ds-tc{font:500 13px Consolas,monospace;font-variant-numeric:tabular-nums;color:#ece7df}.ds-tc span{color:#a39b90}"
+    },
+    {
+      "name": "Input",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "Bench field with hairline border and yellow caret.",
+      "html": "<input class=\"ds-input\" value=\"17.5\">",
+      "css": ".ds-input{background:#1b1916;color:#ece7df;border:1px solid #45403a;border-radius:6px;padding:6px 10px;font:13px Consolas,monospace;caret-color:#f2c230}.ds-input:focus-visible{outline:2px solid #f2c230;outline-offset:-1px}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Cutting Bench",
+    "overview": "One fixed editing window on a warm charcoal bench, separated by hairlines, marked up in one grease-pencil yellow.",
+    "keyCharacteristics": [
+      "One fixed workspace, no page scroll",
+      "One working colour",
+      "Muted film-can clip tones",
+      "Mono for measurements only",
+      "Drawn icons only"
+    ],
+    "rules": [
+      {
+        "name": "The One Pencil Rule",
+        "body": "Yellow means a mark you made or the main action.",
+        "section": "colors"
+      },
+      {
+        "name": "The No Card Rule",
+        "body": "Separate regions with hairlines and value steps, never bordered boxes.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Mono Means Measured Rule",
+        "body": "Times, sizes and paths are mono; words are not.",
+        "section": "typography"
+      }
+    ],
+    "dos": [
+      "Keep the editor one fixed window",
+      "Put settings next to the action they change",
+      "Show times as m:ss.ff"
+    ],
+    "donts": [
+      "No cards, glows or gradients",
+      "No emoji as icons",
+      "No second accent colour",
+      "No UI text under 11px"
+    ]
+  }
+}

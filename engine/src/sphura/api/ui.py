@@ -11,7 +11,7 @@ import subprocess
 import sys
 import threading
 from dataclasses import asdict
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -644,6 +644,7 @@ def build_router(dependencies: list[Any]) -> APIRouter:
                     "trend": clip.publish.get("trend"),
                     "plan": clip.publish.get("plan"),
                     "chosen": bool(clip.publish.get("chosen")),
+                    "lore": bool(clip.publish.get("lore_script")),
                     "voiceover": bool(
                         next((e for e in clip.effects if e["type"] == "voiceover"), None)
                     ),
@@ -890,6 +891,30 @@ def build_router(dependencies: list[Any]) -> APIRouter:
         job = clips.draft(clip_id, body.full) if body.render == "draft" else clips.rerender(clip_id)
         return {"job_id": job.id, "duration": round(clip.output_duration_s, 3),
                 "version": clip.version}  # fmt: skip
+
+    @r.get("/v1/jobs/recent", dependencies=dependencies)
+    def recent_jobs(engine: Engine) -> list[dict[str, Any]]:
+        """Background work for the jobs tray: running, queued and just finished (2 min)."""
+        since = datetime.now(UTC) - timedelta(minutes=2)
+        names: dict[str, str] = {}
+        out = []
+        for j in engine.queries.recent_jobs(since):
+            if j.payload.get("draft"):
+                continue  # editor previews show in the editor itself
+            if j.project_id not in names:
+                try:
+                    names[j.project_id] = engine.queries.project(j.project_id).name
+                except SphuraError:
+                    names[j.project_id] = ""
+            cid = j.payload.get("clip_id")
+            out.append({
+                "id": j.id, "type": j.type, "status": j.status, "stage": j.stage,
+                "progress": round(j.progress, 3), "error": j.error,
+                "project_id": j.project_id, "project": names[j.project_id],
+                "clip_id": cid, "title": engine.clips.title(cid) if cid else None,
+                "export_dir": j.payload.get("export_dir"),
+            })  # fmt: skip
+        return out
 
     @r.get("/v1/clips/{clip_id}/draft.mp4", dependencies=dependencies)
     def draft_video(clip_id: str, engine: Engine) -> FileResponse:

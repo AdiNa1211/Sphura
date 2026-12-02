@@ -719,6 +719,10 @@ class ClipService:
 
     # ---------- timeline editor ----------
 
+    def title(self, clip_id: str) -> str | None:
+        clip = self._clips.get(clip_id)
+        return clip.title if clip else None
+
     def editor_state(self, clip_id: str) -> dict[str, Any]:
         clip = self._get(clip_id)
         asset = self._assets.get(clip.asset_id)
@@ -731,7 +735,7 @@ class ClipService:
         gen = (music or {}).get("generated") or {}
         return {
             "id": clip.id, "project_id": clip.project_id, "title": clip.title,
-            "style": clip.style, "aspect": clip.aspect.value,
+            "style": clip.style, "aspect": clip.aspect.value, "export_dir": self._export_dir(clip),
             "out_w": g.out_w, "out_h": g.out_h, "bar_h": g.bar_h,
             "src_aspect": round(v.display_width / v.display_height, 4), "video_h": g.video_h,
             "source_duration": asset.media_info.duration_s,
@@ -1167,16 +1171,18 @@ class ClipService:
             raise NotFoundError("clip not found")
         return clip
 
+    def _export_dir(self, clip: Clip) -> str:
+        folder = clip.publish.get("export_dir")
+        if not folder:  # made before export folders were remembered: use the usual one
+            folder = str(shorts_folder(self._queries.project(clip.project_id).name) / clip.style)
+        return str(folder)
+
     def rerender(self, clip_id: str) -> Job:
         self.flush_plan(clip_id)
         clip = self._clips.get(clip_id)
         if clip is None:
             raise NotFoundError("clip not found")
-        folder = clip.publish.get("export_dir")
-        if not folder:  # made before export folders were remembered: use the usual one
-            name = self._queries.project(clip.project_id).name
-            folder = str(shorts_folder(name) / clip.style)
-        return self.render([clip], Path(folder))[0]
+        return self.render([clip], Path(self._export_dir(clip)))[0]
 
     def _frames(self, clip: Clip, peak_s: float) -> list[ImageInput]:
         return self.frames_at(clip.asset_id, peak_s)
@@ -1518,6 +1524,7 @@ def _mix(m: dict[str, Any] | None) -> dict[str, float]:
         "music_db": db("music_db", -30, 12),
         "voice_db": db("voice_db", -20, 12),
         "music_shift_s": db("music_shift_s", -30, 30),
+        **{f"{k}_off": 1.0 for k in ("game", "music", "voice") if m.get(f"{k}_off")},
     }
 
 

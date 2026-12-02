@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime
 
 from sphura.domain.errors import NotFoundError
 from sphura.domain.models import (
@@ -65,6 +66,9 @@ class QueryService:
         self.project(project_id)
         return self._jobs.list_for_project(project_id)
 
+    def recent_jobs(self, since: datetime) -> list[Job]:
+        return self._jobs.recent(since)
+
     def job(self, job_id: str) -> Job:
         j = self._jobs.get(job_id)
         if j is None:
@@ -122,7 +126,12 @@ class QueryService:
         if self._clips is None:
             return []
         current = {c.id for c in self._candidates.list_for_project(project_id)}
-        found = [c for c in self._clips.list_for_project(project_id) if c.candidate_id in current]
+        # Lore Shorts have no candidate ("lore:<script>"), so keep them explicitly
+        found = [
+            c
+            for c in self._clips.list_for_project(project_id)
+            if c.candidate_id in current or (c.candidate_id or "").startswith("lore:")
+        ]
         found.sort(key=lambda c: c.rank or 10**6)
         return [(c, self._clips.output_of(c.id)) for c in found]
 

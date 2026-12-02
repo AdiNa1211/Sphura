@@ -128,6 +128,8 @@ def candidate_score(
         s += 0.04
     if j.visual in ("dark", "blurry"):
         s -= 0.05
+    if "routine" in j.tags and not (taste and taste.direct.get(c.id)):
+        s -= 0.1  # the AI itself called it an ordinary fight: never at the top
     if taste is not None:
         s += taste.shift(c)  # learned from the user's own keep/reject ratings
     return s

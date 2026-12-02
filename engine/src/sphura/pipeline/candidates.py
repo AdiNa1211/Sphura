@@ -43,6 +43,7 @@ class CandidateWindow:
     drivers: tuple[str, ...]
     features: dict[str, float] = field(default_factory=dict)
     transcript: list[TranscriptSegment] = field(default_factory=list)
+    context: str = ""  # where it sits in the episode, for the AI judge
 
     @property
     def duration_s(self) -> float:
@@ -50,8 +51,13 @@ class CandidateWindow:
 
 
 def max_candidates(duration_s: float) -> int:
-    """Bound AI cost: ~20 per hour, at least 12 (fight finales come on top)."""
-    return max(12, math.ceil(duration_s / 3600 * 20))
+    """Bound AI cost: ~16 action moments per hour, at least 12 (fight finales and story
+    scenes come on top). Most extra action windows were routine fights anyway."""
+    return max(12, math.ceil(duration_s / 3600 * 16))
+
+
+def max_story(duration_s: float) -> int:
+    return max(6, math.ceil(duration_s / 3600 * 7))
 
 
 def detect_candidates(

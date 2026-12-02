@@ -36,7 +36,7 @@ from sphura.ports.storage import StorageProvider
 
 log = logging.getLogger(__name__)
 
-PROMPT_VERSION = 5  # v5: reads on-screen text, moment database fields, concrete payoffs
+PROMPT_VERSION = 6  # v6: episode context; story scenes judged by story weight
 FRAMES_PER_CANDIDATE = 8
 FRAME_WIDTH = 512
 READ_WIDTH = 1280  # close-ups of subtitles / HUD, so names can actually be read
@@ -223,6 +223,10 @@ fight is not over. payoff_seen: true only if payoff_what names a visible outcome
 - payoff_offset_s / hook_offset_s: seconds from window start of the payoff and of the most \
 gripping instant (the best possible first second of a Short).
 - visual: good, dark (hard to see), cluttered (menus/HUD over the action) or blurry.
+- Episode context (when given) says where the moment sits in the episode and what the \
+episode is about. A story scene that advances that main topic (a reveal, a confrontation, \
+an emotional turn) is rated by its story weight, not its action: it can be 8+ with no \
+fighting at all. Routine fights stay 5-6 however loud they are.
 - is_highlight: be selective. Most moments of a long video are ordinary; only say true \
 when this would clearly be worth watching on its own."""
 
@@ -251,6 +255,7 @@ def subtitle_times(w: CandidateWindow, n: int = 3) -> list[float]:
 def build_request(w: CandidateWindow, frames: list[ImageInput]) -> LLMRequest:
     f = w.features
     evidence = [
+        *([f"Episode context: {w.context}"] if w.context else []),
         f"Window length: {w.duration_s:.1f}s. Strongest signal at +{w.peak_s - w.start_s:.1f}s.",
         "Signal evidence (relative to the rest of this recording):",
         f"- sudden loudness: {_level(f.get('loud_spike', 0))}",

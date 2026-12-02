@@ -14,6 +14,7 @@ from typing import Any
 
 from sphura.domain.errors import NotFoundError, SphuraError
 from sphura.pipeline import lore_script as LS
+from sphura.pipeline.lore import era_of
 from sphura.ports.ai import LLMProvider, LLMRequest
 
 log = logging.getLogger(__name__)
@@ -172,6 +173,8 @@ class LoreScriptService:
             more = LS.extra_passages(idea, passages, by_ent)
             passages |= self._repo.passages_by_id(more)
             idea["passages"] = [*idea["passages"], *more]
+        for p in passages.values():  # another game's fact must be framed as backstory
+            p["backstory"] = era_of(p, game)
         s = {
             "id": uuid.uuid4().hex,
             "game": game,

@@ -6,12 +6,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from sphura.application.analyze import AnalysisService, AnalyzeHandler
+from sphura.application.automake import AutoMakeService
 from sphura.application.clips import ClipService, RenderHandler
 from sphura.application.downloads import DownloadManager
 from sphura.application.feedback import FeedbackService
 from sphura.application.ingest import ChecksumHandler, IngestService
 from sphura.application.lore import LoreIndexHandler, LoreService
 from sphura.application.lore_script import LoreScriptService
+from sphura.application.publish import PublishService
 from sphura.application.queries import QueryService
 from sphura.application.reels import ReelService
 from sphura.application.research import ResearchService
@@ -22,7 +24,7 @@ from sphura.application.voice_intel import VoiceIntelService
 from sphura.application.voice_qa import VoiceQAService
 from sphura.application.voiceover import VoiceoverService
 from sphura.config import Settings, default_data_dir
-from sphura.domain.models import JobType
+from sphura.domain.models import JobType, MediaAsset
 from sphura.infrastructure.ai.accel import WhisperAccelChecker
 from sphura.infrastructure.ai.acestep import AceStep
 from sphura.infrastructure.ai.acestep import default_root as default_acestep_root
@@ -48,6 +50,7 @@ from sphura.infrastructure.media.ytdlp import YouTubeImporter
 from sphura.infrastructure.persistence.sqlite.db import SqliteDatabase
 from sphura.infrastructure.persistence.sqlite.downloads import SqliteDownloadRepository
 from sphura.infrastructure.persistence.sqlite.lore import SqliteLoreRepository
+from sphura.infrastructure.persistence.sqlite.publish import SqlitePublishRepository
 from sphura.infrastructure.persistence.sqlite.reels import SqliteReelRepository
 from sphura.infrastructure.persistence.sqlite.repositories import (
     SqliteCandidateRepository,
@@ -63,9 +66,11 @@ from sphura.infrastructure.queue.local_queue import LocalJobQueue
 from sphura.infrastructure.storage.local import LocalSourceReader, LocalWorkspaceStorage
 from sphura.migrate import migrate_legacy
 from sphura.pipeline.compare import CompareStage
-from sphura.pipeline.judge import JudgeStage
+from sphura.pipeline.judge import CAST, JudgeStage
+from sphura.pipeline.lore import GAMES, game_of
 from sphura.pipeline.signals import SignalsStage
 from sphura.pipeline.stages import ExtractAudioStage, TranscribeStage
+from sphura.pipeline.story_windows import StoryHints, title_terms
 from sphura.ports.ai import LLMProvider
 
 
@@ -99,13 +104,17 @@ class LocalEngine:
     voice_qa: VoiceQAService
     voice_bench: VoiceBenchService
     storage_manager: StorageService
+    publish: PublishService
+    automake: AutoMakeService
 
     def start(self) -> None:
         self.queue.start()
         self.downloads.start()
         self.reels.start()
+        self.publish.start()
 
     def stop(self) -> None:
+        self.publish.stop()
         self.reels.stop()
         self.downloads.stop()
         self.ai_music.stop()
@@ -140,19 +149,18 @@ def build_local_engine(settings: Settings) -> LocalEngine:
     )
     extract_stage = ExtractAudioStage(FFmpegAudioExtractor(toolchain), storage)
     transcribe_stage = TranscribeStage(whisper, storage)
-    queue.register(
-        JobType.ANALYZE,
-        AnalyzeHandler(
-            assets,
-            storage,
-            extract_stage,
-            transcribe_stage,
-            SignalsStage(FFmpegFrameDecoder(toolchain), storage),
-            judge,
-            CompareStage(llm, sampler, storage),
-            candidates,
-        ),
+    analyze_handler = AnalyzeHandler(
+        assets,
+        storage,
+        extract_stage,
+        transcribe_stage,
+        SignalsStage(FFmpegFrameDecoder(toolchain), storage),
+        judge,
+        CompareStage(llm, sampler, storage),
+        candidates,
+        lambda asset: story_hints(projects, SqliteLoreRepository(db), asset),
     )
+    queue.register(JobType.ANALYZE, analyze_handler)
 
     clip_repo = SqliteClipRepository(db)
     people = YoloxPeopleDetector(settings.models_dir / "people")
@@ -254,6 +262,34 @@ def build_local_engine(settings: Settings) -> LocalEngine:
     clips.on_replan = voiceover.reanchor
     voice_qa = VoiceQAService(voiceover, voice_intel, whisper, SpeakerEmbedder(settings.models_dir),
                               settings.data_dir / "voice_reports")  # fmt: skip
+    reels = ReelService(
+        SqliteReelRepository(db),
+        ingest,
+        analysis,
+        queries,
+        queue,
+        assets,
+        clips,
+        FFmpegRenderer(toolchain),
+        FFmpegReelCompiler(toolchain),
+        FFmpegFrameDecoder(toolchain),
+        probe,
+        lambda uri, times, width: sampler.sample(uri, times, width),
+        llm,
+        settings.data_dir,
+        people,
+    )
+    automake = AutoMakeService(settings.data_dir, clips, queries)
+    analyze_handler.after = automake.after_analysis
+    publish = PublishService(
+        SqlitePublishRepository(db),
+        settings.data_dir,
+        clips,
+        clip_repo,
+        reels,
+        probe,
+        lambda uri, times, width: sampler.sample(uri, times, width),
+    )
     return LocalEngine(
         settings=settings,
         events=events,
@@ -273,23 +309,9 @@ def build_local_engine(settings: Settings) -> LocalEngine:
         music=music,
         ai_music=ai_music,
         downloads=downloads,
-        reels=ReelService(
-            SqliteReelRepository(db),
-            ingest,
-            analysis,
-            queries,
-            queue,
-            assets,
-            clips,
-            FFmpegRenderer(toolchain),
-            FFmpegReelCompiler(toolchain),
-            FFmpegFrameDecoder(toolchain),
-            probe,
-            lambda uri, times, width: sampler.sample(uri, times, width),
-            llm,
-            settings.data_dir,
-            people,
-        ),
+        reels=reels,
+        publish=publish,
+        automake=automake,
         research=research,
         lore=lore,
         lore_scripts=LoreScriptService(
@@ -327,6 +349,18 @@ def build_local_engine(settings: Settings) -> LocalEngine:
             ),
         ),
     )
+
+
+def story_hints(projects: SqliteProjectRepository, lore: SqliteLoreRepository,
+                asset: MediaAsset) -> StoryHints:  # fmt: skip
+    """The episode title, the game's cast and the cutscenes Lore Studio indexed, if any."""
+    p = projects.get(asset.project_id)
+    title = p.name if p else ""
+    game = game_of(title) or ""
+    cast = frozenset(GAMES.get(game, {}).get("cast") or CAST)
+    cuts = tuple((float(sc["start_s"]), float(sc["end_s"])) for sc in lore.scenes(asset_id=asset.id)
+                 if sc.get("kind") == "cinematic")  # fmt: skip
+    return StoryHints(title, title_terms(title), cast, cuts)
 
 
 def build_llm(settings: Settings) -> LLMProvider | None:

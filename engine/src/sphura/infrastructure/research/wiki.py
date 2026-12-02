@@ -94,6 +94,7 @@ class _Sections(HTMLParser):
         self._head: list[str] | None = None
         self._buf: list[str] | None = None
         self._tag: list[str] = []
+        self._h2 = ""
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         cls = dict(attrs).get("class") or ""
@@ -118,8 +119,13 @@ class _Sections(HTMLParser):
             self._skip -= 1
             return
         if tag in ("h2", "h3") and self._head is not None:
-            title = re.sub(r"\s+", " ", "".join(self._head)).strip()
-            self.out.append((title or "Untitled", []))
+            title = re.sub(r"\s+", " ", "".join(self._head)).strip() or "Untitled"
+            # Keep the h2 above an h3 ("God of War (2018) > Death"): it says which game
+            if tag == "h2":
+                self._h2 = title
+            elif self._h2:
+                title = f"{self._h2} > {title}"
+            self.out.append((title, []))
             self._head = None
         elif tag in ("p", "li", "blockquote") and self._buf is not None:
             text = re.sub(r"\s+", " ", "".join(self._buf)).strip()

@@ -12,6 +12,7 @@ import sys
 import threading
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
+from html import escape as html_escape
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -166,6 +167,46 @@ class TextEdit(BaseModel):
     title: str | None = Field(default=None, max_length=100)
     description: str | None = Field(default=None, max_length=4000)
     render: bool = True
+
+
+class PublishRequest(BaseModel):
+    kind: str
+    source_id: str
+    file_key: str = ""
+    title: str
+    description: str = ""
+    tags: list[str] = Field(default_factory=list)
+    category_id: str = "20"
+    privacy: str
+    made_for_kids: bool | None = None
+    language: str = ""
+    audio_language: str = ""
+    playlist_id: str = ""
+    playlist_title: str = ""
+    thumbnail: str = ""
+    publish_at: str = ""
+    notify: bool = True
+    synthetic: bool = False
+    is_short: bool = False
+    allow_repeat: bool = False
+    confirmed: bool = False
+
+
+class PublishSource(BaseModel):
+    kind: str
+    source_id: str
+
+
+def _page(title: str, text: str) -> str:
+    return (
+        '<!doctype html><meta charset=utf-8><title>SPHURA</title><body style="font:15px '
+        "'Segoe UI',sans-serif;background:#1b1916;color:#ece7df;display:grid;place-items:"
+        'center;height:90vh"><div style="max-width:460px"><h2>'
+        + title
+        + "</h2><p>"
+        + text
+        + "</p></div></body>"
+    )
 
 
 def build_router(dependencies: list[Any]) -> APIRouter:
@@ -1237,6 +1278,119 @@ def build_router(dependencies: list[Any]) -> APIRouter:
             raise HTTPException(404, "the reel hasn't been made yet")
         _reveal(Path(out["path"]))
         return {"ok": True}
+
+    @r.get("/publish.js", include_in_schema=False)
+    def publish_js() -> Response:
+        js = (WEB / "publish.js").read_text(encoding="utf-8")
+        return Response(js, media_type="text/javascript", headers={"Cache-Control": "no-cache"})
+
+    @r.get("/v1/automake", dependencies=dependencies)
+    def automake_get(engine: Engine) -> dict[str, Any]:
+        return engine.automake.settings()
+
+    @r.put("/v1/automake", dependencies=dependencies)
+    def automake_put(body: dict[str, Any], engine: Engine) -> dict[str, Any]:
+        return engine.automake.save(bool(body.get("enabled")), int(body.get("count") or 3))
+
+    @r.get("/v1/youtube/status", dependencies=dependencies)
+    def youtube_status(engine: Engine) -> dict[str, Any]:
+        return engine.publish.status()
+
+    @r.post("/v1/youtube/client", dependencies=dependencies)
+    async def youtube_client(request: Request, engine: Engine) -> dict[str, Any]:
+        data = await request.body()
+        if len(data) > 100_000:
+            raise HTTPException(413, "that file is too big to be an OAuth client")
+        return engine.publish.set_client(data.decode("utf-8", "replace"))
+
+    @r.get("/v1/youtube/connect", dependencies=dependencies)
+    def youtube_connect(request: Request, engine: Engine) -> dict[str, str]:
+        # Google's desktop flow sends the browser back to this machine's loopback address
+        port = request.url.port or 80
+        return {"url": engine.publish.connect(f"http://127.0.0.1:{port}/v1/youtube/callback")}
+
+    @r.get("/v1/youtube/callback", dependencies=dependencies, include_in_schema=False)
+    def youtube_callback(
+        engine: Engine, state: str = "", code: str | None = None, error: str | None = None
+    ) -> HTMLResponse:
+        try:
+            st = engine.publish.callback(state, code, error)
+        except SphuraError as e:
+            return HTMLResponse(_page("Not connected", html_escape(str(e))), status_code=400)
+        ch = html_escape(str((st.get("channel") or {}).get("title", "your channel")))
+        return HTMLResponse(
+            _page(
+                f"Connected to {ch}",
+                "You can close this tab and go back to "
+                "SPHURA.<script>setTimeout(()=>window.close(),1500)</script>",
+            )
+        )
+
+    @r.post("/v1/youtube/disconnect", dependencies=dependencies)
+    def youtube_disconnect(engine: Engine) -> dict[str, Any]:
+        return engine.publish.disconnect()
+
+    @r.get("/v1/youtube/options", dependencies=dependencies)
+    def youtube_options(engine: Engine, refresh: bool = False) -> dict[str, Any]:
+        return engine.publish.options(refresh)
+
+    @r.get("/v1/youtube/videos", dependencies=dependencies)
+    def youtube_videos(engine: Engine, page: str = "", refresh: bool = False) -> dict[str, Any]:
+        """Your channel's videos, marked with what SPHURA already has of each."""
+        data = engine.publish.my_videos(page, refresh)
+        mine = {d["video_id"]: d for d in engine.downloads.items()}
+        sent = engine.publish.published_ids()
+        for v in data["items"]:
+            d = mine.get(v["id"])
+            v["download"] = {k: d.get(k) for k in ("id", "status", "project_id")} if d else None
+            v["by_sphura"] = v["id"] in sent
+        return {**data, "tools_ready": engine.downloads.tools_ready()}
+
+    @r.get("/v1/publish/prepare", dependencies=dependencies)
+    def publish_prepare(kind: str, id: str, engine: Engine) -> dict[str, Any]:
+        return engine.publish.prepare(kind, id)
+
+    @r.post("/v1/publish/suggest", dependencies=dependencies)
+    def publish_suggest(body: PublishSource, engine: Engine) -> dict[str, Any]:
+        return engine.publish.suggest(body.kind, body.source_id)
+
+    @r.post("/v1/publish/thumbnail", dependencies=dependencies)
+    async def publish_thumb_upload(request: Request, engine: Engine) -> dict[str, str]:
+        if int(request.headers.get("content-length") or 0) > 50 * 1024**2:
+            raise HTTPException(413, "thumbnails can be up to 50 MB")
+        return engine.publish.save_thumb(await request.body())
+
+    @r.get("/v1/publish/thumb", dependencies=dependencies)
+    def publish_thumb(kind: str, id: str, tid: str, engine: Engine) -> FileResponse:
+        return FileResponse(engine.publish.thumb_path(kind, id, tid),
+                            headers={"Cache-Control": "no-store"})  # fmt: skip
+
+    @r.get("/v1/publish", dependencies=dependencies)
+    def publish_history(engine: Engine) -> list[dict[str, Any]]:
+        return engine.publish.history()
+
+    @r.post("/v1/publish", dependencies=dependencies)
+    def publish_start(body: PublishRequest, engine: Engine) -> dict[str, Any]:
+        return engine.publish.publish(body.model_dump())
+
+    @r.post("/v1/publish/stats", dependencies=dependencies)
+    def publish_stats(engine: Engine) -> list[dict[str, Any]]:
+        return engine.publish.refresh_stats()
+
+    @r.post("/v1/publish/{pid}/cancel", dependencies=dependencies)
+    def publish_cancel(pid: str, engine: Engine) -> dict[str, Any]:
+        return engine.publish.cancel(pid)
+
+    @r.post("/v1/publish/{pid}/retry", dependencies=dependencies)
+    def publish_retry(pid: str, engine: Engine) -> dict[str, Any]:
+        return engine.publish.retry(pid)
+
+    @r.get("/v1/publish/{pid}/thumbnail", dependencies=dependencies)
+    def publish_item_thumb(pid: str, engine: Engine) -> FileResponse:
+        p = next((x for x in engine.publish.history() if x["id"] == pid), None)
+        if not p or not p.get("thumbnail") or not Path(p["thumbnail"]).is_file():
+            raise HTTPException(404, "no thumbnail")
+        return FileResponse(p["thumbnail"], headers={"Cache-Control": "max-age=3600"})
 
     return r
 

@@ -10,7 +10,7 @@ import re
 from collections.abc import Collection
 from typing import Any
 
-from sphura.pipeline.lore import GAMES, _mmss, _quote_in, _short, plain
+from sphura.pipeline.lore import GAMES, _mmss, _quote_in, _short, on_screen, plain, who
 
 WORDS_PER_S = 2.6  # narration pace before the voice's own speed setting
 
@@ -48,6 +48,11 @@ STYLES: dict[str, tuple[str, str, str]] = {
     ),
 }
 KINDS = ("hook", "fact", "theory", "quote", "opinion")
+_PAST = re.compile(
+    r"\b(previous|last|earlier|first|original|old|before|years? (ago|before|earlier)|back then|"
+    r"once|used to|had (been|once)|2018|in the past|long ago|greek)\b",
+    re.I,
+)
 _HEDGE = re.compile(
     r"\b(theor\w*|fans? (believe|think|suspect|argue)|some (say|believe|think)|might|may|"
     r"could|possibly|perhaps|rumou?r\w*|speculat\w*|it'?s said|legend says|supposedly)\b",
@@ -94,7 +99,10 @@ VERIFY_SCHEMA: dict[str, Any] = {
                 "type": "object",
                 "properties": {
                     "line": {"type": "integer"},
-                    "verdict": {"type": "string", "enum": ["yes", "partly", "no"]},
+                    "verdict": {
+                        "type": "string",
+                        "enum": ["yes", "partly", "no", "other_game"],
+                    },
                     "note": {"type": "string"},
                 },
                 "required": ["line", "verdict", "note"],
@@ -144,7 +152,7 @@ def _ids(ids: list[str], fwd: dict[str, str]) -> str:
 def _footage(idea: dict[str, Any], scenes: dict[str, Any], fwd: dict[str, str]) -> str:
     return "\n".join(
         f"{fwd[s]} [{sc['kind']}] {_mmss(sc['start_s'])}-{_mmss(sc['end_s'])} · "
-        f"{', '.join(sc['characters']) or 'no named characters'} · {' / '.join(sc['what'][:2])}"
+        f"{who(sc)} · {' / '.join(sc['what'][:2])}"
         + "".join(f'\n    "{d["text"]}"' for d in sc["dialogue"][:4])
         for s in idea["scenes"]
         if (sc := scenes.get(s))
@@ -153,7 +161,8 @@ def _footage(idea: dict[str, Any], scenes: dict[str, Any], fwd: dict[str, str]) 
 
 def _sources(idea: dict[str, Any], passages: dict[str, Any], fwd: dict[str, str]) -> str:
     return "\n".join(
-        f"{fwd[p]} ({pa['kind']}, {pa['site']}: {pa['page']} > {pa['section']}) {pa['text']}"
+        f"{fwd[p]} ({pa['kind']}, {pa['site']}: {pa['page']} > {pa['section']})"
+        f"{' BACKSTORY (' + pa['backstory'] + ')' if pa.get('backstory') else ''} {pa['text']}"
         for p in idea["passages"]
         if (pa := passages.get(p))
     )
@@ -182,6 +191,8 @@ RULES = (
     "- kind 'quote': repeat words actually spoken in a cited F scene; sources may be [].\n"
     "- kind 'opinion': a reaction (no facts in it); sources [].\n"
     "- 'scenes': the F ids that should be on screen while the line is said.\n"
+    "- A BACKSTORY source is about another game: frame its facts as the past ('in the "
+    "previous game', 'years before'), never as what happens in this footage.\n"
     "- Spoken English: contractions, short sentences, numbers in words, no lists, no "
     "brackets, no emojis. Don't open with 'Did you know'.\n"
 )
@@ -340,7 +351,15 @@ def rule_check(
     theory = any(passages[p]["kind"] == "theory" for p in srcs)
     if (kind == "theory" or theory) and not _HEDGE.search(text):
         return {"status": "partly", "note": "Rests on a theory: say it's a theory"}
+    past = [passages[p]["backstory"] for p in srcs if passages[p].get("backstory")]
+    if past and not _PAST.search(text):
+        note = f"This fact is from {past[0]}: say so, it isn't in this footage"
+        return {"status": "partly", "note": note}
     return {"status": "unchecked", "note": "Cited; not checked against the sources yet"}
+
+
+def _past_tag(p: dict[str, Any]) -> str:
+    return f"[BACKSTORY: {p['backstory']}] " if p.get("backstory") else ""
 
 
 def verify_prompt(
@@ -348,22 +367,37 @@ def verify_prompt(
 ) -> str:
     rows = []
     for i, s in enumerate(segs, 1):
-        cited = "\n".join(f"  - {passages[p]['text']}" for p in s["sources"] if p in passages)
-        rows.append(f"LINE {i} ({s['kind']}): {s['text']}\n SOURCES:\n{cited or '  (none)'}")
+        cited = "\n".join(
+            f"  - {_past_tag(passages[p])}{passages[p]['text']}"
+            for p in s["sources"]
+            if p in passages
+        )
+        shown = "\n".join(
+            f"  - {', '.join(on_screen(scenes[x])) or 'no named characters'} on screen: "
+            f"{' / '.join(scenes[x].get('what', [])[:2])}"
+            for x in s.get("scenes", [])
+            if x in scenes
+        )
+        rows.append(f"LINE {i} ({s['kind']}): {s['text']}\n SOURCES:\n{cited or '  (none)'}"
+                    f"\n FOOTAGE UNDER IT:\n{shown or '  (none)'}")  # fmt: skip
     return (
         "For each LINE, answer whether its SOURCES support it: yes, partly or no, with a short "
-        "note naming what isn't supported.\n\n" + "\n\n".join(rows)
+        "note naming what isn't supported. Answer other_game when the line tells another "
+        "game's events (a BACKSTORY source) as if they happen here, or describes someone as "
+        "present who isn't on screen in the footage under it.\n\n" + "\n\n".join(rows)
     )
 
 
 def apply_verdicts(segs: list[dict[str, Any]], data: dict[str, Any]) -> None:
     """The AI's verdicts on lines that passed the rules; it can only make a line stricter."""
-    marks = {"yes": "ok", "partly": "partly", "no": "no"}
+    marks = {"yes": "ok", "partly": "partly", "no": "no", "other_game": "partly"}
     for c in data.get("checks") or []:
         i = int(c.get("line") or 0) - 1
         if 0 <= i < len(segs) and segs[i]["check"]["status"] == "unchecked":
             v = marks.get(str(c.get("verdict")), "partly")
             note = short(c.get("note"), 200)
+            if c.get("verdict") == "other_game":
+                note = f"Another game's story, or not shown here: {note}".strip(": ")
             segs[i]["check"] = {
                 "status": v,
                 "note": note or ("Supported by its sources" if v == "ok" else ""),
@@ -442,7 +476,7 @@ def quote_span(
 
 
 def _named(text: str, sc: dict[str, Any]) -> int:
-    return sum(1 for c in sc.get("characters") or [] if mentions(text, c))
+    return sum(1 for c in on_screen(sc) if mentions(text, c))
 
 
 _DETAIL = re.compile(

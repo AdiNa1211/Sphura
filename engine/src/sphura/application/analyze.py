@@ -1,15 +1,17 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from sphura.domain.errors import InvalidMediaError, NotFoundError
 from sphura.domain.models import Job, JobStatus, JobType, MediaAsset
-from sphura.pipeline.candidates import detect_candidates
+from sphura.pipeline.candidates import detect_candidates, max_story
 from sphura.pipeline.compare import CompareStage
 from sphura.pipeline.judge import JudgeStage
 from sphura.pipeline.manifest import StageManifest
 from sphura.pipeline.signals import SignalsStage, top_peaks
 from sphura.pipeline.stages import ExtractAudioStage, StageProgress, TranscribeStage
+from sphura.pipeline.story_windows import StoryHints, combine, story_windows, topic_of
 from sphura.pipeline.tracks import choose_mix_track, choose_voice_track
 from sphura.ports.queue import JobContext, JobQueue
 from sphura.ports.repositories import (
@@ -79,7 +81,10 @@ class AnalyzeHandler:
         judge: JudgeStage,
         compare: CompareStage,
         candidates: CandidateRepository,
+        hints: Callable[[MediaAsset], StoryHints] | None = None,
     ) -> None:
+        self._hints = hints  # title, cast and indexed cutscenes for story moments
+        self.after: Callable[[str], None] | None = None  # e.g. auto-make, set by the container
         self._assets = assets
         self._storage = storage
         self._extract = extract
@@ -139,6 +144,9 @@ class AnalyzeHandler:
         }
 
         windows = detect_candidates(tl, transcript)
+        hints = self._hints(asset) if self._hints else StoryHints()
+        story = story_windows(transcript, tl, hints, max_story(tl.duration_s))
+        windows = combine(windows, story, tl.duration_s, hints, topic_of(transcript, hints))
         found, report = self._judge.run(asset, windows, self._progress(ctx, "judge"))
         cmp = self._compare.run(asset, found, self._progress(ctx, "compare"))
         self._candidates.replace_for_asset(asset.id, found)
@@ -154,6 +162,8 @@ class AnalyzeHandler:
             "comparisons": cmp.calls + cmp.cached,
         }
         ctx.report("done", 1.0)
+        if self.after is not None:
+            self.after(asset.project_id)
         return result
 
     @staticmethod

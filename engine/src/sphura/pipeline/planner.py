@@ -125,6 +125,7 @@ def beat_plans(
         talky = j.dialogue_matters or bool({"story", "lore", "unexpected"} & set(j.formats))
         if talky and j.intensity >= 6 and "cutscene" not in j.tags and "funny" not in j.tags:
             talky = False  # chatter during a fight: the fight is the beat, if anything
+        talky = talky or "story scene" in c.drivers  # found from the dialogue itself
         beat = _dialogue_beat(c, lines) if talky else None
         kind = "dialogue"
         if beat is None:

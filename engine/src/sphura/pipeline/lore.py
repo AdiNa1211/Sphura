@@ -11,7 +11,7 @@ from typing import Any
 
 from sphura.pipeline.judge import CAST
 
-INDEX_VERSION = 1
+INDEX_VERSION = 2  # v2: on-screen cast only; names heard are "mentioned", not "seen"
 FRAME_STEP_S = 10.0  # one look every 10 s: scenes in games rarely last less
 FRAMES_PER_CALL = 6
 FRAME_WIDTH = 512
@@ -27,12 +27,27 @@ GAMES: dict[str, dict[str, Any]] = {
         "wiki": ("https://godofwar.fandom.com/api.php", "God of War Wiki", "CC BY-SA 3.0"),
         "myth": "Norse mythology",
         "cast": sorted(CAST - {"soul", "leidang", "grandmaster"}),
+        # Talked about in Ragnarök but not physically in it (Baldur died in God of War
+        # 2018): never tagged on screen, never an idea's subject
+        "offscreen": {"baldur", "magni", "modi"},
+        # Wiki section headings that place a fact in another game of the series
+        "eras": [
+            (r"ragnar", ""),
+            (r"\(2018\)|god of war 2018|^god of war$", "God of War (2018)"),
+            (
+                r"ghost of sparta|chains of olympus|ascension|god of war i{1,3}\b|greek|"
+                r"betrayal|a call from the wilds|god of war \(2005\)",
+                "the Greek-era games",
+            ),
+        ],
     },
     "pbz": {
         "name": "Phantom Blade Zero",
         "wiki": None,  # no established community wiki yet: Wikipedia only
         "myth": "",
         "cast": ["soul", "leidang", "grandmaster"],
+        "offscreen": set(),
+        "eras": [],
     },
 }
 WIKIPEDIA = ("https://en.wikipedia.org/w/api.php", "Wikipedia", "CC BY-SA 4.0")
@@ -57,6 +72,36 @@ def game_of(name: str) -> str | None:
     return None
 
 
+def onscreen_cast(game: str | None) -> list[str]:
+    g = GAMES.get(game or "")
+    return [c for c in g["cast"] if c not in g.get("offscreen", set())] if g else []
+
+
+def offscreen(game: str | None, name: str) -> bool:
+    return plain(name) in GAMES.get(game or "", {}).get("offscreen", set())
+
+
+def on_screen(scene: dict[str, Any]) -> list[str]:
+    """Who is visibly in a scene. Scenes indexed before v2 have no separate mentions, so
+    their "seen" (vision tags only) is used; "characters" there also holds names heard."""
+    return list(scene.get("seen", scene.get("characters", [])))
+
+
+def era_of(p: dict[str, Any], game: str | None) -> str:
+    """The other game a passage is about ("God of War (2018)"), or "" for this game or
+    unknown. A character who isn't in this game makes their whole page backstory."""
+    if p.get("era") is not None and p.get("era_v") == 1:
+        return str(p["era"])
+    g = GAMES.get(game or "", {})
+    head = (p.get("section") or "").lower()
+    for pat, label in g.get("eras", []):
+        if re.search(pat, head):
+            return str(label)
+    if plain(str(p.get("entity") or "")) in g.get("offscreen", set()):
+        return "earlier games"
+    return ""
+
+
 def plain(s: str) -> str:
     """'Frækni' -> 'fraekni', 'Mímir' -> 'mimir': names compare across spellings."""
     s = s.lower().replace("æ", "ae").replace("ø", "o").replace("ð", "d").replace("þ", "th")
@@ -73,7 +118,9 @@ def nice(name: str) -> str:
 FRAME_SYSTEM = (
     "You catalogue gameplay footage for a lore video editor. Describe only what is visible "
     "or written on screen in each frame. Name a character only if you recognise them for "
-    "sure or the subtitles/HUD name them; otherwise describe them (e.g. 'hooded woman')."
+    "sure or the subtitles/HUD name them; otherwise describe them (e.g. 'hooded woman'). "
+    "A name heard in the speech is not proof that character is on screen: people talk "
+    "about the absent and the dead."
 )
 
 FRAME_SCHEMA: dict[str, Any] = {
@@ -106,7 +153,12 @@ def frame_times(duration_s: float) -> list[float]:
 
 def frame_prompt(game: str | None, times: list[float], lines: list[str]) -> str:
     g = GAMES.get(game or "")
-    cast = f"Recurring characters: {', '.join(nice(c) for c in g['cast'])}.\n" if g else ""
+    cast = (
+        f"Characters who can appear on screen: {', '.join(nice(c) for c in onscreen_cast(game))}"
+        ". Anyone else named in the speech is only being talked about.\n"
+        if g
+        else ""
+    )
     heard = "\n".join(lines) or "(nothing said)"
     return (
         f"Game: {g['name'] if g else 'unknown'}.\n{cast}"
@@ -194,6 +246,7 @@ def build_scenes(
     """Neighbouring frames that show the same kind of footage in the same place with the
     same people make one scene; speech and found highlights inside it are attached."""
     cast = GAMES.get(game or "", {}).get("cast", [])
+    away = GAMES.get(game or "", {}).get("offscreen", set())
     groups: list[list[tuple[float, dict[str, Any]]]] = []
     for t in sorted(frames):
         f = frames[t]
@@ -209,11 +262,17 @@ def build_scenes(
     for g in (g for g in groups if g):
         start = max(0.0, g[0][0] - FRAME_STEP_S / 2)
         end = g[-1][0] + FRAME_STEP_S / 2
-        chars = Counter(canonical(n, cast) for _, f in g for n in f["characters"])
+        # Seen: from the vision tags only, minus characters not physically in this game
+        # (a model that knows the cast list tends to "see" them in look-alikes)
+        chars = Counter(
+            canonical(n, cast) for _, f in g for n in f["characters"] if plain(n) not in away
+        )
         heard = [s for s in transcript if s["end"] > start and s["start"] < end]
-        for c in cast:  # a name said aloud counts as being in the scene
-            if any(re.search(rf"\b{c}\b", plain(s["text"])) for s in heard):
-                chars[nice(c)] += 0
+        mentioned = [
+            nice(c)
+            for c in cast
+            if nice(c) not in chars and any(re.search(rf"\b{c}\b", plain(s["text"])) for s in heard)
+        ]
         kinds = Counter(f["kind"] for _, f in g)
         locs = Counter(f["location"] for _, f in g if f["location"])
         objs = Counter(o for _, f in g for o in f["objects"])
@@ -226,8 +285,9 @@ def build_scenes(
                 "start_s": round(start, 2),
                 "end_s": round(end, 2),
                 "kind": kinds.most_common(1)[0][0],
-                "characters": [c for c, _ in chars.most_common(6)],
-                "seen": [c for c, n in chars.most_common(6) if n > 0],
+                "characters": ([c for c, _ in chars.most_common(6)] + mentioned)[:8],
+                "seen": [c for c, _ in chars.most_common(6)],
+                "mentioned": mentioned[:6],
                 "location": locs.most_common(1)[0][0] if locs else "",
                 "objects": [o for o, _ in objs.most_common(6)],
                 "what": list(dict.fromkeys(f["what"] for _, f in g if f["what"]))[:4],
@@ -257,7 +317,7 @@ def entity_stats(scenes: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     stats: dict[str, dict[str, Any]] = {}
     for s in scenes:
         dur = s["end_s"] - s["start_s"]
-        for kind, names in (("character", s["characters"]), ("place", [s["location"]])):
+        for kind, names in (("character", on_screen(s)), ("place", [s["location"]])):
             for n in names:
                 if not n or (kind == "place" and len(n) < 4):
                     continue
@@ -319,7 +379,9 @@ def passages_from(
                 pid = hashlib.sha1(f"{game}|{source}|{page['url']}|{chunk}".encode()).hexdigest()[
                     :14
                 ]
-                out.append({"id": pid, "kind": kind, "text": chunk, "section": section, **page})
+                era = era_of({"section": section, "entity": entity}, game)
+                out.append({"id": pid, "kind": kind, "text": chunk, "section": section,
+                            "era": era, "era_v": 1, **page})  # fmt: skip
     return out
 
 
@@ -339,15 +401,16 @@ def _chunks(text: str, n: int = 520) -> list[str]:
 
 
 def pick_passages(
-    passages: list[dict[str, Any]], footage_words: set[str], n: int = 14
+    passages: list[dict[str, Any]], footage_words: set[str], n: int = 14, game: str | None = None
 ) -> list[dict[str, Any]]:
-    """The passages worth showing the writer: trivia and myth first (they make ideas),
-    then canon that mentions what the footage shows, spread across sections."""
+    """The passages worth showing the writer: this game's facts before backstory from other
+    games, trivia and myth first (they make ideas), then canon that mentions what the
+    footage shows, spread across sections."""
     order = {"trivia": 0, "myth": 1, "quote": 2, "canon": 3, "theory": 4}
 
-    def score(p: dict[str, Any]) -> tuple[int, int]:
+    def score(p: dict[str, Any]) -> tuple[bool, int, int]:
         words = set(plain(p["text"]).split())
-        return (order.get(p["kind"], 5), -len(words & footage_words))
+        return (bool(era_of(p, game)), order.get(p["kind"], 5), -len(words & footage_words))
 
     chosen: list[dict[str, Any]] = []
     per_section: Counter[str] = Counter()
@@ -417,13 +480,14 @@ def idea_prompt(
     g = GAMES[game]
     foot = "\n".join(
         f"{names[s['id']]} [{s['kind']}] {_mmss(s['start_s'])}-{_mmss(s['end_s'])} · "
-        f"{', '.join(s['characters']) or 'no named characters'}"
+        f"{who(s)}"
         f"{' · ' + s['location'] if s['location'] else ''} · {' / '.join(s['what'][:2])}"
         + "".join(f'\n    "{d["text"]}"' for d in s["dialogue"][:3])
         for s in scenes
     )
     src = "\n".join(
-        f"{names[p['id']]} ({p['kind']}, {p['site']}: {p['page']} > {p['section']}) {p['text']}"
+        f"{names[p['id']]} ({p['kind']}, {p['site']}: {p['page']} > {p['section']})"
+        f"{backstory_tag(p, game)} {p['text']}"
         for p in passages
     )
     cats = "\n".join(f"- {k}: {v}" for k, v in CATEGORIES.items())
@@ -440,11 +504,27 @@ def idea_prompt(
         "S ids that back it (or [] if a scene's own dialogue proves it); 'scenes' lists the F "
         "ids that show it; 'shows' says what is on screen.\n"
         "- Only use F and S ids from the lists. Don't invent events, quotes or details.\n"
+        "- The subject must be ON SCREEN in the scenes you pick. Characters listed as "
+        "'mentioned' are only talked about there; they can't carry an idea's footage.\n"
+        "- BACKSTORY sources are about another game. Use them only as background and say so "
+        "('in the previous game'); never present them as events of this footage.\n"
         "- Theories (sources marked theory) must be called theories in 'says'.\n"
         "- hidden ideas need a scene where the detail can actually be seen.\n"
         "- format: short (30-90 s) when one point carries it, long (3-10 min) when it needs "
         "context, both when it works either way. seconds = a sensible length."
     )
+
+
+def who(s: dict[str, Any]) -> str:
+    seen = on_screen(s)
+    heard = s.get("mentioned") or []
+    out = f"on screen: {', '.join(seen)}" if seen else "no named characters on screen"
+    return out + (f"; mentioned: {', '.join(heard)}" if heard else "")
+
+
+def backstory_tag(p: dict[str, Any], game: str | None) -> str:
+    era = era_of(p, game)
+    return f" BACKSTORY ({era})" if era else ""
 
 
 def _mmss(t: float) -> str:
@@ -489,6 +569,9 @@ def validate_idea(
         )
     if len(beats) < 2:
         return None
+    used = list(dict.fromkeys(s for b in beats for s in b["scenes"]))
+    if used and not _subject_visible(subject, [scenes[s] for s in used if s in scenes]):
+        return None  # e.g. a story about someone who is only talked about in this footage
     used_p = list(dict.fromkeys(p for b in beats for p in b["sources"]))
     used_s = list(dict.fromkeys(s for b in beats for s in b["scenes"]))
     fmt = str(raw.get("format", "short"))
@@ -508,6 +591,17 @@ def validate_idea(
     }
 
 
+def _subject_visible(subject: list[str], scs: list[dict[str, Any]]) -> bool:
+    """Most of the idea's scenes must show its subject (a character on screen, or the place)."""
+    want = {plain(n) for n in subject}
+
+    def shows(s: dict[str, Any]) -> bool:
+        have = {plain(n) for n in on_screen(s)}
+        return bool(want & have) or any(w and w in plain(s.get("location", "")) for w in want)
+
+    return sum(shows(s) for s in scs) * 2 >= len(scs)
+
+
 def _quote_in(text: str, scene: dict[str, Any]) -> bool:
     """The beat repeats something actually said in the scene (5+ words in a row)."""
     said = " ".join(plain(d["text"]) for d in scene.get("dialogue", []))
@@ -525,7 +619,7 @@ def _match(
     }
 
     def fits(s: dict[str, Any]) -> bool:
-        have = {plain(n) for n in s["characters"]} | set(plain(s["location"]).split())
+        have = {plain(n) for n in on_screen(s)} | set(plain(s["location"]).split())
         return bool(want & have)
 
     good = [s for s in picked if fits(scenes[s])]

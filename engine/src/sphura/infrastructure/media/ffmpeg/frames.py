@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import collections
+import logging
 import subprocess
 import threading
 from collections.abc import Iterator
@@ -10,12 +11,15 @@ from sphura.infrastructure.media.ffmpeg.process import POPEN_FLAGS
 from sphura.infrastructure.media.ffmpeg.toolchain import FFmpegToolchain
 from sphura.ports.media import FrameBatch
 
+log = logging.getLogger(__name__)
+
 
 class FFmpegFrameDecoder:
     """Streams small RGB frames over a pipe. Uses hardware decoding when FFmpeg has any."""
 
     def __init__(self, toolchain: FFmpegToolchain) -> None:
         self._tc = toolchain
+        self._cuda_failed = False
 
     def iter_proxy_frames(
         self,
@@ -27,17 +31,54 @@ class FFmpegFrameDecoder:
         height: int,
         batch: int,
     ) -> Iterator[FrameBatch]:
+        # NVIDIA: decode, drop frames and shrink on the GPU, so only tiny frames are
+        # copied back. Falls back to the plain command if this FFmpeg/GPU can't.
+        if "cuda" in self._tc.profile().hwaccels and not self._cuda_failed:
+            got = False
+            try:
+                for b in self._run(self._cuda_cmd(uri, start_s, duration_s, fps, width, height),
+                                   start_s, fps, width, height, batch):  # fmt: skip
+                    got = True
+                    yield b
+                return
+            except ToolchainError as e:
+                if got:
+                    raise
+                self._cuda_failed = True
+                log.info("GPU frame scaling unavailable, using the standard decode: %s", e)
+        yield from self._run(self._cmd(uri, start_s, duration_s, fps, width, height),
+                             start_s, fps, width, height, batch)  # fmt: skip
+
+    def _cmd(self, uri: str, start_s: float, duration_s: float, fps: float, width: int,
+             height: int) -> list[str]:  # fmt: skip
         hw = ["-hwaccel", "auto"] if self._tc.profile().hwaccels else []
         vf = (
             f"fps={fps},scale={width}:{height}:force_original_aspect_ratio=decrease"
             f":flags=area,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,format=rgb24"
         )
-        cmd = [
+        return [
             self._tc.ffmpeg, "-hide_banner", "-v", "error", "-nostdin", *hw,
             "-ss", f"{start_s:.3f}", "-t", f"{duration_s:.3f}", "-i", uri,
             "-map", "0:v:0", "-an", "-sn", "-vf", vf,
             "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1",
         ]  # fmt: skip
+
+    def _cuda_cmd(self, uri: str, start_s: float, duration_s: float, fps: float, width: int,
+                  height: int) -> list[str]:  # fmt: skip
+        vf = (
+            f"fps={fps},scale_cuda={width}:{height}:force_original_aspect_ratio=decrease,"
+            f"hwdownload,format=nv12,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,format=rgb24"
+        )
+        return [
+            self._tc.ffmpeg, "-hide_banner", "-v", "error", "-nostdin",
+            "-hwaccel", "cuda", "-hwaccel_output_format", "cuda",
+            "-ss", f"{start_s:.3f}", "-t", f"{duration_s:.3f}", "-i", uri,
+            "-map", "0:v:0", "-an", "-sn", "-vf", vf,
+            "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1",
+        ]  # fmt: skip
+
+    def _run(self, cmd: list[str], start_s: float, fps: float, width: int, height: int,
+             batch: int) -> Iterator[FrameBatch]:  # fmt: skip
         frame_bytes = width * height * 3
         proc = subprocess.Popen(
             cmd,

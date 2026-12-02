@@ -228,6 +228,7 @@ function renderEditor() {
       <span id="edjobs" hidden></span>
       <div class="edprev" id="edprevst" aria-live="polite"><i class="dot"></i><span id="edstatus"></span><span id="edprevact"></span></div>
       <i class="edsep"></i>
+      <button id="edpubbtn" onclick="edPublish()" title="Upload the exported Short to YouTube">${ic("video")} Publish</button>
       <button class="primary" id="edexpbtn" onclick="edExportPanel()" aria-expanded="false" aria-controls="edexp">${ic("export")} Export</button>
       <div class="edexp" id="edexp" hidden role="dialog" aria-label="Export"></div></header>
     ${s.source_missing ? `<div class="edrelink" id="edrelink">
@@ -2070,6 +2071,11 @@ async function edRender(kind, quiet) {
     if (ed) { ed.busy = false; ed.job = null; ed.kind = null; }
     if (ed?.exportNext) { ed.exportNext = false; edRender("final"); }
   }
+}
+function edPublish() {
+  // Publishing uploads the exported file, so unsaved edits are saved first
+  if (ed.dirty) edSave();
+  pbOpen("clip", ed.st.id);
 }
 function edExport() {
   // A preview render gives way to Export: cancel it, then export once it stops

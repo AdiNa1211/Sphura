@@ -598,10 +598,12 @@ class LoreService:
         self, game: str, scenes: list[dict[str, Any]], run: dict[str, Any]
     ) -> list[dict[str, Any]]:
         stats = L.entity_stats(scenes)
+        # Subjects must be on screen in 2+ scenes and physically in this game
         chars = sorted(
-            (n for n, e in stats.items() if e["kind"] == "character" and e["scenes"] >= 2),
+            (n for n, e in stats.items()
+             if e["kind"] == "character" and e["scenes"] >= 2 and not L.offscreen(game, n)),
             key=lambda n: -stats[n]["scenes"],
-        )[:8]
+        )[:8]  # fmt: skip
         places = sorted(
             (n for n, e in stats.items() if e["kind"] == "place" and e["scenes"] >= 3),
             key=lambda n: -stats[n]["scenes"],
@@ -615,8 +617,8 @@ class LoreService:
         # Subjects: main characters, pairs that share scenes, then places
         together: Counter[tuple[str, str]] = Counter()
         for s in scenes:
-            for a, b in combinations(sorted(set(s["characters"]) & set(chars)), 2):
-                together[(a, b)] += 1
+            for x, y in combinations(sorted(set(L.on_screen(s)) & set(chars)), 2):
+                together[(x, y)] += 1
         subjects: list[list[str]] = [[c] for c in chars[:6]]
         subjects += [list(p) for p, n in together.most_common(3) if n >= 2]
         subjects += [[p] for p in places[:1]]
@@ -632,7 +634,9 @@ class LoreService:
             )
             for idea in self._ideas_for(game, subject, scenes, game_passages):
                 idea["fresh"] = self._fresh(idea, used)
-                a = appeal(subject, [], vids) if vids else {"lift": 0.0, "n": 0, "basis": ""}
+                a: dict[str, Any] = (
+                    appeal(subject, [], vids) if vids else {"lift": 0.0, "n": 0, "basis": ""}
+                )
                 idea["appeal"] = a
                 idea["score"] = round(
                     0.6 * idea["confidence"]
@@ -656,7 +660,7 @@ class LoreService:
         want = {L.plain(n) for n in subject}
 
         def has(s: dict[str, Any]) -> bool:
-            return bool(want & ({L.plain(c) for c in s["characters"]} | {L.plain(s["location"])}))
+            return bool(want & ({L.plain(c) for c in L.on_screen(s)} | {L.plain(s["location"])}))
 
         mine = [s for s in scenes if has(s)]
         if not mine:
@@ -675,9 +679,9 @@ class LoreService:
         pool: list[dict[str, Any]] = []
         for n in subject:
             pool += L.pick_passages(
-                self._repo.passages(game, L.plain(n)), words, 14 if len(subject) == 1 else 8
+                self._repo.passages(game, L.plain(n)), words, 14 if len(subject) == 1 else 8, game
             )
-        pool += L.pick_passages(game_passages, words, 3)
+        pool += L.pick_passages(game_passages, words, 3, game)
         pool = list({p["id"]: p for p in pool}.values())
         if not pool:
             return []  # nothing to ground a story in: no ideas rather than made-up ones

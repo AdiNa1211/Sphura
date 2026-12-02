@@ -1352,6 +1352,11 @@ class RenderHandler:
         )
         old = self._clips.output_of(clip.id)
         self._clips.set_output(clip.id, str(result.path))
+        saved = self._clips.get(clip.id) or clip  # as stored after reframing
+        with contextlib.suppress(OSError):  # lets Publish tell whether the export is current
+            result.path.with_name(result.path.name + ".key").write_text(
+                json.dumps({"key": final_key(saved)}), encoding="utf-8"
+            )
         if old and Path(old) != result.path and Path(old).parent == out.parent:
             with contextlib.suppress(OSError):  # a render saved aside while the file was open
                 Path(old).unlink()
@@ -1468,6 +1473,28 @@ def _dialogue(transcript: Any, clip: Clip) -> list[str]:
 def _seed(clip_id: str) -> int:
     """Stable per clip, so re-renders keep the same melody."""
     return int(clip_id[:8], 16) if all(c in "0123456789abcdef" for c in clip_id[:8]) else 7
+
+
+def final_key(clip: Clip) -> str:
+    """Everything an export shows; post copy (title, description) and bookkeeping don't count."""
+    d = clip_to_dict(clip)
+    for k in ("publish", "version", "id", "rank", "candidate_id"):
+        d.pop(k, None)
+    pub = {k: clip.publish.get(k) for k in ("caption_bar", "fx_off", "mix", "export_preset")}
+    return hashlib.sha1(json.dumps([d, pub], sort_keys=True, default=str).encode()).hexdigest()[:16]
+
+
+def final_fresh(clip: Clip, out: Path) -> bool | None:
+    """Whether the exported file was made from the Short as it is now; None for exports
+    made before SPHURA recorded this."""
+    try:
+        return bool(
+            json.loads(out.with_name(out.name + ".key").read_text())["key"] == final_key(clip)
+        )
+    except OSError:
+        return None
+    except (ValueError, KeyError):
+        return False
 
 
 def draft_key(clip: Clip) -> str:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import json
 import threading
 from collections.abc import Iterator
 from typing import Any
@@ -122,9 +123,10 @@ class OllamaProvider:
             "options": {
                 "temperature": 0.0,  # same input -> same verdict on re-runs
                 "num_predict": request.max_tokens + 1024,
-                "num_ctx": context_size(request, self.num_ctx),  # Ollama defaults to 4k
+                # Fixed size as before: a smaller window cut judge answers short on the
+                # real model (images cost more tokens than estimated). Defaults to 4k.
+                "num_ctx": self.num_ctx,
             },
-            "keep_alive": KEEP_ALIVE,
         }
         if request.json_schema:
             body["format"] = request.json_schema
@@ -134,6 +136,20 @@ class OllamaProvider:
             if opts["num_ctx"] < self.num_ctx and _ran_out(resp, opts["num_predict"]):
                 opts["num_ctx"] = self.num_ctx  # estimate was short: redo at the old size
                 resp = self._post(body)
+            if request.json_schema and _broken_json(resp):
+                # Greedy decoding can loop ("a journey of... a journey of...") until the
+                # budget runs out mid-string. Retry once with a repeat penalty; thinking
+                # is left off because it loops the same way and returns nothing.
+                retry = {**body}
+                retry["options"] = {
+                    **body["options"],
+                    "temperature": 0.3,
+                    "repeat_penalty": 1.3,
+                    "repeat_last_n": 256,
+                }
+                again = self._post(retry)
+                if _answer(again) and not _broken_json(again):
+                    resp = again
         message = resp.get("message") or {}
         text = str(message.get("content") or "").strip()
         if not text:
@@ -160,3 +176,18 @@ class OllamaProvider:
 def _ran_out(resp: dict[str, Any], num_predict: int) -> bool:
     """Stopped by the context window, not by the answer budget or a normal end."""
     return resp.get("done_reason") == "length" and int(resp.get("eval_count", 0)) < num_predict
+
+
+def _answer(resp: dict[str, Any]) -> str:
+    return str((resp.get("message") or {}).get("content") or "").strip()
+
+
+def _broken_json(resp: dict[str, Any]) -> bool:
+    text = _answer(resp)
+    if not text:
+        return False  # handled by the empty-answer error
+    try:
+        json.loads(text)
+    except ValueError:
+        return True
+    return False

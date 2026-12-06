@@ -817,8 +817,15 @@ class JudgeStage:
                     self._append_cache(cache_path, key, judgement)
                 progress(done / len(windows), f"judged {done}/{len(windows)}")
 
-        if todo and report.judged == 0 and errors:
-            raise errors[0]  # e.g. bad API key or unreachable server: surface it
+        # Nothing usable (e.g. bad API key or unreachable server): surface it. A lone
+        # bad moment among cached ones is skipped instead of failing the whole run.
+        if (
+            todo
+            and report.judged == 0
+            and errors
+            and (report.cached == 0 or report.failed >= _HOPELESS_AFTER)
+        ):
+            raise errors[0]
         return candidates, report
 
     @staticmethod
@@ -839,7 +846,20 @@ class JudgeStage:
         ]
         frames += self._close_ups(asset, w)
         resp = llm.complete(build_request(w, frames))
-        return parse_judgement(resp.text, w, llm.info.name), resp.input_tokens, resp.output_tokens
+        try:
+            return (
+                parse_judgement(resp.text, w, llm.info.name),
+                resp.input_tokens,
+                resp.output_tokens,
+            )
+        except ValueError:
+            # Keep the raw answer so a broken reply can be diagnosed later
+            path = self._storage.artifact_path(asset.project_id, "analysis", "judge_failures.jsonl")
+            rec = {"start_s": w.start_s, "end_s": w.end_s, "out_tokens": resp.output_tokens,
+                   "in_tokens": resp.input_tokens, "text": resp.text}  # fmt: skip
+            with self._lock, path.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+            raise
 
     def _close_ups(self, asset: MediaAsset, w: CandidateWindow) -> list[ImageInput]:
         """Full-resolution crops of the subtitle band (when lines are spoken) and the boss

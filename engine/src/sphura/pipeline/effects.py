@@ -32,7 +32,7 @@ PUNCH_S = 0.45
 MAX_PUNCHES, PUNCH_GAP_S, PUNCH_MIN_Z = 4, 2.0, 2.0
 PUSH_S, PUSH_ZOOM = 2.0, 0.07  # slow push-in that builds anticipation before the key hit
 # Speed ramp around the key hit: (seconds before/after the hit, factor)
-RAMP = ((-0.45, -0.25, 0.7), (-0.25, 0.55, 0.4), (0.55, 0.8, 0.7))
+RAMP = ((-0.45, -0.25, 0.7), (-0.25, 0.55, 0.5), (0.55, 0.8, 0.7))  # never below 0.5x
 GRADE = {"type": "grade", "contrast": 1.08, "saturation": 1.18, "gamma": 0.98}
 GRADE_MEME = {"type": "grade", "contrast": 1.04, "saturation": 1.08, "gamma": 1.0}
 # Near-monochrome, crushed blacks, cool cast: the look of the top "edit" Shorts

@@ -354,6 +354,8 @@ def strong_gate(j: AIJudgement, s: float) -> tuple[bool, str]:
         if j.quality < 6:
             return False, f"quality {j.quality} is under 6 (selection v1: no exception)"
         return True, "quality 6+, entertainment 6+, over the floor (selection v1)"
+    if not j.standalone:  # votes: 21% kept when false vs 76% when true
+        return False, "STRONG needs a moment that stands alone"
     if j.quality >= 6:
         return True, "quality 6+, entertainment 6+, over the floor"
     if entertainment >= 7 and _exceptional(j):

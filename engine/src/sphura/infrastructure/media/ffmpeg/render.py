@@ -224,6 +224,11 @@ class FFmpegRenderer:
         # Vertical/square crop a slice of the frame, so keep source detail until the crop
         height = min(MAX_HEIGHT if landscape else MAX_SOURCE_HEIGHT, v.display_height) // 2 * 2
         cap = _export(clip, draft)[1]
+        capped = v.fps > cap + 0.5
+        # With slow motion the cap waits until after the speed plan: capping first leaves
+        # half the real frames in a 0.5x piece (each shown twice, choppy)
+        post_fps = cap if capped and _speed_plan(clip) else None
+        pre_fps = capped and post_fps is None
         prescaled = False
         if hw == "gpu":
             # Shrink on the GPU to what the preview needs, so only small frames reach the CPU
@@ -231,12 +236,12 @@ class FFmpegRenderer:
             need = round(height * DRAFT_SCALE) if landscape else max(360, g0.video_h)
             height = min(height, need) // 2 * 2
             prescaled = landscape
-            gpu_fps = f",fps={cap}" if v.fps > cap + 0.5 else ""
+            gpu_fps = f",fps={cap}" if pre_fps else ""
             chain = f"{gpu_fps},scale_cuda=-2:{height}:format=nv12,hwdownload,format=nv12"
         else:
             scale = (f",scale=-2:{height}:flags=lanczos"
                      if landscape or height < v.display_height else "")  # fmt: skip
-            chain = scale + (f",fps={cap}" if v.fps > cap + 0.5 else "")
+            chain = scale + (f",fps={cap}" if pre_fps else "")
         parts: list[str] = []
         for i, a in enumerate(_audio_parts(clip, segments, audio_stream)):
             parts += [f"[{i}:{v.index}]setpts=PTS-STARTPTS{chain},setsar=1[v{i}]", a]
@@ -247,7 +252,7 @@ class FFmpegRenderer:
         frame_w = round(frame_h * v.display_width / v.display_height) // 2 * 2
         parts += self._frame_chain(clip, frame_w, frame_h, draft, prescaled)
         g = _geo(clip, frame_w, frame_h, draft)
-        parts += _effects_chain(clip, g.out_w, g.video_h, text_file, g.bar_h)
+        parts += _effects_chain(clip, g.out_w, g.video_h, text_file, g.bar_h, post_fps)
         parts += _audio_mix(clip, sfx_in, music_in, music, voice_in, draft)
         cmd += [
             "-filter_complex", ";".join(parts),
@@ -407,7 +412,12 @@ def _place(part: Path, out_path: Path) -> Path:
 
 
 def _effects_chain(
-    clip: Clip, out_w: int, out_h: int, text_file: str | None, bar_h: int = 0
+    clip: Clip,
+    out_w: int,
+    out_h: int,
+    text_file: str | None,
+    bar_h: int = 0,
+    post_fps: int | None = None,
 ) -> list[str]:
     """[vf][ac] -> [vout][as]. Grade, zooms/shake, flashes and RGB splits run on the
     pre-speed timeline; speed ramps come next; text goes on the final timeline."""
@@ -491,7 +501,8 @@ def _effects_chain(
 
     bar = f",pad={out_w}:{out_h + bar_h}:0:{bar_h}:color=white" if bar_h else ""
     text = f",ass={text_file}" if text_file else ""
-    parts.append(f"[vt]setsar=1{bar}{text},format=yuv420p[vout]")
+    cap = f",fps={post_fps}" if post_fps else ""
+    parts.append(f"[vt]setsar=1{cap}{bar}{text},format=yuv420p[vout]")
     return parts
 
 

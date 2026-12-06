@@ -292,16 +292,24 @@ KEPT_PREFIX = "kept:"  # clips whose moment could not be matched uniquely after 
 
 
 def _carry_over(c: Any, asset_id: str, candidates: list[HighlightCandidate]) -> dict[str, int]:
-    """Point clips and queue items at their moment in the fresh analysis. A unique match
-    moves them; a doubtful one is marked `kept:` so nothing deletes it; no overlap leaves
-    them alone."""
+    """Point clips, queue items and Keep/Skip votes at their moment in the fresh analysis.
+    A unique match moves them; a doubtful clip is marked `kept:` so nothing deletes it;
+    no overlap leaves them alone."""
     rows = c.execute(
         "SELECT id, start_s, end_s, peak_s FROM candidates WHERE asset_id = ?", (asset_id,)
     ).fetchall()
     old = [Span(r["id"], r["start_s"], r["end_s"], r["peak_s"]) for r in rows]
     new = [Span(x.id, x.range.start_s, x.range.end_s, x.peak_s) for x in candidates]
     counts = {"mapped": 0, "ambiguous": 0, "gone": 0}
-    for old_id, m in match_spans(old, new).items():
+    matches = match_spans(old, new)
+    for old_id, m in matches.items():
+        if m.verdict == "mapped" and m.new_id:
+            # Your Keep/Skip votes follow the moment too (a vote on the new id wins)
+            c.execute(
+                "UPDATE OR IGNORE feedback SET candidate_id = ? WHERE candidate_id = ?",
+                (m.new_id, old_id),
+            )
+    for old_id, m in matches.items():
         clips = c.execute(
             "SELECT id, edl FROM clips WHERE asset_id = ? AND candidate_id = ?", (asset_id, old_id)
         ).fetchall()

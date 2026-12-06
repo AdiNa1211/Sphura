@@ -215,9 +215,10 @@ class SqliteJobRepository:
 
     def recent(self, since: datetime) -> list[Job]:
         """Unfinished jobs plus those that finished after `since`, oldest first."""
+        # UNION lets each half use its own index (status, finished_at) instead of a scan
         rows = self._db.conn.execute(
-            "SELECT * FROM jobs WHERE status IN ('queued', 'running') OR finished_at >= ? "
-            "ORDER BY created_at",
+            "SELECT * FROM jobs WHERE status IN ('queued', 'running') "
+            "UNION SELECT * FROM jobs WHERE finished_at >= ? ORDER BY created_at",
             (_ts(since),),
         ).fetchall()
         return [self._row(r) for r in rows]
@@ -367,6 +368,16 @@ class SqliteClipRepository:
                 now,
             ),
         )
+
+    def titles(self, clip_ids: list[str]) -> dict[str, str]:
+        """Titles only, from the column: no EDL decoding."""
+        if not clip_ids:
+            return {}
+        marks = ", ".join("?" * len(clip_ids))
+        rows = self._db.conn.execute(
+            f"SELECT id, title FROM clips WHERE id IN ({marks})", clip_ids
+        ).fetchall()
+        return {r["id"]: r["title"] for r in rows}
 
     def get(self, clip_id: str) -> Clip | None:
         r = self._db.conn.execute("SELECT edl FROM clips WHERE id = ?", (clip_id,)).fetchone()

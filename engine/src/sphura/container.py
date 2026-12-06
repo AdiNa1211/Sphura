@@ -330,6 +330,7 @@ def build_local_engine(settings: Settings) -> LocalEngine:
     analyze_handler.after = after_analysis
 
     if settings.workflows:
+
         def start_download_workflow(d: Download) -> None:
             # Import VOD -> YouTube: the download finishing is the import.
             if not d.file_path:

@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import contextlib
 import logging
 import threading
 import time
+from collections.abc import Callable, Iterator
 
 from sphura.domain.errors import JobCancelledError, SphuraError
 from sphura.domain.events import JobProgressEvent
 from sphura.domain.models import Job, JobStatus, JobType, utcnow
+from sphura.infrastructure.persistence.sqlite.repositories import SqliteJobRepository
 from sphura.ports.queue import EventBus, JobHandler
 from sphura.ports.repositories import JobRepository
 
@@ -14,6 +17,47 @@ log = logging.getLogger(__name__)
 
 _PERSIST_INTERVAL_S = 0.5
 _CANCEL_POLL_INTERVAL_S = 1.0
+# Jobs of these types run one at a time, so two Lore indexes never hold both workers
+# (and the local model) while a highlight analysis waits in the queue
+LANE_LIMITS: dict[JobType, int] = {JobType.LORE_INDEX: 1}
+ANALYZE_LANE, LORE_LANE = 0, 9  # LLM lane priorities: lower goes first
+
+
+class _LLMLane:
+    """One job's AI phase at a time on the local model. An analysis holds it for its whole
+    judge+compare phase; Lore indexing takes it per batch, so it yields between batches."""
+
+    def __init__(self) -> None:
+        self._cv = threading.Condition()
+        self._busy = False
+        self._waiting: list[tuple[int, int]] = []
+        self._seq = 0
+
+    @contextlib.contextmanager
+    def hold(self, level: int, poll: Callable[[], None] | None = None) -> Iterator[None]:
+        """`poll` runs about once a second while waiting (e.g. a cancel check that raises)."""
+        with self._cv:
+            self._seq += 1
+            me = (level, self._seq)
+            self._waiting.append(me)
+            try:
+                while self._busy or min(self._waiting) != me:
+                    self._cv.wait(timeout=1.0)
+                    if poll is not None:
+                        poll()
+            finally:
+                self._waiting.remove(me)
+                self._cv.notify_all()
+            self._busy = True
+        try:
+            yield
+        finally:
+            with self._cv:
+                self._busy = False
+                self._cv.notify_all()
+
+
+LLM_LANE = _LLMLane()
 
 
 class _Context:
@@ -64,6 +108,8 @@ class LocalJobQueue:
         self._wake = threading.Event()
         self._stop = threading.Event()
         self._threads: list[threading.Thread] = []
+        self._running: dict[JobType, int] = {}
+        self._lane_lock = threading.Lock()
 
     def register(self, job_type: JobType, handler: JobHandler) -> None:
         self._handlers[job_type] = handler
@@ -109,12 +155,40 @@ class LocalJobQueue:
 
     def _run(self, previews_only: bool = False) -> None:
         while not self._stop.is_set():
-            job = self._repo.claim_next(previews_only)
+            with self._lane_lock:
+                full = [t for t, n in LANE_LIMITS.items() if self._running.get(t, 0) >= n]
+                job = self._claim(previews_only, full)
+                if job is not None:
+                    self._running[job.type] = self._running.get(job.type, 0) + 1
             if job is None:
                 self._wake.wait(timeout=2.0)
                 self._wake.clear()
                 continue
-            self._execute(job)
+            try:
+                self._execute(job)
+            finally:
+                with self._lane_lock:
+                    self._running[job.type] -= 1
+                self._wake.set()  # a lane may have opened for a waiting job
+
+    def _claim(self, previews_only: bool, skip: list[JobType]) -> Job | None:
+        """Oldest queued job whose lane has room: the same atomic claim as the SQLite
+        repository's claim_next, minus the full lanes. Other repositories claim as before."""
+        repo = self._repo
+        if not skip or previews_only or not isinstance(repo, SqliteJobRepository):
+            return repo.claim_next(previews_only)
+        now = utcnow().isoformat()
+        marks = ",".join("?" * len(skip))
+        with repo._db.tx() as c:
+            r = c.execute(
+                f"""UPDATE jobs SET status = 'running', started_at = ?, heartbeat_at = ?,
+                     attempts = attempts + 1
+                   WHERE id = (SELECT id FROM jobs WHERE status = 'queued'
+                               AND type NOT IN ({marks}) ORDER BY created_at LIMIT 1)
+                   RETURNING *""",
+                (now, now, *[str(t) for t in skip]),
+            ).fetchone()
+        return repo._row(r) if r else None
 
     def _execute(self, job: Job) -> None:
         handler = self._handlers.get(job.type)

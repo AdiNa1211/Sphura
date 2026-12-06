@@ -80,6 +80,30 @@ class SqliteDownloadRepository:
         with self._db.tx() as c:
             c.execute("DELETE FROM downloads WHERE id=?", (download_id,))
 
+    def activity(self, project_ids: list[str]) -> dict[str, dict[str, Any]]:
+        """Per stream: its analyses and unfinished jobs (all the cards read) and whether any current
+        Short has an export. Two queries for the whole library instead of several per card."""
+        out: dict[str, dict[str, Any]] = {p: {"jobs": [], "shorts": False} for p in project_ids}
+        if not project_ids:
+            return out
+        marks = ", ".join("?" * len(project_ids))
+        for r in self._db.conn.execute(
+            f"SELECT project_id, type, status, progress, created_at FROM jobs"
+            f" WHERE project_id IN ({marks})"
+            " AND (type = 'analyze' OR status IN ('queued', 'running')) ORDER BY created_at",
+            project_ids,
+        ):
+            out[r["project_id"]]["jobs"].append(dict(r))
+        for r in self._db.conn.execute(
+            f"SELECT DISTINCT c.project_id FROM clips c WHERE c.project_id IN ({marks})"
+            " AND c.output_path IS NOT NULL AND c.output_path != ''"
+            " AND (substr(c.candidate_id, 1, 5) = 'lore:'"
+            " OR c.candidate_id IN (SELECT id FROM candidates WHERE project_id = c.project_id))",
+            project_ids,
+        ):
+            out[r["project_id"]]["shorts"] = True
+        return out
+
     def interrupted_to_queued(self) -> int:
         """After a crash or restart, downloads that were running resume from where they were."""
         with self._db.tx() as c:

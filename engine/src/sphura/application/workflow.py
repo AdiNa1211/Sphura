@@ -119,9 +119,7 @@ class WorkflowService:
         if self._thread is not None and self._thread.is_alive():
             return
         self._stop.clear()
-        self._thread = threading.Thread(
-            target=self._run, name="sphura-workflow", daemon=True
-        )
+        self._thread = threading.Thread(target=self._run, name="sphura-workflow", daemon=True)
         self._thread.start()
 
     def stop(self, timeout_s: float = 10.0) -> None:
@@ -155,9 +153,7 @@ class WorkflowService:
     ) -> Workflow:
         if selection not in SELECTIONS:
             raise SphuraError(f"unknown selection mode: {selection}")
-        result = self._ingest.ingest_local_file(
-            path, project_name=project_name, mode=mode
-        )
+        result = self._ingest.ingest_local_file(path, project_name=project_name, mode=mode)
         project_id = result.project.id
         if self._workflows.processing_for_project(project_id) is not None:
             raise ConflictError("A workflow is already running for this project")
@@ -450,11 +446,9 @@ class WorkflowService:
             (clip.publish.get("plan") or {}).get("story")
             for clip, _path in self._queries.clips(run.project_id)
         }
-        todo = [
-            plan
-            for plan in self._clips.plans(run.project_id, game)
-            if plan.key not in made
-        ][:count]
+        todo = [plan for plan in self._clips.plans(run.project_id, game) if plan.key not in made][
+            :count
+        ]
         out = shorts_folder(project_name) / "stories"
         pairs: list[tuple[Clip, Path]] = []
         for plan in todo:
@@ -622,9 +616,7 @@ class WorkflowService:
             else:
                 output = item.export_path or self._clip_repo.output_of(clip.id)
                 current = _is_current(clip, output)
-                record = (
-                    self._verified_publish_for(clip, output) if new and current else None
-                )
+                record = self._verified_publish_for(clip, output) if new and current else None
                 if record:
                     # The Short was already published before it was tracked: keep it
                     # out of review rather than presenting it as ready to approve.
@@ -805,9 +797,7 @@ class WorkflowService:
             if self._publish_active(clip.id):
                 if item.stage == "publishing":
                     return 0
-                return self._transition_item(
-                    item, (ReviewStatus.EXPORTED,), stage="publishing"
-                )
+                return self._transition_item(item, (ReviewStatus.EXPORTED,), stage="publishing")
             if not fresh:
                 if not path or not Path(path).is_file():
                     return self._fail_item(item, "the export file is missing")
@@ -823,9 +813,7 @@ class WorkflowService:
                 )
             if item.stage == "exported":
                 return 0
-            return self._transition_item(
-                item, (ReviewStatus.EXPORTED,), stage="exported"
-            )
+            return self._transition_item(item, (ReviewStatus.EXPORTED,), stage="exported")
 
         if item.status is ReviewStatus.READY:
             stage = "rendered" if fresh else "edited"
@@ -860,9 +848,7 @@ class WorkflowService:
                 return job
         return None
 
-    def _enqueue_item(
-        self, item: ReviewItem, clip: Clip, *, status: ReviewStatus
-    ) -> int:
+    def _enqueue_item(self, item: ReviewItem, clip: Clip, *, status: ReviewStatus) -> int:
         active = self._active_render(clip.project_id, clip.id)
         if active is not None:
             return self._transition_item(
@@ -932,9 +918,7 @@ class WorkflowService:
     def _verified_publish(self, item: ReviewItem, clip: Clip) -> dict[str, Any] | None:
         return self._verified_publish_for(clip, item.export_path)
 
-    def _verified_publish_for(
-        self, clip: Clip, export_path: str | None
-    ) -> dict[str, Any] | None:
+    def _verified_publish_for(self, clip: Clip, export_path: str | None) -> dict[str, Any] | None:
         if self._publish is None:
             return None
         output = export_path or (
@@ -1177,9 +1161,7 @@ class WorkflowService:
         if not self._candidates(project_id):
             return False
         analyses = [
-            job
-            for job in self._jobs.list_for_project(project_id)
-            if job.type is JobType.ANALYZE
+            job for job in self._jobs.list_for_project(project_id) if job.type is JobType.ANALYZE
         ]
         return bool(analyses) and analyses[-1].status is JobStatus.SUCCEEDED
 
@@ -1195,17 +1177,15 @@ def _language(options: dict[str, Any]) -> str | None:
     return str(value) if value else None
 
 
-def _clamp_int(value: object, low: int, high: int) -> int:
+def _clamp_int(value: Any, low: int, high: int) -> int:
     try:
-        number = int(value)  # type: ignore[arg-type]
+        number = int(value)
     except (TypeError, ValueError):
         number = low
     return max(low, min(number, high))
 
 
-def _style_length(
-    lengths: dict[str, Any], style: str, fallback: object
-) -> float | None:
+def _style_length(lengths: dict[str, Any], style: str, fallback: object) -> float | None:
     value = lengths.get(style, fallback)
     if value is None:
         return None

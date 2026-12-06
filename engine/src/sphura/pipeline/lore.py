@@ -9,6 +9,9 @@ import unicodedata
 from collections import Counter
 from typing import Any
 
+import numpy as np
+
+from sphura.config import _env
 from sphura.pipeline.judge import CAST
 
 INDEX_VERSION = 2  # v2: on-screen cast only; names heard are "mentioned", not "seen"
@@ -149,6 +152,43 @@ FRAME_SCHEMA: dict[str, Any] = {
 def frame_times(duration_s: float) -> list[float]:
     n = int(max(0.0, duration_s - 3.0) // FRAME_STEP_S) + 1
     return [round(2.0 + i * FRAME_STEP_S, 2) for i in range(n)]
+
+
+KEEP_EVERY_S = 30.0  # even an unchanging stretch gets looked at this often
+QUIET_NOVELTY_Z = 0.5
+
+
+def skip_still_frames() -> bool:
+    """SPHURA_LORE_SKIP_STILL=1: skip unchanged frames and use keyframe stills. Off by
+    default (changes which frames the AI sees); read at call time."""
+    return _env("LORE_SKIP_STILL", "0").lower() in ("1", "true", "on", "yes")
+
+
+def sample_plan(times: list[float], tl: Any | None) -> tuple[list[float], dict[float, float]]:
+    """Which of the 10 s frame times need the AI, from the highlight analysis's signals:
+    a frame after no camera cut and little visual change since the last one looked at shows
+    the same scene, and so does a still (paused, menu) picture. Those copy the last tags.
+    Returns (times to look at, {skipped time: the time whose tags it copies})."""
+    if tl is None or "z_novelty" not in tl.features or not times:
+        return list(times), {}
+    hop, f = tl.hop_s, tl.features
+    nov = np.nan_to_num(f["z_novelty"])
+    cuts = np.nan_to_num(f.get("scene_cut", np.zeros_like(nov)))
+    still = np.nan_to_num(f.get("still", np.zeros_like(nov)))
+    n = nov.size
+    keep, follow = [times[0]], {}
+    for t in times[1:]:
+        a, b = min(n - 1, int(keep[-1] / hop) + 1), min(n, int(t / hop) + 1)
+        if a >= b:  # past the end of the signals: look
+            keep.append(t)
+            continue
+        changed = bool(cuts[a:b].any()) or float(nov[a:b].max()) >= QUIET_NOVELTY_Z
+        paused = float(still[max(0, b - 4) : b].mean()) > 0.5
+        if (changed and not paused) or t - keep[-1] >= KEEP_EVERY_S:
+            keep.append(t)
+        else:
+            follow[t] = keep[-1]
+    return keep, follow
 
 
 def frame_prompt(game: str | None, times: list[float], lines: list[str]) -> str:

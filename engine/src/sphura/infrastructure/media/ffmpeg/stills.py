@@ -1,10 +1,28 @@
 from __future__ import annotations
 
+import contextlib
+import threading
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from sphura.infrastructure.media.ffmpeg.process import run, run_bytes
 from sphura.infrastructure.media.ffmpeg.toolchain import FFmpegToolchain
+
+_local = threading.local()
+
+
+@contextlib.contextmanager
+def keyframe_stills() -> Iterator[None]:
+    """Stills sampled by this thread inside the block are the keyframe at or before each
+    time (up to one GOP early) and decode only that frame: much cheaper seeks, but not the
+    exact frame. Only for coarse scene tagging."""
+    old = getattr(_local, "fast", False)
+    _local.fast = True
+    try:
+        yield
+    finally:
+        _local.fast = old
 
 
 class FFmpegFrameSampler:
@@ -26,10 +44,14 @@ class FFmpegFrameSampler:
             x0, y0, x1, y1 = box
             vf = f"crop=iw*{x1 - x0:.4f}:ih*{y1 - y0:.4f}:iw*{x0:.4f}:ih*{y0:.4f}," + vf
 
+        fast = (
+            ["-noaccurate_seek", "-skip_frame", "nokey"] if getattr(_local, "fast", False) else []
+        )
+
         def one(t: float) -> bytes:
             return run_bytes(
                 [
-                    self._tc.ffmpeg, "-hide_banner", "-v", "error", "-nostdin",
+                    self._tc.ffmpeg, "-hide_banner", "-v", "error", "-nostdin", *fast,
                     "-ss", f"{max(t, 0):.3f}", "-i", uri, "-frames:v", "1",
                     "-vf", vf, "-q:v", "4",
                     "-f", "image2pipe", "-c:v", "mjpeg", "pipe:1",

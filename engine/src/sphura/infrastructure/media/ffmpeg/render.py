@@ -82,6 +82,13 @@ def _geo(clip: Clip, frame_w: int, frame_h: int, draft: bool) -> Geometry:
 class FFmpegRenderer:
     def __init__(self, toolchain: FFmpegToolchain) -> None:
         self._tc = toolchain
+        self._gpu_failed: set[str] = set()  # source codecs the GPU draft path failed on
+
+    def _gpu_draft(self, codec: str) -> bool:
+        """Previews only: decode, drop frames and shrink on the GPU (NVIDIA)."""
+        if codec in self._gpu_failed or "cuda" not in self._tc.profile().hwaccels:
+            return False
+        return self._tc.has_filter("scale_cuda") and self._tc.has_filter("hwdownload")
 
     def render(
         self,
@@ -95,17 +102,96 @@ class FFmpegRenderer:
     ) -> RenderOutcome:
         profile = self._tc.profile()
         encoders = list(profile.h264_encoders) or ["libx264"]
+        codec = info.primary_video.codec
+        # Previews try the GPU decode chain first; then (and for exports) the usual command
+        tries = [(encoders[0], "gpu")] if draft and self._gpu_draft(codec) else []
+        tries += [(e, "auto") for e in encoders]
         last: ToolchainError | None = None
-        for enc in encoders:  # hardware first; fall back if the GPU path fails mid-render
+        for enc, hw in tries:  # hardware first; fall back if the GPU path fails mid-render
             try:
-                done = self._run(
-                    clip, source_uri, info, audio_stream, out_path, enc, on_progress, draft
-                )
+                done = self._run(clip, source_uri, info, audio_stream, out_path, enc,
+                                 on_progress, draft, hw)  # fmt: skip
                 return RenderOutcome(done, enc, clip.output_duration_s)
             except ToolchainError as e:
-                log.warning("render with %s failed, trying next encoder: %s", enc, e)
+                log.warning("render with %s (decode %s) failed, trying the next way: %s",
+                            enc, hw, e)  # fmt: skip
+                if hw == "gpu":
+                    self._gpu_failed.add(codec)
                 last = e
         raise last or ToolchainError("no working H.264 encoder")
+
+    def remux_audio(
+        self,
+        clip: Clip,
+        source_uri: str,
+        info: MediaInfo,
+        audio_stream: int | None,
+        video_from: Path,
+        out_path: Path,
+        on_progress: Callable[[float], None],
+        draft: bool = True,
+    ) -> RenderOutcome:
+        """A preview whose picture is unchanged: copy its video, render only the sound."""
+        tag = uuid.uuid4().hex[:8]
+        part = out_path.with_name(f"{out_path.stem}.{tag}.part.mp4")
+        sounds = out_path.with_name(f"{out_path.stem}.{tag}.sfx.wav")
+        sfx_name = self._write_sfx(clip, sounds)
+        cmd = self._audio_command(clip, source_uri, info, audio_stream, video_from, part,
+                                  sfx_name, draft)  # fmt: skip
+        try:
+            run_with_progress(cmd, clip.output_duration_s, lambda f, _t: on_progress(f),
+                              out_path.parent)  # fmt: skip
+        except BaseException:
+            with contextlib.suppress(OSError):
+                part.unlink()
+            raise
+        finally:
+            with contextlib.suppress(OSError):
+                sounds.unlink()
+        return RenderOutcome(_place(part, out_path), "copy", clip.output_duration_s)
+
+    def _audio_command(self, clip: Clip, source_uri: str, info: MediaInfo,
+                       audio_stream: int | None, video_from: Path, out: Path,
+                       sfx_file: str | None, draft: bool) -> list[str]:  # fmt: skip
+        cmd = [self._tc.ffmpeg, "-hide_banner", "-v", "error", "-y", "-nostdin"]
+        segments = clip.render_segments()
+        for s in segments:
+            cmd += ["-vn", "-ss", f"{s.start_s:.3f}", "-t", f"{s.duration_s:.3f}", "-i", source_uri]
+        extra, sfx_in, music_in, voice_in, music = self._extra_inputs(cmd, clip, len(segments),
+                                                                     sfx_file)  # fmt: skip
+        cmd += ["-i", str(video_from)]
+        video_in = extra
+        parts = _audio_parts(clip, segments, audio_stream)
+        n = len(segments)
+        parts.append(f"{''.join(f'[a{i}]' for i in range(n))}concat=n={n}:v=0:a=1[ac]")
+        parts += _speed_audio(clip)
+        parts += _audio_mix(clip, sfx_in, music_in, music, voice_in, draft)
+        return [*cmd, "-filter_complex", ";".join(parts),
+                "-map", f"{video_in}:v:0", "-map", "[aout]", "-c:v", "copy",
+                "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+                "-movflags", "+faststart", "-f", "mp4", str(out)]  # fmt: skip
+
+    @staticmethod
+    def _extra_inputs(
+        cmd: list[str], clip: Clip, first: int, sfx_file: str | None
+    ) -> tuple[int, int | None, int | None, int | None, dict[str, Any] | None]:
+        """Adds sfx, music and narration inputs; returns (next index, sfx, music, voice,
+        music effect)."""  # fmt: skip
+        extra = first
+        sfx_in = music_in = voice_in = None
+        if sfx_file:
+            cmd += ["-i", sfx_file]
+            sfx_in, extra = extra, extra + 1
+        music = next((e for e in clip.effects if e["type"] == "music"), None)
+        if music and Path(music["path"]).is_file():
+            off = max(0.0, music["offset_s"] + _user_mix(clip)["music_shift_s"])
+            cmd += ["-ss", f"{off:.3f}", "-i", music["path"]]
+            music_in, extra = extra, extra + 1
+        voice = next((e for e in clip.effects if e["type"] == "voiceover"), None)
+        if voice and Path(voice["path"]).is_file():
+            cmd += ["-i", voice["path"]]
+            voice_in, extra = extra, extra + 1
+        return extra, sfx_in, music_in, voice_in, music
 
     def build_command(
         self,
@@ -118,63 +204,51 @@ class FFmpegRenderer:
         text_file: str | None = None,
         sfx_file: str | None = None,
         draft: bool = False,
+        hw: str = "auto",
     ) -> list[str]:
-        """text_file / sfx_file: names relative to the directory ffmpeg runs in."""
+        """text_file / sfx_file: names relative to the directory ffmpeg runs in.
+        hw: "auto" (FFmpeg picks the decoder) or "gpu" (previews: see _gpu_draft)."""
         v = info.primary_video
-        hw = ["-hwaccel", "auto"] if self._tc.profile().hwaccels else []
+        if hw == "gpu":
+            flags = ["-hwaccel", "cuda", "-hwaccel_output_format", "cuda"]
+        else:
+            flags = ["-hwaccel", "auto"] if self._tc.profile().hwaccels else []
         cmd = [self._tc.ffmpeg, "-hide_banner", "-v", "error", "-y", "-nostdin"]
         segments = clip.render_segments()
         for s in segments:
-            cmd += [*hw, "-ss", f"{s.start_s:.3f}", "-t", f"{s.duration_s:.3f}", "-i", source_uri]
-
-        extra = len(segments)  # index of the next extra input
-        sfx_in = music_in = None
-        if sfx_file:
-            cmd += ["-i", sfx_file]
-            sfx_in, extra = extra, extra + 1
-        music = next((e for e in clip.effects if e["type"] == "music"), None)
-        if music and Path(music["path"]).is_file():
-            off = max(0.0, music["offset_s"] + _user_mix(clip)["music_shift_s"])
-            cmd += ["-ss", f"{off:.3f}", "-i", music["path"]]
-            music_in, extra = extra, extra + 1
-        voice = next((e for e in clip.effects if e["type"] == "voiceover"), None)
-        voice_in = None
-        if voice and Path(voice["path"]).is_file():
-            cmd += ["-i", voice["path"]]
-            voice_in = extra
+            cmd += [*flags, "-ss", f"{s.start_s:.3f}", "-t", f"{s.duration_s:.3f}", "-i",
+                    source_uri]  # fmt: skip
+        _, sfx_in, music_in, voice_in, music = self._extra_inputs(cmd, clip, len(segments),
+                                                                 sfx_file)  # fmt: skip
         landscape = clip.aspect == AspectRatio.LANDSCAPE
         # Vertical/square crop a slice of the frame, so keep source detail until the crop
         height = min(MAX_HEIGHT if landscape else MAX_SOURCE_HEIGHT, v.display_height) // 2 * 2
-        scale = (
-            f",scale=-2:{height}:flags=lanczos" if landscape or height < v.display_height else ""
-        )
         cap = _export(clip, draft)[1]
-        fps = f",fps={cap}" if v.fps > cap + 0.5 else ""
+        prescaled = False
+        if hw == "gpu":
+            # Shrink on the GPU to what the preview needs, so only small frames reach the CPU
+            g0 = _geo(clip, round(height * v.display_width / v.display_height), height, True)
+            need = round(height * DRAFT_SCALE) if landscape else max(360, g0.video_h)
+            height = min(height, need) // 2 * 2
+            prescaled = landscape
+            gpu_fps = f",fps={cap}" if v.fps > cap + 0.5 else ""
+            chain = f"{gpu_fps},scale_cuda=-2:{height}:format=nv12,hwdownload,format=nv12"
+        else:
+            scale = (f",scale=-2:{height}:flags=lanczos"
+                     if landscape or height < v.display_height else "")  # fmt: skip
+            chain = scale + (f",fps={cap}" if v.fps > cap + 0.5 else "")
         parts: list[str] = []
-        lead = len(segments) - len(clip.segments)  # the cold-open teaser comes first
-        for i, s in enumerate(segments):
-            parts.append(f"[{i}:{v.index}]setpts=PTS-STARTPTS{scale}{fps},setsar=1[v{i}]")
-            fade_out = max(0.0, s.duration_s - 0.05)
-            src = (
-                f"[{i}:{audio_stream}]asetpts=PTS-STARTPTS,"
-                if audio_stream is not None
-                else f"anullsrc=r=48000:cl=stereo,atrim=duration={s.duration_s:.3f},"
-            )
-            # Short fades at every join stop clicks at the jump cuts
-            parts.append(
-                f"{src}aresample=48000,aformat=channel_layouts=stereo,"
-                f"afade=t=in:d=0.03,afade=t=out:st={fade_out:.3f}:d=0.05"
-                f"{_part_volume(clip, i - lead)}[a{i}]"
-            )
+        for i, a in enumerate(_audio_parts(clip, segments, audio_stream)):
+            parts += [f"[{i}:{v.index}]setpts=PTS-STARTPTS{chain},setsar=1[v{i}]", a]
         n = len(segments)
         joined = "".join(f"[v{i}][a{i}]" for i in range(n))
         parts.append(f"{joined}concat=n={n}:v=1:a=1[vc][ac]")
         frame_h = height
         frame_w = round(frame_h * v.display_width / v.display_height) // 2 * 2
-        parts += self._frame_chain(clip, frame_w, frame_h, draft)
+        parts += self._frame_chain(clip, frame_w, frame_h, draft, prescaled)
         g = _geo(clip, frame_w, frame_h, draft)
         parts += _effects_chain(clip, g.out_w, g.video_h, text_file, g.bar_h)
-        parts += _audio_mix(clip, sfx_in, music_in, music, voice_in)
+        parts += _audio_mix(clip, sfx_in, music_in, music, voice_in, draft)
         cmd += [
             "-filter_complex", ";".join(parts),
             "-map", "[vout]", "-map", "[aout]",
@@ -186,11 +260,13 @@ class FFmpegRenderer:
         return cmd
 
     @staticmethod
-    def _frame_chain(clip: Clip, frame_w: int, frame_h: int, draft: bool = False) -> list[str]:
-        """[vc] (concatenated, source framing) -> [vout] in the clip's aspect and layout."""
+    def _frame_chain(clip: Clip, frame_w: int, frame_h: int, draft: bool = False,
+                     prescaled: bool = False) -> list[str]:  # fmt: skip
+        """[vc] (concatenated, source framing) -> [vout] in the clip's aspect and layout.
+        prescaled: a landscape preview already shrunk on the GPU."""
         if clip.aspect == AspectRatio.LANDSCAPE:
             scale = _export(clip, draft)[0]
-            if scale != 1.0:  # half size for previews, 720p for the fast export
+            if scale != 1.0 and not prescaled:  # half size for previews, 720p for the fast export
                 w, h = round(frame_w * scale) // 2 * 2, round(frame_h * scale) // 2 * 2
                 return [f"[vc]scale={w}:{h},format=yuv420p[vf]"]
             return ["[vc]format=yuv420p[vf]"]
@@ -225,6 +301,7 @@ class FFmpegRenderer:
         encoder: str,
         on_progress: Callable[[float], None],
         draft: bool = False,
+        hw: str = "auto",
     ) -> Path:
         out_path.parent.mkdir(parents=True, exist_ok=True)
         # Unique temp names: two renders of one clip must never write the same file
@@ -244,18 +321,9 @@ class FFmpegRenderer:
             else:
                 log.warning("this FFmpeg build has no libass; on-screen text is skipped")
         sounds = out_path.with_name(f"{out_path.stem}.{tag}.sfx.wav")
-        events = [
-            {**e, "out_s": clip.to_output_time(e["t_s"])}
-            for e in clip.effects
-            if e["type"] == "sfx"
-        ]
-        sfx_name: str | None = None
-        if events:
-            sfx.write_wav(sounds, sfx.mix_track(events, clip.output_duration_s))
-            sfx_name = sounds.name
-        cmd = self.build_command(
-            clip, source_uri, info, audio_stream, part, encoder, text_name, sfx_name, draft
-        )
+        sfx_name = self._write_sfx(clip, sounds)
+        cmd = self.build_command(clip, source_uri, info, audio_stream, part, encoder, text_name,
+                                 sfx_name, draft, hw)  # fmt: skip
         try:
             run_with_progress(
                 cmd, clip.output_duration_s, lambda frac, _t: on_progress(frac), out_path.parent
@@ -269,6 +337,58 @@ class FFmpegRenderer:
                 with contextlib.suppress(OSError):
                     tmp.unlink()
         return _place(part, out_path)
+
+    @staticmethod
+    def _write_sfx(clip: Clip, sounds: Path) -> str | None:
+        events = [
+            {**e, "out_s": clip.to_output_time(e["t_s"])}
+            for e in clip.effects
+            if e["type"] == "sfx"
+        ]
+        if not events:
+            return None
+        sfx.write_wav(sounds, sfx.mix_track(events, clip.output_duration_s))
+        return sounds.name
+
+
+def _audio_parts(clip: Clip, segments: list[Any], audio_stream: int | None) -> list[str]:
+    """[a0]..[aN]: each part's game audio with short fades at the joins and its volume."""
+    parts = []
+    lead = len(segments) - len(clip.segments)  # the cold-open teaser comes first
+    for i, s in enumerate(segments):
+        fade_out = max(0.0, s.duration_s - 0.05)
+        src = (
+            f"[{i}:{audio_stream}]asetpts=PTS-STARTPTS,"
+            if audio_stream is not None
+            else f"anullsrc=r=48000:cl=stereo,atrim=duration={s.duration_s:.3f},"
+        )
+        # Short fades at every join stop clicks at the jump cuts
+        parts.append(
+            f"{src}aresample=48000,aformat=channel_layouts=stereo,"
+            f"afade=t=in:d=0.03,afade=t=out:st={fade_out:.3f}:d=0.05"
+            f"{_part_volume(clip, i - lead)}[a{i}]"
+        )
+    return parts
+
+
+def _speed_audio(clip: Clip) -> list[str]:
+    """[ac] -> [as] with the speed changes, matching _effects_chain's audio side."""
+    pieces = _speed_plan(clip)
+    if not pieces:
+        return ["[ac]anull[as]"]
+    n = len(pieces)
+    labels = [f"x{i}" for i in range(n)]
+    parts = [f"[ac]asplit={n}{''.join(f'[a{x}]' for x in labels)}"]
+    for x, (a, b, k) in zip(labels, pieces, strict=True):
+        rng = f"start={a:.3f}" + (f":end={b:.3f}" if b is not None else "")
+        slow = (
+            f",asetrate={round(48000 * k)},aresample=48000,lowpass=f=2500,volume=0.7"
+            if k < 1
+            else ""
+        )
+        parts.append(f"[a{x}]atrim={rng},asetpts=PTS-STARTPTS{slow}[{x}a]")
+    parts.append(f"{''.join(f'[{x}a]' for x in labels)}concat=n={n}:v=0:a=1[as]")
+    return parts
 
 
 def _place(part: Path, out_path: Path) -> Path:
@@ -411,9 +531,11 @@ def _audio_mix(
     music_in: int | None,
     music: dict[str, Any] | None,
     voice_in: int | None = None,
+    draft: bool = False,
 ) -> list[str]:
     """[as] game audio (+ generated SFX, + music ducked under the game, + narration with
-    everything else ducked under it) -> [aout]."""
+    everything else ducked under it) -> [aout]. Previews use a peak limiter instead of
+    loudnorm (much cheaper); exports keep loudnorm."""
     um = _user_mix(clip)
     game = clip.audio.game_gain * 10 ** (um["game_db"] / 20)
     parts = [f"[as]volume={game:.3f}[g0]"]
@@ -439,7 +561,11 @@ def _audio_mix(
     if sfx_in is not None:
         parts.append(f"[{sfx_in}:a]aresample=48000,aformat=channel_layouts=stereo[fx]")
         mix.append("[fx]")
-    tail = f"loudnorm=I={TARGET_LUFS}:TP=-1.5:LRA=11,aresample=48000[aout]"
+    tail = (
+        "alimiter=limit=0.84:level=disabled,aresample=48000[aout]"
+        if draft
+        else f"loudnorm=I={TARGET_LUFS}:TP=-1.5:LRA=11,aresample=48000[aout]"
+    )
     if voice_in is not None:
         dur = clip.output_duration_s
         bed = (

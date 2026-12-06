@@ -17,7 +17,13 @@ from typing import TYPE_CHECKING, Any
 from sphura.application.queries import QueryService
 from sphura.config import selection_v2
 from sphura.domain.clip_codec import clip_to_dict
-from sphura.domain.errors import ConflictError, InvalidMediaError, NotFoundError, SphuraError
+from sphura.domain.errors import (
+    ConflictError,
+    InvalidMediaError,
+    NotFoundError,
+    SphuraError,
+    ToolchainError,
+)
 from sphura.domain.models import (
     AspectRatio,
     Clip,
@@ -250,7 +256,7 @@ class ClipService:
                 # The judged payoff is the moment: meme/cinematic cut around it; hype
                 # keeps its cold-open impact key but still has to show the outcome.
                 centred = payoff is not None and style in ("meme", "cinematic")
-                if centred:
+                if centred and payoff is not None:
                     key = payoff
                 finale = FINALE in r.candidate.drivers and bool(base.segments)
                 media = None
@@ -1337,6 +1343,18 @@ class RenderHandler:
         with self._locks_guard:
             return self._locks.setdefault(clip_id, threading.Lock())
 
+    def _draft_reusable(self, clip: Clip, vkey: str, full: bool) -> Path | None:
+        """The current preview file when its picture matches vkey (same quality), else None."""
+        side = self._storage.artifact_path(clip.project_id, "drafts", f"{clip.id}.json")
+        try:
+            info = json.loads(side.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        if not isinstance(info, dict) or info.get("vkey") != vkey or bool(info.get("full")) != full:
+            return None
+        path = side.with_name(str(info.get("file") or ""))
+        return path if info.get("file") and path.is_file() else None
+
     def _render(self, ctx: JobContext) -> dict[str, Any]:
         clip = self._clips.get(ctx.job.payload["clip_id"])
         if clip is None:
@@ -1395,11 +1413,24 @@ class RenderHandler:
                 preview.publish = {**clip.publish, "mix": um}
             draft = self._storage.artifact_path(clip.project_id, "drafts", f"{clip.id}.mp4")
             ctx.report("render", 0.0, clip.title)
-            done = self._renderer.render(
-                preview, asset.source_uri, asset.media_info, mix.index if mix else None,
-                draft, lambda f: ctx.report("render", f, clip.title),
-                draft=not ctx.job.payload.get("full"),
-            )  # fmt: skip
+            full = bool(ctx.job.payload.get("full"))
+            vkey = draft_video_key(clip)
+            prev = self._draft_reusable(clip, vkey, full)
+            remux = getattr(self._renderer, "remux_audio", None)
+            done = None
+            if prev is not None and remux:  # only the sound changed: keep the picture
+                try:
+                    done = remux(
+                        preview, asset.source_uri, asset.media_info, mix.index if mix else None,
+                        prev, draft, lambda f: ctx.report("render", f, clip.title), not full,
+                    )  # fmt: skip
+                except ToolchainError as e:
+                    log.warning("audio-only preview failed, rendering it fully: %s", e)
+            if done is None:
+                done = self._renderer.render(
+                    preview, asset.source_uri, asset.media_info, mix.index if mix else None,
+                    draft, lambda f: ctx.report("render", f, clip.title), draft=not full,
+                )  # fmt: skip
             # Which edit this draft shows (and which file): the editor treats older ones as stale
             draft.with_suffix(".json").write_text(
                 json.dumps(
@@ -1407,13 +1438,15 @@ class RenderHandler:
                         "key": draft_key(clip) + (f"|solo:{solo}" if solo else ""),
                         "file": done.path.name,
                         "solo": solo,
+                        "vkey": vkey,
+                        "full": full,
                     }
                 )
             )
-            for prev in draft.parent.glob(f"{clip.id}*.mp4"):
-                if prev != done.path:
+            for other in draft.parent.glob(f"{clip.id}*.mp4"):
+                if other != done.path:
                     with contextlib.suppress(OSError):  # still open in a player: next time
-                        prev.unlink()
+                        other.unlink()
             return {"clip_id": clip.id, "path": str(done.path), "draft": True,
                     "duration_s": round(done.duration_s, 2)}  # fmt: skip
 
@@ -1571,6 +1604,21 @@ def final_fresh(clip: Clip, out: Path) -> bool | None:
         return None
     except (ValueError, KeyError):
         return False
+
+
+_SOUND_ONLY = ("music", "sfx", "voiceover")
+
+
+def draft_video_key(clip: Clip) -> str:
+    """The picture part of draft_key: when only sound changed (mix, part volume, music,
+    voice, SFX), the last preview's video is reused and only its audio is rendered."""
+    d = clip_to_dict(clip)
+    keep = ("asset_id", "segments", "crop_path", "layout", "style", "aspect")
+    sel: dict[str, Any] = {k: d.get(k) for k in keep}
+    sel["effects"] = [e for e in _no_captions(clip.effects) if e["type"] not in _SOUND_ONLY]
+    sel["pub"] = {k: clip.publish.get(k) for k in ("caption_bar", "fx_off", "replan_pending")}
+    blob = json.dumps(sel, sort_keys=True, default=str)
+    return hashlib.sha1(blob.encode()).hexdigest()[:16]
 
 
 def draft_key(clip: Clip) -> str:

@@ -26,9 +26,10 @@ async function showStorage() {
 }
 async function smLoad() {
   clearTimeout(SM.timer);
+  if (!$("#smbody")) return; // left the page while a deferred poll waited
   try { SM.data = await api("/v1/storage"); } catch (e) { $("#smbody").innerHTML = `<div class="card err">${esc(e.message)}</div>`; return null; }
   smDraw();
-  if (SM.data.status === "running" && location.hash === "#storage") SM.timer = setTimeout(smLoad, 700);
+  if (SM.data.status === "running" && location.hash === "#storage") SM.timer = pollLater(smLoad, 700);
   return SM.data;
 }
 async function smScan() { try { SM.data = await api("/v1/storage/scan", { method: "POST" }); smDraw(); SM.timer = setTimeout(smLoad, 500); } catch (e) { toast(e.message); } }

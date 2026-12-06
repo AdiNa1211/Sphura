@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import contextlib
+import gc
 import itertools
 import logging
 import os
 import threading
+from collections.abc import Iterator
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from sphura.config import _env
 from sphura.domain.errors import ToolchainError
 from sphura.domain.transcript import TranscriptSegment, TranscriptWord
 from sphura.infrastructure.ai.accel import WhisperAccelChecker, cuda_device_count
@@ -26,9 +30,19 @@ log = logging.getLogger(__name__)
 _NO_SPEECH_PROB = 0.6
 _LOW_LOGPROB = -1.0
 _LANG_WINDOW_S = 30.0
+_BATCHED_LANG_WINDOW_S = 90.0  # batching wants longer runs of one language
 _HINDI_MIN = 0.03  # hi+ur share: Hinglish scores 0.03-0.25, English dialogue ~0.002
 _HINGLISH_PROMPT = "भाई, ये तो pro move था! चल, next level पे चलते हैं।"
 _VAD_PARAMS = {"min_silence_duration_ms": 500, "speech_pad_ms": 300}
+
+
+def batch_size() -> int:
+    """SPHURA_WHISPER_BATCH=8..16 turns on batched decoding (and 90 s language windows).
+    Off (0) by default: it changes transcripts, so A/B it on real streams first."""
+    try:
+        return min(max(int(_env("WHISPER_BATCH", "0")), 0), 32)
+    except ValueError:
+        return 0
 
 
 def resolve_model(requested: str, device: str) -> tuple[str, str]:
@@ -58,7 +72,32 @@ class FasterWhisperProvider:
         self._model: WhisperModel | None = None
         self._load_lock = threading.Lock()
         self._resolve_lock = threading.Lock()
+        self._sessions = 0
         self.fallback_reason: str | None = None
+
+    @property
+    def variant(self) -> str | None:
+        """Decoding mode that changes output, for cache keys; None = the default mode."""
+        n = batch_size()
+        return f"batch{n}" if n and _batched_cls() is not None else None
+
+    @contextlib.contextmanager
+    def session(self) -> Iterator[None]:
+        """A whole transcription: the model is freed (VRAM back to the LLM) when the last
+        open session ends. Calls outside a session keep it loaded as before."""
+        with self._load_lock:
+            self._sessions += 1
+        try:
+            yield
+        finally:
+            with self._load_lock:
+                self._sessions -= 1
+                free = self._sessions == 0 and self._model is not None
+                if free:
+                    self._model = None  # a run still going keeps its own reference
+            if free:
+                gc.collect()
+                log.info("whisper model released")
 
     def resolve(self) -> tuple[str, str, str]:
         """(model, device, compute). Lazy: the GPU check only runs when transcription needs it."""
@@ -162,7 +201,8 @@ class FasterWhisperProvider:
         # Hinglish as English and then translates it ("bhai" -> "brother")
         out: list[TranscriptSegment] = []
         length = len(audio) or 1
-        for a, b, lang in self._language_runs(audio, sample_rate):
+        window = _BATCHED_LANG_WINDOW_S if self.variant else _LANG_WINDOW_S
+        for a, b, lang in self._language_runs(audio, sample_rate, window):
 
             def part(f: float, a: int = a, b: int = b) -> None:
                 on_progress((a + f * (b - a)) / length)
@@ -171,9 +211,11 @@ class FasterWhisperProvider:
         on_progress(1.0)
         return out
 
-    def _language_runs(self, audio: AudioSamples, sr: int) -> list[tuple[int, int, str | None]]:
+    def _language_runs(
+        self, audio: AudioSamples, sr: int, window_s: float = _LANG_WINDOW_S
+    ) -> list[tuple[int, int, str | None]]:
         """[(start, end, "hi" or None = auto)] over the audio, cut near quiet points."""
-        step = int(_LANG_WINDOW_S * sr)
+        step = int(window_s * sr)
         cuts = [0]
         while cuts[-1] + step < len(audio) - sr * 5:
             cuts.append(_quiet_point(audio, cuts[-1] + step, sr))
@@ -213,10 +255,14 @@ class FasterWhisperProvider:
         model = self._get()
         length = len(audio) / sample_rate or 1.0
         out: list[TranscriptSegment] = []
+        batch = batch_size() if self.variant else 0
+        extra = {"batch_size": batch} if batch else {}
+        runner = _batched_cls()(model) if batch else model
         with self._run_lock:
             try:
-                segments, info = model.transcribe(
+                segments, info = runner.transcribe(
                     audio,
+                    **extra,
                     language=language,
                     # Mixed streams (English game dialogue + Hindi commentary): re-detect per
                     # window instead of forcing one language, which translates the rest
@@ -259,6 +305,15 @@ class FasterWhisperProvider:
                 raise
         on_progress(1.0)
         return out
+
+
+def _batched_cls() -> Any:
+    """BatchedInferencePipeline, or None on a faster-whisper too old to have it."""
+    try:
+        from faster_whisper import BatchedInferencePipeline
+    except ImportError:  # older faster-whisper: sequential decoding only
+        return None
+    return BatchedInferencePipeline
 
 
 def _quiet_point(audio: AudioSamples, at: int, sr: int) -> int:

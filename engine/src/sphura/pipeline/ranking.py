@@ -185,7 +185,7 @@ def _field(j: AIJudgement, name: str, default: float) -> float:
 
 
 def _generic_title(j: AIJudgement) -> bool:
-    """"Taking Down the Armored Giant" could be any fight in this video: only a title
+    """ "Taking Down the Armored Giant" could be any fight in this video: only a title
     naming something specific (a HUD read or a known character) escapes the penalty."""
     if not _GENERIC_TITLE.search(j.title):
         return False
@@ -492,7 +492,7 @@ def shortlist_explained(
 
     def title_of(c: HighlightCandidate) -> str:
         j = c.judgement
-        return ((j.title if j else "") or "?")
+        return (j.title if j else "") or "?"
 
     if top <= 0:
         return [], {rid: "not asked for (top=0)" for rid in reasons}

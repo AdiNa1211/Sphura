@@ -6,12 +6,17 @@ checkpointed, so an interrupted run resumes instead of re-decoding hours of vide
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import math
+import queue
 import re
-from collections.abc import Callable
+import threading
+from collections.abc import Callable, Generator, Iterator
+from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TypeVar
 
 import numpy as np
 import numpy.typing as npt
@@ -36,6 +41,7 @@ HOP_S = 0.5
 FPS = 4.0
 FRAME_W, FRAME_H = 256, 144
 SEGMENT_S = 300.0  # visual decode checkpoint granularity
+PARALLEL_SEGMENTS = 2  # segments decoded at once; each has its own state, so same rows
 
 StageProgress = Callable[[float, str | None], None]
 
@@ -152,18 +158,128 @@ def frame_features(
     return motion, novelty, cut, float(gray.mean() / 255), saturation
 
 
+T = TypeVar("T")
+
+
+def _read_ahead(it: Iterator[T], depth: int = 4) -> Generator[T]:
+    """Drains `it` (the decoder pipe) on its own thread, so ffmpeg keeps decoding while
+    the caller analyses frames. Closing this closes `it` too."""
+    q: queue.Queue[tuple[bool, object]] = queue.Queue(depth)
+    done = threading.Event()
+
+    def put(item: tuple[bool, object]) -> bool:
+        while not done.is_set():
+            with contextlib.suppress(queue.Full):
+                q.put(item, timeout=0.1)
+                return True
+        return False
+
+    def pump() -> None:
+        try:
+            for x in it:
+                if not put((True, x)):
+                    return
+            put((False, None))
+        except BaseException as e:
+            put((False, e))
+        finally:
+            close = getattr(it, "close", None)
+            if close is not None:
+                close()
+
+    th = threading.Thread(target=pump, name="sphura-frame-reader", daemon=True)
+    th.start()
+    try:
+        while True:
+            ok, x = q.get()
+            if ok:
+                yield x  # type: ignore[misc]
+            elif x is None:
+                return
+            else:
+                raise x  # type: ignore[misc]
+    finally:
+        done.set()
+        th.join()
+
+
 def _decode_segment(
     decoder: MediaDecoder, uri: str, start: float, length: float, on_frames: Callable[[int], None]
 ) -> npt.NDArray[np.float32]:
     """Rows: (t, motion, novelty, cut, brightness, saturation)."""
     rows: list[tuple[float, float, float, float, float, float]] = []
     state = _VisualState()
-    for batch in decoder.iter_proxy_frames(uri, start, length, FPS, FRAME_W, FRAME_H, 16):
-        frames = np.frombuffer(batch.rgb, np.uint8).reshape(-1, FRAME_H, FRAME_W, 3)
-        for t, fr in zip(batch.timestamps_s, frames, strict=True):
-            rows.append((t, *frame_features(fr, state)))
-        on_frames(len(frames))
+    batches = _read_ahead(decoder.iter_proxy_frames(uri, start, length, FPS, FRAME_W, FRAME_H, 16))
+    with contextlib.closing(batches):
+        for batch in batches:
+            frames = np.frombuffer(batch.rgb, np.uint8).reshape(-1, FRAME_H, FRAME_W, 3)
+            for t, fr in zip(batch.timestamps_s, frames, strict=True):
+                rows.append((t, *frame_features(fr, state)))
+            on_frames(len(frames))
     return np.array(rows, np.float32).reshape(-1, 6)
+
+
+class _Stopped(Exception):
+    pass
+
+
+class VisualDecode:
+    """The whole video's visual rows, decoded in checkpointed segments on background
+    threads. Start it early (it overlaps transcription), collect with rows()."""
+
+    def __init__(self, decoder: MediaDecoder, uri: str, parts_dir: Path, duration: float):
+        parts_dir.mkdir(parents=True, exist_ok=True)
+        self._decoder, self._uri, self._dir, self.duration = decoder, uri, parts_dir, duration
+        n = max(1, math.ceil(duration / SEGMENT_S))
+        self._frames = [0.0] * n  # decoded so far per segment, for progress
+        self._stop = threading.Event()
+        self._pool = ThreadPoolExecutor(PARALLEL_SEGMENTS, thread_name_prefix="sphura-visual")
+        self._futs = [self._pool.submit(self._segment, s) for s in range(n)]
+
+    def _segment(self, s: int) -> npt.NDArray[np.float32]:
+        start = s * SEGMENT_S
+        length = min(SEGMENT_S, self.duration - start)
+        part = self._dir / f"seg_{s:04d}.npy"
+        rows: npt.NDArray[np.float32]
+        if part.is_file():
+            rows = np.load(part)
+        else:
+
+            def on_frames(n: int) -> None:
+                if self._stop.is_set():
+                    raise _Stopped
+                self._frames[s] += n
+
+            if self._stop.is_set():
+                raise _Stopped
+            rows = _decode_segment(self._decoder, self._uri, start, length, on_frames)
+            tmp = part.with_name(part.stem + ".tmp.npy")
+            np.save(tmp, rows)
+            tmp.replace(part)
+        self._frames[s] = length * FPS
+        return rows
+
+    def rows(self, progress: StageProgress) -> npt.NDArray[np.float32]:
+        total = self.duration * FPS or 1.0
+        try:
+            while True:
+                done, pending = wait(self._futs, timeout=0.5, return_when=FIRST_EXCEPTION)
+                first = next((i for i, f in enumerate(self._futs) if not f.done()), 0)
+                msg = f"decoding {_hms(first * SEGMENT_S)} / {_hms(self.duration)}"
+                progress(0.05 + 0.95 * min(1.0, sum(self._frames) / total), msg)
+                if not pending:
+                    break
+                if err := next((e for f in done if (e := f.exception())), None):
+                    raise err
+            out = [f.result() for f in self._futs]
+        finally:
+            self.stop()
+        return np.concatenate(out) if out else np.zeros((0, 6), np.float32)
+
+    def stop(self) -> None:
+        """Stops decoding (finished segments stay checkpointed) and waits for the threads."""
+        self._stop.set()
+        self._pool.shutdown(wait=True, cancel_futures=True)
 
 
 def aggregate_visual(rows: npt.NDArray[np.float32], n_hops: int) -> dict[str, Curve]:
@@ -302,6 +418,15 @@ class SignalsStage:
     def timeline_path(self, project_id: str) -> Path:
         return self._storage.artifact_path(project_id, "analysis", "signals.npz")
 
+    def start_visual(self, asset: MediaAsset) -> VisualDecode:
+        """Begins the visual decode now; pass the result to run()."""
+        assert asset.media_info is not None
+        # Decode checkpoints depend only on decode settings, so re-tuning the fusion
+        # never forces another pass over hours of video
+        key = stage_key("visual", 1, asset.fingerprint, FPS, FRAME_W, FRAME_H, SEGMENT_S)
+        parts = self._storage.artifact_path(asset.project_id, "analysis", f"visual_{key[:12]}")
+        return VisualDecode(self._decoder, asset.source_uri, parts, asset.media_info.duration_s)
+
     def run(
         self,
         asset: MediaAsset,
@@ -309,6 +434,7 @@ class SignalsStage:
         transcript: Transcript | None,
         manifest: StageManifest,
         progress: StageProgress,
+        visual: VisualDecode | None = None,
     ) -> SignalTimeline:
         assert asset.media_info is not None
         duration = asset.media_info.duration_s
@@ -316,6 +442,8 @@ class SignalsStage:
         key = stage_key(self.name, self.version, asset.fingerprint, str(wav_path), transcript_id)
         out = self.timeline_path(asset.project_id)
         if manifest.completed(self.name, key) and out.is_file():
+            if visual is not None:
+                visual.stop()
             return SignalTimeline.load(out)
 
         n_hops = math.ceil(duration / HOP_S)
@@ -331,13 +459,10 @@ class SignalsStage:
         feats.update(speech_features(transcript, n_hops))
         progress(0.05, "visual signals")
 
-        # Decode checkpoints depend only on decode settings, so re-tuning the fusion
-        # never forces another pass over hours of video
-        visual_key = stage_key("visual", 1, asset.fingerprint, FPS, FRAME_W, FRAME_H, SEGMENT_S)
-        rows = self._visual_rows(asset, visual_key[:12], duration, progress)
-        visual = aggregate_visual(rows, n_hops)
-        visual["scene_cut"] = detect_cuts(visual["cut"])
-        feats.update(visual)
+        rows = (visual or self.start_visual(asset)).rows(progress)
+        vis = aggregate_visual(rows, n_hops)
+        vis["scene_cut"] = detect_cuts(vis["cut"])
+        feats.update(vis)
         feats.update(interest_curve(feats))
 
         tl = SignalTimeline(HOP_S, duration, feats)
@@ -345,40 +470,6 @@ class SignalsStage:
         manifest.mark(self.name, key, {"files": [str(out)], "hops": n_hops})
         progress(1.0, None)
         return tl
-
-    def _visual_rows(
-        self, asset: MediaAsset, key: str, duration: float, progress: StageProgress
-    ) -> npt.NDArray[np.float32]:
-        parts_dir = self._storage.artifact_path(asset.project_id, "analysis", f"visual_{key}")
-        parts_dir.mkdir(parents=True, exist_ok=True)
-        n_seg = max(1, math.ceil(duration / SEGMENT_S))
-        total_frames = duration * FPS
-        done_frames = 0.0
-        out: list[npt.NDArray[np.float32]] = []
-        for s in range(n_seg):
-            start = s * SEGMENT_S
-            length = min(SEGMENT_S, duration - start)
-            part = parts_dir / f"seg_{s:04d}.npy"
-            msg = f"decoding {_hms(start)} / {_hms(duration)}"
-            if part.is_file():
-                rows = np.load(part)
-            else:
-                seen = [0]
-
-                def on_frames(
-                    n: int, b: float = done_frames, m: str = msg, c: list[int] = seen
-                ) -> None:
-                    c[0] += n
-                    progress(0.05 + 0.95 * (b + c[0]) / total_frames, m)
-
-                rows = _decode_segment(self._decoder, asset.source_uri, start, length, on_frames)
-                tmp = part.with_name(part.stem + ".tmp.npy")
-                np.save(tmp, rows)
-                tmp.replace(part)
-            done_frames += length * FPS
-            progress(0.05 + 0.95 * done_frames / total_frames, msg)
-            out.append(rows)
-        return np.concatenate(out) if out else np.zeros((0, 6), np.float32)
 
 
 def _hms(t: float) -> str:

@@ -144,6 +144,20 @@ class QueryService:
             return []
         return [(c, self._clips.output_of(c.id)) for c in self._clips.list_for_project(project_id)]
 
+    def clip(self, clip_id: str) -> Clip:
+        c = self._clips.get(clip_id) if self._clips else None
+        if c is None:
+            raise NotFoundError("clip not found")
+        return c
+
+    def clip_titles(self, clip_ids: list[str]) -> dict[str, str]:
+        if self._clips is None:
+            return {}
+        fast = getattr(self._clips, "titles", None)
+        if fast is not None:
+            return dict(fast(clip_ids))
+        return {i: c.title for i in clip_ids if (c := self._clips.get(i))}
+
     def clip_output(self, clip_id: str) -> str | None:
         return self._clips.output_of(clip_id) if self._clips else None
 

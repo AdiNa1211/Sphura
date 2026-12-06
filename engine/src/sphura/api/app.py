@@ -11,6 +11,8 @@ from typing import Annotated, Any
 import numpy as np
 from fastapi import Depends, FastAPI, Query, Request, WebSocket
 from fastapi.responses import HTMLResponse, JSONResponse
+from starlette.middleware.gzip import GZipMiddleware
+from starlette.types import ASGIApp, Receive, Scope, Send
 from starlette.websockets import WebSocketDisconnect
 
 from sphura import __version__
@@ -59,6 +61,24 @@ LOCKED = (
 )
 
 
+class TextGZip:
+    """GZip for JSON and UI text. Media (Range, image/video requests) passes untouched, so
+    older Starlette versions without media exclusions never compress video or thumbnails."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+        self.gzip = GZipMiddleware(app, minimum_size=1024, compresslevel=6)
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http":
+            h = dict(scope["headers"])
+            accept = h.get(b"accept", b"")
+            if b"range" not in h and not accept.startswith((b"image/", b"video/", b"audio/")):
+                await self.gzip(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings.from_env()
 
@@ -73,6 +93,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             engine.stop()
 
     app = FastAPI(title="SPHURA Engine", version=__version__, lifespan=lifespan)
+    # JSON and the UI files shrink ~4x; video, audio and images are left alone
+    app.add_middleware(TextGZip)
 
     def _token_ok(token: str | None) -> bool:
         if settings.api_token is None:

@@ -1,15 +1,17 @@
 from __future__ import annotations
 
+import contextlib
 from collections.abc import Callable
 from typing import Any
 
 from sphura.domain.errors import InvalidMediaError, NotFoundError
 from sphura.domain.models import Job, JobStatus, JobType, MediaAsset
+from sphura.infrastructure.queue.local_queue import ANALYZE_LANE, LLM_LANE
 from sphura.pipeline.candidates import detect_candidates, max_story
 from sphura.pipeline.compare import CompareStage
 from sphura.pipeline.judge import JudgeStage
 from sphura.pipeline.manifest import StageManifest
-from sphura.pipeline.signals import SignalsStage, top_peaks
+from sphura.pipeline.signals import SignalsStage, VisualDecode, top_peaks
 from sphura.pipeline.stages import ExtractAudioStage, StageProgress, TranscribeStage
 from sphura.pipeline.story_windows import StoryHints, combine, story_windows, topic_of
 from sphura.pipeline.tracks import choose_mix_track, choose_voice_track
@@ -103,8 +105,18 @@ class AnalyzeHandler:
         manifest = StageManifest(
             self._storage.artifact_path(asset.project_id, "analysis", "manifest.json")
         )
-        result: dict[str, Any] = {}
+        # The visual decode needs nothing from the audio stages: run it alongside them
+        visual = self._signals.start_visual(asset)
+        try:
+            return self._run(ctx, asset, manifest, visual)
+        finally:
+            visual.stop()
 
+    def _run(
+        self, ctx: JobContext, asset: MediaAsset, manifest: StageManifest, visual: VisualDecode
+    ) -> dict[str, Any]:
+        assert asset.media_info is not None
+        result: dict[str, Any] = {}
         audio = self._extract.run(asset, manifest, self._progress(ctx, "extract_audio"))
         result["audio_tracks"] = {str(i): str(p) for i, p in audio.files.items()}
 
@@ -136,6 +148,7 @@ class AnalyzeHandler:
             transcript,
             manifest,
             self._progress(ctx, "signals"),
+            visual,
         )
         result["signals"] = {
             "hops": tl.length,
@@ -147,8 +160,11 @@ class AnalyzeHandler:
         hints = self._hints(asset) if self._hints else StoryHints()
         story = story_windows(transcript, tl, hints, max_story(tl.duration_s))
         windows = combine(windows, story, tl.duration_s, hints, topic_of(transcript, hints))
-        found, report = self._judge.run(asset, windows, self._progress(ctx, "judge"))
-        cmp = self._compare.run(asset, found, self._progress(ctx, "compare"))
+        # One AI phase at a time on the local model; Lore indexing waits for this one
+        lane = LLM_LANE.hold(ANALYZE_LANE, ctx.check_cancelled)
+        with lane if self._compare.runs_locally else contextlib.nullcontext():
+            found, report = self._judge.run(asset, windows, self._progress(ctx, "judge"))
+            cmp = self._compare.run(asset, found, self._progress(ctx, "compare"))
         self._candidates.replace_for_asset(asset.id, found)
         result["highlights"] = {
             "candidates": len(found),

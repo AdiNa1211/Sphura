@@ -763,13 +763,38 @@ function etaLeft(key, p) {
 // ---------- Jobs tray: background work stays visible on every screen ----------
 const JOB_VERB = { analyze: "Analysing", render: "Exporting", lore_index: "Indexing lore for", checksum: "Checking" };
 async function pollJobs() {
-  clearTimeout(pollJobs.t);
+  // One loop only: a call while a fetch is in flight just asks for one more pass after it
+  if (pollJobs.busy) { pollJobs.again = true; return; }
+  pollJobs.busy = true; clearTimeout(pollJobs.t);
   let list = [];
   try { list = await api("/v1/jobs/recent"); } catch {}
+  pollJobs.busy = false;
   renderJobs(list);
+  if (pollJobs.again) { pollJobs.again = false; return pollJobs(); }
   const live = list.some(j => j.status === "queued" || j.status === "running");
-  pollJobs.t = setTimeout(pollJobs, live ? 2000 : 8000);
+  // With the live event socket up, polling is only a safety net
+  pollJobs.t = pollLater(pollJobs, EV.up ? 30000 : live ? 2000 : 8000);
 }
+
+// ---------- Live job events (WebSocket /v1/events); polling covers it when it's down ----------
+const EV = { ws: null, up: false, t: null, jobT: null, prT: null };
+function evConnect() {
+  try { EV.ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/v1/events`); }
+  catch { return evRetry(); }
+  EV.ws.onopen = () => { EV.up = true; };
+  EV.ws.onclose = () => { const was = EV.up; EV.up = false; if (was) pollJobs(); evRetry(); };
+  EV.ws.onmessage = m => { let e; try { e = JSON.parse(m.data); } catch { return; } evOn(e); };
+}
+function evRetry() { clearTimeout(EV.t); EV.t = setTimeout(evConnect, 5000); }
+function evOn(e) {
+  // Progress events can come many times a second: at most one tray fetch per 1.5 s
+  if (!EV.jobT) EV.jobT = setTimeout(() => { EV.jobT = null; if (!document.hidden) pollJobs(); else HIDDEN_Q.add(pollJobs); }, 1500);
+  if (evPrOk(e.project_id) && !EV.prT)
+    EV.prT = setTimeout(() => { EV.prT = null; if (!document.hidden) evPrRefresh(); else HIDDEN_Q.add(evPrRefresh); }, 1500);
+}
+// Only while this project's own refresh loop is waiting (as the old polling did)
+function evPrOk(pid) { return !!state.timer && state.timerFn === refresh && state.project?.id === (pid ?? state.project?.id); }
+function evPrRefresh() { if (evPrOk()) refresh(); }
 function renderJobs(list) {
   // In the editor its own Short's renders show in the top bar instead
   const mine = typeof ed !== "undefined" && ed && document.body.classList.contains("edmode") ? ed.st?.id : null;
@@ -816,6 +841,14 @@ function ago(sec) { const d = (Date.now() / 1000 - sec); if (d < 3600) return Ma
   if (d < 86400) return Math.round(d / 3600) + " h ago"; return Math.round(d / 86400) + " days ago"; }
 function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), 2200); }
 
+// Polling that waits while the window is hidden: the timer still fires, but the work is
+// deferred until the tab is visible again (one run per function, whatever was missed)
+const HIDDEN_Q = new Set();
+function pollLater(fn, ms) { return setTimeout(() => document.hidden ? HIDDEN_Q.add(fn) : fn(), ms); }
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) return;
+  const fns = [...HIDDEN_Q]; HIDDEN_Q.clear(); fns.forEach(f => f());
+});
 async function api(path, opts = {}) {
   const r = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts,
     body: opts.body ? JSON.stringify(opts.body) : undefined });
@@ -1023,20 +1056,24 @@ function dlTab(t) {
   $("#dl-queue").hidden = t !== "queue"; $("#dl-library").hidden = t !== "library";
 }
 
-async function dlPoll() {
+async function dlPoll(force) {
   if (!state.dl || !$("#dlqueue")) return;
   try {
-    const data = await api("/v1/downloads"); state.dl.data = data;
-    dlRenderSetup(data); dlRenderWhere(data);
+    const data = await api("/v1/downloads"), sig = JSON.stringify(data);
+    // Nothing changed since the last poll: keep the DOM (and any open menus) as they are
+    const same = !force && state.dl.raw === sig && state.dl.data; state.dl.raw = sig; state.dl.data = data;
     const queue = data.items.filter(d => d.status !== "completed"), lib = data.items.filter(d => d.status === "completed");
-    $("#t-queue").innerHTML = `Download queue${queue.length ? ` <span class="muted">${queue.length}</span>` : ""}`;
-    $("#t-library").innerHTML = `Downloaded videos${lib.length ? ` <span class="muted">${lib.length}</span>` : ""}`;
-    dlRenderQueue(queue); dlRenderLibrary(false);
+    if (!same) {
+      dlRenderSetup(data); dlRenderWhere(data);
+      $("#t-queue").innerHTML = `Download queue${queue.length ? ` <span class="muted">${queue.length}</span>` : ""}`;
+      $("#t-library").innerHTML = `Downloaded videos${lib.length ? ` <span class="muted">${lib.length}</span>` : ""}`;
+      dlRenderQueue(queue); dlRenderLibrary(false);
+    }
     if (!$("#dlsettings").hidden && !$("#dlsettings").innerHTML) dlRenderSettings();
     const busy = queue.some(d => d.status === "downloading" || d.status === "queued") || data.setup.running
       || lib.some(d => d.editing === "analysing" || d.work || d.workflow);
-    state.timer = setTimeout(dlPoll, busy ? 1000 : 4000);
-  } catch (e) { $("#dlqueue").innerHTML = `<div class="card err">${esc(e.message)}</div>`; state.timer = setTimeout(dlPoll, 4000); }
+    state.timer = pollLater(dlPoll, busy ? 1000 : 4000);
+  } catch (e) { $("#dlqueue").innerHTML = `<div class="card err">${esc(e.message)}</div>`; state.timer = pollLater(dlPoll, 4000); }
 }
 
 function dlRenderWhere(data) {
@@ -1057,7 +1094,7 @@ async function dlChangeFolder() {
     if (!r.folder) return;
     await api("/v1/downloads/settings", { method: "PUT", body: { folder: r.folder } });
     toast("New downloads will be saved to " + r.folder + ". Paused ones keep their progress.");
-    $("#dlwhere").dataset.sig = ""; if ($("#dsfolder")) $("#dsfolder").value = r.folder; stopPolling(); dlPoll();
+    $("#dlwhere").dataset.sig = ""; if ($("#dsfolder")) $("#dsfolder").value = r.folder; stopPolling(); dlPoll(true);
   } catch (e) { toast(e.message); }
 }
 function dlRenderSetup(data) {
@@ -1069,7 +1106,7 @@ function dlRenderSetup(data) {
     ${s.error ? `<div class="err">${esc(s.error)}</div>` : ""}</div><button class="primary" onclick="dlTools()">Turn on YouTube downloads</button></div>`}</div>`;
 }
 function ytBar(step, p) { return `<div class="small muted" style="margin-bottom:6px">${esc(step)} · ${Math.round(p * 100)}%</div><div class="overall"><i style="width:${p * 100}%"></i></div>`; }
-async function dlTools() { try { await api("/v1/downloads/tools", { method: "POST" }); stopPolling(); dlPoll(); } catch (e) { toast(e.message); } }
+async function dlTools() { try { await api("/v1/downloads/tools", { method: "POST" }); stopPolling(); dlPoll(true); } catch (e) { toast(e.message); } }
 
 // --- import preview ---
 // Same rules as the engine's link_kind: a watch link inside a playlist is the video
@@ -1158,7 +1195,7 @@ async function dlAdd(items, playlistTitle) {
     const skip = r.skipped.length ? ` · ${r.skipped.length} skipped (${esc(r.skipped[0].reason.toLowerCase())}${r.skipped.length > 1 ? ", …" : ""})` : "";
     toast(`${r.added} added to the queue${skip}`);
     $("#dlpreview").innerHTML = ""; $("#dllink").value = ""; dlKindHint();
-    stopPolling(); dlPoll();
+    stopPolling(); dlPoll(true);
   } catch (e) { toast(e.message); }
 }
 
@@ -1192,7 +1229,7 @@ function dlRenderQueue(queue) {
 }
 
 async function dlAct(id, action) {
-  try { await api(`/v1/downloads/${id}/${action}`, { method: "POST" }); stopPolling(); dlPoll(); } catch (e) { toast(e.message); }
+  try { await api(`/v1/downloads/${id}/${action}`, { method: "POST" }); stopPolling(); dlPoll(true); } catch (e) { toast(e.message); }
 }
 
 // --- library ---
@@ -1241,7 +1278,7 @@ function dlRenderLibrary(force) {
 function dlPlay(id) { state.dl.playing = state.dl.playing === id ? null : id; dlRenderLibrary(true); }
 function dlConfirm(id) { state.dl.confirm = id; dlRenderLibrary(true); }
 async function dlDelete(id) {
-  try { await api(`/v1/downloads/${id}/file`, { method: "DELETE" }); state.dl.confirm = null; toast("Deleted. Shorts made from it are kept."); stopPolling(); dlPoll(); }
+  try { await api(`/v1/downloads/${id}/file`, { method: "DELETE" }); state.dl.confirm = null; toast("Deleted. Shorts made from it are kept."); stopPolling(); dlPoll(true); }
   catch (e) { toast(e.message); }
 }
 async function dlEdit(id) {
@@ -1299,7 +1336,7 @@ async function dlSaveSettings() {
   try {
     await api("/v1/downloads/settings", { method: "PUT", body: { folder: $("#dsfolder").value, quality: $("#dsq").value,
       filename: $("#dsname").value, parallel: +$("#dspar").value, save_thumbnails: $("#dsthumb").checked } });
-    toast("Settings saved"); $("#dlsettings").hidden = true; stopPolling(); dlPoll();
+    toast("Settings saved"); $("#dlsettings").hidden = true; stopPolling(); dlPoll(true);
   } catch (e) { toast(e.message); }
 }
 
@@ -1344,9 +1381,9 @@ async function refresh() {
   else if (!state._momentsShown || state._momKey !== key) { state._momKey = key; await renderMoments(an); }
   schedule(busy || (state.tab === "shorts" && state._shortsBusy) ? 1500 : 0);
 }
-function schedule(ms) { stopPolling(); if (ms) state.timer = setTimeout(refresh, ms); }
+function schedule(ms) { stopPolling(); if (ms) { state.timer = pollLater(refresh, EV.up ? Math.max(ms, 5000) : ms); state.timerFn = refresh; } }
 function leaveDownloads() { state.dl = null; if (/^#(downloads|edit\/)/.test(location.hash)) history.replaceState(null, "", location.pathname); }
-function stopPolling() { clearTimeout(state.timer); state.timer = null; }
+function stopPolling() { clearTimeout(state.timer); state.timer = null; state.timerFn = null; }
 function renderTab() { state._momentsShown = false; refresh(); }
 
 function renderPipeline(job) {
@@ -1747,7 +1784,7 @@ async function renderAiMusic() {
           <div class="small muted">Real-sounding, different music for every Short, made on your GPU by ACE-Step 1.5 (MIT licence, fine for monetised videos). One-time download of about 10-12 GB into ${esc(a.folder)}.</div>
           ${st.error ? `<div class="err small">${esc(st.error)}</div>` : ""}</div>
         <button class="primary" onclick="installAiMusic()">${st.error ? "Try again" : "Install AI music"}</button></div>`;
-    if (st.running) setTimeout(renderAiMusic, 2000);
+    if (st.running) pollLater(renderAiMusic, 2000);
   } catch (e) { el.innerHTML = `<div class="err">${esc(e.message)}</div>`; }
 }
 async function installAiMusic() { try { await api("/v1/music/ai/install", { method: "POST" }); renderAiMusic(); } catch (e) { toast(e.message); } }
@@ -2420,7 +2457,15 @@ async function showIntel(tab) {
 async function siLoad() {
   try { SI.data = await api("/v1/research"); } catch (e) { $("#main").innerHTML = `<div class="card">${esc(e.message)}</div>`; return; }
   siRender();
-  if (SI.data.running) { clearTimeout(SI.timer); SI.timer = setTimeout(siLoad, 1500); }
+  if (SI.data.running) { clearTimeout(SI.timer); SI.timer = pollLater(siPoll, 1500); }
+}
+// While a refresh runs only the cheap status is polled; the full overview reloads at the end
+async function siPoll() {
+  if (!SI.data || !location.hash.startsWith("#intel")) return;
+  let st; try { st = await api("/v1/research/status"); } catch { SI.timer = pollLater(siPoll, 4000); return; }
+  if (!st.running) return siLoad();
+  Object.assign(SI.data, st); siRender();
+  clearTimeout(SI.timer); SI.timer = pollLater(siPoll, 1500);
 }
 function siRender() {
   const d = SI.data, last = d.last_run, run = d.running;
@@ -2551,6 +2596,7 @@ async function showLore(tab) {
 }
 async function loreLoad() {
   clearTimeout(LS.timer);
+  if (!location.hash.startsWith("#lore")) return;
   try {
     [LS.ov, LS.lib] = await Promise.all([api("/v1/lore"), api("/v1/lore/library")]);
     if (!LS.ov.games.some(g => g.key === LS.game)) LS.game = LS.ov.games[0]?.key || "";
@@ -2563,7 +2609,7 @@ async function loreLoad() {
   if (!$("#lorebody")) loreShell(); else loreHead();
   loreBody();
   const busy = LS.lib.some(v => ["queued", "indexing"].includes(v.status)) || LS.ideas?.run?.status === "running" || lsBusy();
-  if (busy && location.hash === "#lore") LS.timer = setTimeout(loreLoad, 2500);
+  if (busy && location.hash === "#lore") LS.timer = pollLater(loreLoad, 2500);
 }
 function loreShell() {
   $("#main").innerHTML = `
@@ -2787,6 +2833,7 @@ async function showVoice(tab) {
 }
 async function viLoad() {
   clearTimeout(VI.timer);
+  if (!location.hash.startsWith("#voice")) return;
   try {
     VI.data = await api("/v1/voice/intel");
     await voStatus(true).catch(() => null);
@@ -2798,7 +2845,7 @@ async function viLoad() {
     return;
   }
   viRender();
-  if (VI.game_data?.profile.scan?.status === "running" && location.hash === "#voice") VI.timer = setTimeout(viLoad, 2000);
+  if (VI.game_data?.profile.scan?.status === "running" && location.hash === "#voice") VI.timer = pollLater(viLoad, 2000);
 }
 function viRender() {
   const p = VI.game_data?.profile, st = p?.stats || {}, scan = p?.scan;
@@ -3029,7 +3076,7 @@ async function vbShow() {
         <button onclick="vbStress(this)" ${run?.status === "running" ? "disabled" : ""} title="Looks for flaws in Qwen's two ways of speaking: the same line 5 times, a 10-line voice-over said twice, word accuracy, names and a long line. About an hour of GPU time.">Stress test</button></div>
       <div class="small faint" style="margin-top:6px">Qwen takes several minutes the first time (loading and designing the voices).</div></div>
     ${run ? vbRun(run, B) : `<div class="empty">No benchmark yet.</div>`}`;
-  if (run?.status === "running" && VI.tab === "bench" && location.hash === "#voice") VI.bt = setTimeout(vbShow, 2000);
+  if (run?.status === "running" && VI.tab === "bench" && location.hash === "#voice") VI.bt = pollLater(vbShow, 2000);
 }
 function vbRun(run, B) {
   const label = k => B.engines[k]?.label || k, sum = run.summary || {}, notes = run.notes || {};
@@ -3363,7 +3410,7 @@ async function rvAct(act, id) {
 
 // ---------- Start ----------
 (async () => {
-  loadStatus(); localStorage.removeItem("sphura_theme"); pollJobs(); pbWatch(); rvBadgeLoad();
+  loadStatus(); localStorage.removeItem("sphura_theme"); evConnect(); pollJobs(); pbWatch(); rvBadgeLoad();
   const ps = await loadProjects().catch(() => []);
   if (location.hash.startsWith("#review")) showReview();
   else if (location.hash === "#music") showMusic();

@@ -3,12 +3,15 @@ story ideas that the creator's own footage can show."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import re
 import threading
 import time
 from collections import Counter
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from itertools import combinations
 from pathlib import Path
@@ -16,12 +19,16 @@ from typing import Any
 
 from sphura.domain.errors import NotFoundError, SphuraError
 from sphura.domain.models import Job, JobStatus, JobType, MediaAsset
+from sphura.infrastructure.ai.ollama import BACKGROUND, llm_priority
+from sphura.infrastructure.media.ffmpeg.stills import keyframe_stills
 from sphura.infrastructure.persistence.sqlite.lore import SqliteLoreRepository
+from sphura.infrastructure.queue.local_queue import LLM_LANE, LORE_LANE
 from sphura.infrastructure.research.wiki import WikiClient, WikiError
 from sphura.pipeline import lore as L
 from sphura.pipeline.manifest import StageManifest
 from sphura.pipeline.research import appeal
 from sphura.pipeline.stages import ExtractAudioStage, TranscribeStage
+from sphura.pipeline.timeline import SignalTimeline
 from sphura.pipeline.tracks import choose_voice_track
 from sphura.ports.ai import ImageInput, LLMProvider, LLMRequest
 from sphura.ports.queue import JobContext, JobQueue
@@ -148,31 +155,64 @@ class LoreIndexHandler:
         assert asset.media_info is not None and self._llm is not None
         fp, ver = asset.fingerprint, L.INDEX_VERSION
         times = L.frame_times(asset.media_info.duration_s)
-        done = self._repo.frames(asset.id, fp, ver)
-        todo = [t for t in times if round(t, 2) not in done]
+        skip = L.skip_still_frames()
+        # Flag on: frames showing the same scene as the last one looked at copy its tags
+        # (signals.npz tells which); flag off, copies from an earlier run are redone
+        look, follow = L.sample_plan(times, self._signals(asset)) if skip else (times, {})
+        done = {t for t, f in self._repo.frames(asset.id, fp, ver).items()
+                if skip or not f.get("copied")}  # fmt: skip
+        todo = [t for t in look if round(t, 2) not in done]
         progress = self._progress(ctx, "frames")
         failed = 0
-        for i in range(0, len(todo), L.FRAMES_PER_CALL):
-            batch = todo[i : i + L.FRAMES_PER_CALL]
-            progress(
-                (len(times) - len(todo) + i) / max(1, len(times)),
-                f"Looking at {L._mmss(batch[0])} of {L._mmss(times[-1])}",
-            )
-            tags = self._tag(asset, game, batch, segs)
-            failed += all(f.get("missing") for f in tags.values())
-            self._repo.add_frames(asset.id, fp, ver, tags)
-            if failed >= 5 and failed * L.FRAMES_PER_CALL > len(todo) // 2:
-                raise SphuraError("The AI couldn't read most frames. Is Ollama running?")
-        return self._repo.frames(asset.id, fp, ver)
+        batches = [todo[i : i + L.FRAMES_PER_CALL] for i in range(0, len(todo), L.FRAMES_PER_CALL)]
+        with ThreadPoolExecutor(max_workers=1) as pool:  # next stills while the AI works
+            nxt = pool.submit(self._stills, asset, batches[0], skip) if batches else None
+            for i, batch in enumerate(batches):
+                progress(
+                    (len(look) - len(todo) + i * L.FRAMES_PER_CALL) / max(1, len(look)),
+                    f"Looking at {L._mmss(batch[0])} of {L._mmss(times[-1])}",
+                )
+                assert nxt is not None
+                jpegs = nxt.result()
+                if i + 1 < len(batches):
+                    nxt = pool.submit(self._stills, asset, batches[i + 1], skip)
+                tags = self._tag(game, batch, segs, jpegs, ctx.check_cancelled)
+                failed += all(f.get("missing") for f in tags.values())
+                self._repo.add_frames(asset.id, fp, ver, tags)
+                if failed >= 5 and failed * L.FRAMES_PER_CALL > len(todo) // 2:
+                    raise SphuraError("The AI couldn't read most frames. Is Ollama running?")
+        have = self._repo.frames(asset.id, fp, ver)
+        copies = {t: {**have[round(src, 2)], "copied": True} for t, src in follow.items()
+                  if round(t, 2) not in have and round(src, 2) in have}  # fmt: skip
+        if copies:
+            self._repo.add_frames(asset.id, fp, ver, copies)
+            have = self._repo.frames(asset.id, fp, ver)
+        return have
 
-    def _tag(
-        self, asset: MediaAsset, game: str | None, batch: list[float], segs: list[dict[str, Any]]
-    ) -> dict[float, dict[str, Any]]:
-        assert self._llm is not None
+    def _signals(self, asset: MediaAsset) -> SignalTimeline | None:
+        path = self._storage.artifact_path(asset.project_id, "analysis", "signals.npz")
         try:
-            jpegs = self._sample(asset.source_uri, batch, L.FRAME_WIDTH)
+            return SignalTimeline.load(path) if path.is_file() else None
+        except Exception as e:  # unreadable signals: look at every frame as before
+            log.info("lore: no usable signals for %s: %s", asset.id, e)
+            return None
+
+    def _stills(self, asset: MediaAsset, batch: list[float], keyframes: bool) -> list[bytes] | None:
+        try:
+            # Keyframe stills land a GOP early (often 1-4 s): cheaper seeks, other frames
+            with keyframe_stills() if keyframes else contextlib.nullcontext():
+                return list(self._sample(asset.source_uri, batch, L.FRAME_WIDTH))
         except Exception as e:
             log.warning("lore: couldn't grab frames at %s: %s", batch[0], e)
+            return None
+
+    def _tag(
+        self, game: str | None, batch: list[float], segs: list[dict[str, Any]],
+        jpegs: list[bytes] | None, poll: Callable[[], None],
+    ) -> dict[float, dict[str, Any]]:  # fmt: skip
+        assert self._llm is not None
+        local = self._llm.info.runs_locally
+        if jpegs is None:
             return L.parse_frames({}, batch)
         lines = [
             f'{L._mmss(s["start"])} "{s["text"].strip()}"'
@@ -184,12 +224,17 @@ class LoreIndexHandler:
             ImageInput(t, j, f"Frame {k + 1} at {L._mmss(t)}")
             for k, (t, j) in enumerate(zip(batch, jpegs, strict=False))
         ]
-        for attempt in range(2):
-            try:
-                resp = self._llm.complete(LLMRequest(req[0], req[1], images, L.FRAME_SCHEMA, 1200))
-                return L.parse_frames(_json(resp.text), batch)
-            except Exception as e:  # one retry, then the frames are marked unread
-                log.warning("lore: frame tagging failed (try %d): %s", attempt + 1, e)
+        # Per batch, so a highlight analysis gets the local model at the next one
+        lane = LLM_LANE.hold(LORE_LANE, poll) if local else contextlib.nullcontext()
+        with lane, llm_priority(BACKGROUND):
+            for attempt in range(2):
+                try:
+                    resp = self._llm.complete(
+                        LLMRequest(req[0], req[1], images, L.FRAME_SCHEMA, 1200)
+                    )
+                    return L.parse_frames(_json(resp.text), batch)
+                except Exception as e:  # one retry, then the frames are marked unread
+                    log.warning("lore: frame tagging failed (try %d): %s", attempt + 1, e)
         return L.parse_frames({}, batch)
 
     def _moments(self, project_id: str) -> list[dict[str, Any]]:

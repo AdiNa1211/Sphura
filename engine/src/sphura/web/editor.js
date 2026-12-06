@@ -570,7 +570,7 @@ function edTick() {
   if (ed.live) { const a = ed.st.seg_audio[ed.liveSeg || 0]; v.volume = !a || a.mute ? (a ? 0 : 1) : Math.min(1, 10 ** (a.gain_db / 20)); }
   const t = edNow(), src = v.currentTime || 0;
   if (ed.loop && !ed.orig && !v.paused && t >= ed.loop[1] - 0.03) edGoto(ed.loop[0]);
-  const tl = $("#edtime"); if (tl) tl.innerHTML = ed.orig ? esc(edSrcLabel(src)) : `${edTC(t)} <span class="tot">/ ${edTC(edTotal())}</span>`;
+  edTimeText(ed.orig ? edSrcLabel(src) : edTC(t), ed.orig ? "" : `/ ${edTC(edTotal())}`);
   const sp = $("#edsplitwrap button"); if (sp) sp.disabled = !edSplitOk();
   const x = ed.orig ? src * ed.spps : t * ed.pps, ph = $("#edph"); if (ph) ph.style.transform = `translateX(${x}px)`;
   const box = $("#edtl");
@@ -579,6 +579,28 @@ function edTick() {
   }
   edDrawText(t);
   if (!v.paused) requestAnimationFrame(edTick);
+}
+
+function edTimeText(cur, tot) {
+  // Runs every frame while playing: update text nodes, never rebuild the markup
+  const tl = $("#edtime"); if (!tl) return;
+  if (!tl._cur || tl._cur.parentNode !== tl) { tl.innerHTML = `<span></span> <span class="tot"></span>`; [tl._cur, tl._tot] = tl.children; }
+  if (tl._cur.textContent !== cur) tl._cur.textContent = cur;
+  if (tl._tot.textContent !== tot) tl._tot.textContent = tot;
+}
+function edFrameW() {
+  // #edframe's width, cached: reading clientWidth every frame forces a layout
+  const fr = $("#edframe"); if (!fr) return 1;
+  if (ed.frEl !== fr) {
+    ed.frEl = fr; ed.frW = fr.clientWidth;
+    ed.frRO?.disconnect();
+    const ro = new ResizeObserver(es => {
+      if (!ed || ed.frEl !== fr) return ro.disconnect(); // editor closed or re-rendered
+      ed.frW = es[0].contentRect.width; edDrawText(edNow());
+    });
+    ed.frRO = ro; ro.observe(fr);
+  }
+  return ed.frW || 1;
 }
 
 // ---------- Text on the preview ----------
@@ -593,9 +615,11 @@ function edStyleBox(o) {
 }
 function edDrawText(t) {
   const box = $("#edtext"); if (!box) return;
-  if (ed.orig) { box.innerHTML = ""; return; }
-  const scale = $("#edframe").clientWidth / ed.st.out_w;
-  box.innerHTML = ed.st.overlays.map((o, i) => {
+  if (ed.orig) { if (box._html !== "") { box.innerHTML = ""; box._html = ""; } return; }
+  const scale = edFrameW() / ed.st.out_w;
+  // The markup only changes when the visible set (or its style) changes: build the string,
+  // and touch the DOM only when it differs from what is shown
+  const html = ed.st.overlays.map((o, i) => {
     if (t < o.start_s || t > o.end_s) return "";
     const { size, y } = edStyleBox(o);
     const upper = o.style === "hook" || o.style === "caps";
@@ -606,10 +630,13 @@ function edDrawText(t) {
   }).join("");
   const cs = ed.st.caption_style, land = ed.st.out_w > ed.st.out_h;
   const base = Math.min(ed.st.out_w, ed.st.out_h) * 0.085 * scale * ({ bold: 1.12, boxed: 0.95, minimal: 0.85 }[cs] || 1);
-  box.insertAdjacentHTML("beforeend", ed.st.captions.map((c, i) => t < c.start || t > c.end ? "" :
+  const caps = (ed.st.captions.map((c, i) => t < c.start || t > c.end ? "" :
     `<div class="edcap cs-${cs} ${edIsSel("cap", i) ? "on" : ""}" style="top:${land ? 86 : 75.5}%;font-size:${base * 0.64}px">${c.speaker && cs !== "minimal" ? `<b>${esc(c.speaker)}</b>` : ""}${esc(c.text)}</div>`).join("")
     + ed.st.narration.map((n, k) => t < n.start || t > n.end ? "" :
     `<div class="edcap cs-${cs} nar ${edIsSel("nar", k) ? "on" : ""}" style="top:${land ? 86 : 62}%;font-size:${base * 0.7}px">${esc(n.text)}</div>`).join(""));
+  if (box._html === html + caps) return;
+  box._html = html + caps;
+  box.innerHTML = html + caps;
   box.querySelectorAll(".edov").forEach(el => {
     const i = +el.dataset.i;
     el.onpointerdown = ev => ev.target.classList.contains("edsz") ? edDragSize(ev, i) : edDragY(ev, i);
@@ -1098,7 +1125,7 @@ function edSnapToggle() { ed.snap = !ed.snap; localStorage.setItem("sphura_snap"
 function edSeekTo(clientX, e) {
   if (ed.orig) {
     const t = edSrcAt(clientX); $("#edvid").currentTime = t;
-    $("#edph").style.transform = `translateX(${t * ed.spps}px)`; $("#edtime") && ($("#edtime").textContent = edSrcLabel(t));
+    $("#edph").style.transform = `translateX(${t * ed.spps}px)`; edTimeText(edSrcLabel(t), "");
     return;
   }
   const r = $("#edtl .edinner").getBoundingClientRect(), total = edTotal();
@@ -1107,7 +1134,7 @@ function edSeekTo(clientX, e) {
   edGoto(t);
   // Move the playhead and text right away; the video frame follows when it has seeked
   $("#edph").style.transform = `translateX(${t * ed.pps}px)`;
-  $("#edtime") && ($("#edtime").textContent = `${t.toFixed(1)} s / ${total.toFixed(1)} s`);
+  edTimeText(`${t.toFixed(1)} s / ${total.toFixed(1)} s`, "");
   const sp = $("#edsplitwrap button"); if (sp) sp.disabled = !edSplitOk();
   edDrawText(t); edFab();
 }

@@ -6,17 +6,20 @@ Swiss-style rounds; each moment's average placing becomes its comparison score.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
 import random
 import threading
 from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from sphura.domain.models import HighlightCandidate, MediaAsset
+from sphura.infrastructure.ai.ollama import URGENT, llm_priority
 from sphura.pipeline.manifest import stage_key
 from sphura.ports.ai import ImageInput, LLMProvider, LLMRequest
 from sphura.ports.media import FrameSampler
@@ -86,7 +89,12 @@ class CompareStage:
         self._sampler = sampler
         self._storage = storage
         self._lock = threading.Lock()
-        self._frames: dict[str, list[bytes]] = {}
+        self._frames_lock = threading.Lock()
+        self._frames: dict[str, Future[list[bytes]]] = {}
+
+    @property
+    def runs_locally(self) -> bool:
+        return self._llm is not None and self._llm.info.runs_locally
 
     def run(
         self, asset: MediaAsset, candidates: list[HighlightCandidate], progress: StageProgress
@@ -108,37 +116,47 @@ class CompareStage:
         groups_per_round = max(1, round(len(pool) / GROUP_SIZE))
         total_calls = groups_per_round * ROUNDS
         done = 0
-        for rnd in range(ROUNDS):
-            if rnd == 0:
-                order = sorted(pool, key=lambda c: c.range.start_s)
-                rng.shuffle(order)
-            else:
-                # Swiss: group moments with similar standing so the top gets contested
-                order = sorted(pool, key=lambda c: -_mean(points[c.id]))
-            for group in _chunks(order, GROUP_SIZE):
-                done += 1
-                progress(done / total_calls, f"comparing round {rnd + 1}/{ROUNDS}")
-                key = self._key(asset, llm.info.name, group)
-                ranking = cache.get(key)
-                if ranking is not None:
-                    report.cached += 1
+        # One thread grabs the next group's stills while the model ranks this one
+        with ThreadPoolExecutor(1, thread_name_prefix="sphura-compare-frames") as ahead:
+            for rnd in range(ROUNDS):
+                if rnd == 0:
+                    order = sorted(pool, key=lambda c: c.range.start_s)
+                    rng.shuffle(order)
                 else:
-                    try:
-                        ranking, tin, tout = self._compare(asset, group, llm)
-                    except Exception as e:  # a failed group just contributes no points
-                        log.warning("comparison failed: %s", e)
-                        report.failed += 1
-                        continue
-                    report.calls += 1
-                    report.input_tokens += tin
-                    report.output_tokens += tout
-                    self._append_cache(cache_path, key, ranking)
-                n = len(group)
-                for pos, idx in enumerate(ranking):
-                    points[group[idx].id].append((n - 1 - pos) / (n - 1))
-                    for lower in ranking[pos + 1 :]:
-                        pair = (group[idx].id, group[lower].id)
-                        wins[pair] = wins.get(pair, 0) + 1
+                    # Swiss: group moments with similar standing so the top gets contested
+                    order = sorted(pool, key=lambda c: -_mean(points[c.id]))
+                groups = _chunks(order, GROUP_SIZE)
+                keys = [self._key(asset, llm.info.name, g) for g in groups]
+                for gi, (group, key) in enumerate(zip(groups, keys, strict=True)):
+                    done += 1
+                    progress(done / total_calls, f"comparing round {rnd + 1}/{ROUNDS}")
+                    ranking = cache.get(key)
+                    if ranking is not None:
+                        report.cached += 1
+                    else:
+                        later = range(gi + 1, len(groups))
+                        nxt = next((groups[j] for j in later if keys[j] not in cache), None)
+
+                        def warm(g: list[HighlightCandidate] | None = nxt) -> None:
+                            if g is not None:
+                                ahead.submit(self._warm, asset, g)
+
+                        try:
+                            ranking, tin, tout = self._compare(asset, group, llm, warm)
+                        except Exception as e:  # a failed group just contributes no points
+                            log.warning("comparison failed: %s", e)
+                            report.failed += 1
+                            continue
+                        report.calls += 1
+                        report.input_tokens += tin
+                        report.output_tokens += tout
+                        self._append_cache(cache_path, key, ranking)
+                    n = len(group)
+                    for pos, idx in enumerate(ranking):
+                        points[group[idx].id].append((n - 1 - pos) / (n - 1))
+                        for lower in ranking[pos + 1 :]:
+                            pair = (group[idx].id, group[lower].id)
+                            wins[pair] = wins.get(pair, 0) + 1
 
         strength = bradley_terry([c.id for c in pool], wins)
         for c in pool:
@@ -147,7 +165,11 @@ class CompareStage:
         return report
 
     def _compare(
-        self, asset: MediaAsset, group: list[HighlightCandidate], llm: LLMProvider
+        self,
+        asset: MediaAsset,
+        group: list[HighlightCandidate],
+        llm: LLMProvider,
+        before_llm: Callable[[], None] = lambda: None,
     ) -> tuple[list[int], int, int]:
         images: list[ImageInput] = []
         lines = []
@@ -168,15 +190,17 @@ class CompareStage:
             "\n".join(lines)
             + f"\n\nRank moments {letters} from best to worst as standalone shorts."
         )
-        resp = llm.complete(
-            LLMRequest(
-                system=SYSTEM,
-                prompt=prompt,
-                images=images,
-                json_schema=schema(len(group)),
-                max_tokens=300,
+        before_llm()
+        with llm_priority(URGENT):  # part of a highlight analysis: ahead of Lore indexing
+            resp = llm.complete(
+                LLMRequest(
+                    system=SYSTEM,
+                    prompt=prompt,
+                    images=images,
+                    json_schema=schema(len(group)),
+                    max_tokens=300,
+                )
             )
-        )
         d = json.loads(resp.text)
         order = [str(x).strip().upper()[:1] for x in d.get("ranking", [])]
         expected = set(_LETTERS[: len(group)])
@@ -186,12 +210,31 @@ class CompareStage:
 
     def _moment_frames(self, asset: MediaAsset, c: HighlightCandidate) -> list[bytes]:
         # Build-up, peak, payoff: enough to tell moments apart at a glance
-        if c.id not in self._frames:
+        with self._frames_lock:
+            fut = self._frames.get(c.id)
+            mine = fut is None
+            if fut is None:
+                fut = self._frames[c.id] = Future()
+        if not mine:
+            try:
+                return fut.result()
+            except Exception:  # the read-ahead failed: try once more here, as before
+                return self._moment_frames(asset, c)
+        try:
             r = c.clip_range
             peak = min(max(c.peak_s, r.start_s), r.end_s)
             times = [r.start_s + (peak - r.start_s) * 0.5, peak, peak + (r.end_s - peak) * 0.6]
-            self._frames[c.id] = self._sampler.sample(asset.source_uri, times, FRAME_WIDTH)
-        return self._frames[c.id]
+            fut.set_result(self._sampler.sample(asset.source_uri, times, FRAME_WIDTH))
+        except Exception as e:
+            with self._frames_lock:
+                self._frames.pop(c.id, None)  # not kept: a later round samples again
+            fut.set_exception(e)
+        return fut.result()
+
+    def _warm(self, asset: MediaAsset, group: list[HighlightCandidate]) -> None:
+        for c in group:
+            with contextlib.suppress(Exception):
+                self._moment_frames(asset, c)
 
     @staticmethod
     def _key(asset: MediaAsset, provider: str, group: list[HighlightCandidate]) -> str:

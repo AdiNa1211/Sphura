@@ -10,6 +10,7 @@ If the action is spread across the whole frame, the clip is shown whole ("fit").
 from __future__ import annotations
 
 import itertools
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 import numpy as np
@@ -63,25 +64,15 @@ def plan_reframe(
     if win >= 0.999:
         return ReframePlan([CropKeyframe(0.0, 0.5, 0.5)], "crop", 1.0)
 
-    profiles: list[npt.NDArray[np.float32]] = []
-    for seg in clip.render_segments():
-        prev: npt.NDArray[np.float32] | None = None
-        for batch in decoder.iter_proxy_frames(
-            source_uri, seg.start_s, seg.duration_s, ANALYSIS_FPS, ANALYSIS_W, ANALYSIS_H, 16
-        ):
-            frames = np.frombuffer(batch.rgb, np.uint8).reshape(-1, ANALYSIS_H, ANALYSIS_W, 3)
-            for fr in frames:
-                gray = fr.astype(np.float32).mean(axis=2)
-                # A segment's first frame has no motion yet: an empty profile (no preference)
-                profiles.append(
-                    np.zeros(BINS, np.float32) if prev is None else motion_profile(gray - prev)
-                )
-                prev = gray
-    if not profiles:
+    # Person detection decodes its own frames: run it alongside the motion pass
+    with ThreadPoolExecutor(1, thread_name_prefix="reframe-people") as pool:
+        seen = pool.submit(_detect_people, clip, source_uri, decoder, people, display_aspect, win)
+        prof = _motion(clip, source_uri, decoder)
+        detected = seen.result()
+    if prof is None:
         return ReframePlan([CropKeyframe(0.0, 0.5, 0.5)], "crop", 1.0)
 
-    prof = np.stack(profiles)
-    found = _people_profiles(clip, source_uri, decoder, people, display_aspect, len(prof), win)
+    found = None if detected is None else _people_on_clock(*detected, len(prof))
     if found is not None:
         crowd, groups = found
         gain, coverage = _people_gain(prof, crowd, win)
@@ -99,17 +90,35 @@ def plan_reframe(
     return ReframePlan(keyframes, layout, coverage, jitter)
 
 
-def _people_profiles(
+def _motion(clip: Clip, uri: str, decoder: MediaDecoder) -> npt.NDArray[np.float32] | None:
+    """(n, BINS) motion profile at ANALYSIS_FPS over the clip; None: no frames."""
+    profiles: list[npt.NDArray[np.float32]] = []
+    for seg in clip.render_segments():
+        prev: npt.NDArray[np.float32] | None = None
+        for batch in decoder.iter_proxy_frames(
+            uri, seg.start_s, seg.duration_s, ANALYSIS_FPS, ANALYSIS_W, ANALYSIS_H, 16
+        ):
+            frames = np.frombuffer(batch.rgb, np.uint8).reshape(-1, ANALYSIS_H, ANALYSIS_W, 3)
+            for fr in frames:
+                gray = fr.astype(np.float32).mean(axis=2)
+                # A segment's first frame has no motion yet: an empty profile (no preference)
+                profiles.append(
+                    np.zeros(BINS, np.float32) if prev is None else motion_profile(gray - prev)
+                )
+                prev = gray
+    return np.stack(profiles) if profiles else None
+
+
+def _detect_people(
     clip: Clip,
     uri: str,
     decoder: MediaDecoder,
     people: PeopleDetector | None,
     display_aspect: float,
-    n: int,
     win: float,
-) -> tuple[npt.NDArray[np.float32], list[bool]] | None:
-    """(n, BINS) column weight of people on the motion samples' clock, plus per detection
-    whether it was a group that can't share one window. None: no detector, or nobody."""
+) -> tuple[list[tuple[float, npt.NDArray[np.float32]]], list[bool]] | None:
+    """Per sampled frame (clip time, people columns), plus per detection whether it was a
+    group that can't share one window. None: no detector, or nobody."""
     if people is None:
         return None
     pad = (1 - min(1.0, display_aspect / (PEOPLE_W / PEOPLE_H))) / 2  # pillarbox, if any
@@ -131,6 +140,13 @@ def _people_profiles(
         offset += seg.duration_s
     if not any(c.any() for _, c in found):
         return None
+    return found, groups
+
+
+def _people_on_clock(
+    found: list[tuple[float, npt.NDArray[np.float32]]], groups: list[bool], n: int
+) -> tuple[npt.NDArray[np.float32], list[bool]]:
+    """(n, BINS) column weight of people on the motion samples' clock, plus the groups."""
     times = np.array([t for t, _ in found])
     cols = np.stack([c for _, c in found])
     out = np.zeros((n, BINS), np.float32)

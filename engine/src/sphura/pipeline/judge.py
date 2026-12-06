@@ -463,9 +463,7 @@ def parse_judgement(text: str, w: CandidateWindow, provider: str) -> AIJudgement
         # The model's tight edges can hide the payoff or start mid-sentence: repair
         # them here so HighlightCandidate.clip_range can never omit the moment.
         s0, s1 = _snap_sentences(w.start_s + a, w.start_s + b, w.transcript)
-        refined = bound_refined(
-            TimeRange(s0, s1), TimeRange(w.start_s, w.end_s), payoff_s, hook_s
-        )
+        refined = bound_refined(TimeRange(s0, s1), TimeRange(w.start_s, w.end_s), payoff_s, hook_s)
     dialogue = tuple(
         (str(x.get("speaker", "")).strip(), str(x.get("text", "")).strip())
         for x in d.get("on_screen_dialogue") or []

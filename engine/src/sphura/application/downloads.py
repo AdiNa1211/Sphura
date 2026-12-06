@@ -457,7 +457,9 @@ class DownloadManager:
 
     def items(self) -> list[dict[str, Any]]:
         out = []
-        for d in self._repo.all():
+        rows = self._repo.all()
+        act = self._repo.activity(sorted({d.project_id for d in rows if d.project_id}))
+        for d in rows:
             item = d.to_dict()
             with self._lock:
                 live = self._live.get(d.id)
@@ -467,8 +469,9 @@ class DownloadManager:
                     )
             if d.status == "completed":
                 item["file_exists"] = bool(d.file_path and Path(d.file_path).is_file())
-                item["editing"] = self.editing_status(d)
-                item["work"] = self.work_progress(d)
+                a = act.get(d.project_id or "")
+                item["editing"] = _editing(a) if a else "not_edited"
+                item["work"] = _work(a) if a else None
             out.append(item)
         return out
 
@@ -728,3 +731,31 @@ def link_kind(url: str) -> tuple[str, str | None, str]:
     if m:  # a channel: a bare link lists its tabs, so read its videos
         return "playlist", None, url if m.group(2) else f"{u.scheme}://{u.netloc}{path}/videos"
     return "video", offer, url
+
+
+_LIVE = (JobStatus.QUEUED.value, JobStatus.RUNNING.value)
+
+
+def _editing(a: dict[str, Any]) -> str:
+    """Same answer as DownloadManager.editing_status, from the batched rows."""
+    if a["shorts"]:
+        return "shorts"
+    ana = [j for j in a["jobs"] if j["type"] == JobType.ANALYZE.value]
+    if not ana:
+        return "not_edited"
+    latest = max(ana, key=lambda j: j["created_at"])
+    if latest["status"] in _LIVE:
+        return "analysing"
+    return "analysed" if latest["status"] == JobStatus.SUCCEEDED.value else "analysis_failed"
+
+
+def _work(a: dict[str, Any]) -> dict[str, Any] | None:
+    live = [j for j in a["jobs"] if j["status"] in _LIVE]
+    ana = [j for j in live if j["type"] == JobType.ANALYZE.value]
+    if ana:
+        return {"kind": "analysing", "progress": round(ana[0]["progress"], 3)}
+    ren = [j for j in live if j["type"] == JobType.RENDER.value]
+    if ren:
+        p = sum(j["progress"] for j in ren) / len(ren)
+        return {"kind": "rendering", "count": len(ren), "progress": round(p, 3)}
+    return None

@@ -15,14 +15,22 @@ import wave
 from dataclasses import dataclass
 from functools import cache, lru_cache
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import numpy.typing as npt
 
-try:  # optional: vectorised filtering (faster-whisper's deps usually bring scipy along)
-    from scipy.signal import lfilter as _lfilter  # type: ignore[import-untyped]
-except ImportError:  # pragma: no cover
-    _lfilter = None
+
+@cache
+def _scipy_lfilter() -> Any:
+    """scipy.signal takes ~0.45 s to import: loaded on first use, not at app start.
+    Optional (faster-whisper's deps usually bring scipy along)."""
+    try:
+        from scipy.signal import lfilter  # type: ignore[import-untyped]
+    except ImportError:  # pragma: no cover
+        return None
+    return lfilter
+
 
 RATE = 44100
 F = npt.NDArray[np.float64]
@@ -257,8 +265,9 @@ def _t(dur: float) -> F:
 def _lowpass(x: F, cutoff: float | F) -> F:
     """One-pole low-pass; cutoff may vary per sample (for sweeps)."""
     a = 1 - np.exp(-2 * np.pi * np.asarray(cutoff, dtype=np.float64) / RATE)
-    if a.ndim == 0 and _lfilter is not None:
-        return np.asarray(_lfilter([float(a)], [1, float(a) - 1], x), dtype=np.float64)
+    lf = _scipy_lfilter() if a.ndim == 0 else None
+    if lf is not None:
+        return np.asarray(lf([float(a)], [1, float(a) - 1], x), dtype=np.float64)
     coef = np.broadcast_to(a, x.shape)
     y = np.empty_like(x)
     acc = 0.0

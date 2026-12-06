@@ -5,11 +5,13 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import re
 import subprocess
 import sys
 import threading
+import time
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from html import escape as html_escape
@@ -33,6 +35,7 @@ from sphura.domain.models import (
     Workflow,
 )
 from sphura.infrastructure.ai.ollama import OllamaProvider
+from sphura.infrastructure.media.ffmpeg.strip import strip_frames
 from sphura.pipeline.styles import STYLES
 
 log = logging.getLogger(__name__)
@@ -223,6 +226,18 @@ class PublishSource(BaseModel):
     source_id: str
 
 
+def _web_file(name: str, media_type: str, request: Request) -> Response:
+    """UI files are read from disk per request, so an update needs no restart. The ETag
+    (mtime + size) lets the browser revalidate with a tiny 304 instead of the full file."""
+    path = WEB / name
+    st = path.stat()
+    tag = f'W/"{st.st_mtime_ns:x}-{st.st_size:x}"'
+    headers = {"Cache-Control": "no-cache", "ETag": tag}
+    if request.headers.get("if-none-match") == tag:
+        return Response(status_code=304, headers=headers)
+    return Response(path.read_bytes(), media_type=media_type, headers=headers)
+
+
 def _page(title: str, text: str) -> str:
     return (
         '<!doctype html><meta charset=utf-8><title>SPHURA</title><body style="font:15px '
@@ -298,7 +313,7 @@ def _review_context(
 def _review_out(
     engine: LocalEngine,
     item: ReviewItem,
-    publishes: dict[str, dict],
+    publishes: dict[str, dict[str, Any]],
     clips: dict[str, tuple[Any, str | None]] | None = None,
     projects: dict[str, str] | None = None,
 ) -> dict[str, Any]:
@@ -308,7 +323,7 @@ def _review_out(
         clip, path = clips.get(item.clip_id or "", (None, None))
     output = item.export_path or path
     exists = bool(output and Path(output).is_file())
-    fresh = final_fresh(clip, Path(output)) if clip is not None and exists else None
+    fresh = final_fresh(clip, Path(output)) if clip is not None and output and exists else None
     record = publishes.get(item.clip_id or "")
     return {
         "id": item.id,
@@ -357,7 +372,7 @@ def _review_out(
 
 
 def _workflow_out(
-    engine: LocalEngine, run: Workflow, publishes: dict[str, dict]
+    engine: LocalEngine, run: Workflow, publishes: dict[str, dict[str, Any]]
 ) -> dict[str, Any]:
     items = [
         item
@@ -393,24 +408,20 @@ def build_router(dependencies: list[Any]) -> APIRouter:
     music_lock = threading.Lock()
 
     @r.get("/", include_in_schema=False)
-    def index() -> HTMLResponse:
-        return HTMLResponse((WEB / "index.html").read_text(encoding="utf-8"))
+    def index(request: Request) -> Response:
+        return _web_file("index.html", "text/html; charset=utf-8", request)
 
     @r.get("/editor.js", include_in_schema=False)
-    def editor_js() -> Response:
-        # Read per request like index.html, so a UI update needs no restart
-        js = (WEB / "editor.js").read_text(encoding="utf-8")
-        return Response(js, media_type="text/javascript", headers={"Cache-Control": "no-cache"})
+    def editor_js(request: Request) -> Response:
+        return _web_file("editor.js", "text/javascript", request)
 
     @r.get("/storage.js", include_in_schema=False)
-    def storage_js() -> Response:
-        js = (WEB / "storage.js").read_text(encoding="utf-8")
-        return Response(js, media_type="text/javascript", headers={"Cache-Control": "no-cache"})
+    def storage_js(request: Request) -> Response:
+        return _web_file("storage.js", "text/javascript", request)
 
     @r.get("/lore_script.js", include_in_schema=False)
-    def lore_script_js() -> Response:
-        js = (WEB / "lore_script.js").read_text(encoding="utf-8")
-        return Response(js, media_type="text/javascript", headers={"Cache-Control": "no-cache"})
+    def lore_script_js(request: Request) -> Response:
+        return _web_file("lore_script.js", "text/javascript", request)
 
     @r.get("/v1/storage", dependencies=dependencies)
     def storage_status(engine: Engine) -> dict[str, Any]:
@@ -961,9 +972,7 @@ def build_router(dependencies: list[Any]) -> APIRouter:
         if status:
             try:
                 statuses = {
-                    ReviewStatus(value.strip())
-                    for value in status.split(",")
-                    if value.strip()
+                    ReviewStatus(value.strip()) for value in status.split(",") if value.strip()
                 }
             except ValueError as exc:
                 raise HTTPException(400, f"unknown review status: {exc}") from exc
@@ -1097,8 +1106,9 @@ def build_router(dependencies: list[Any]) -> APIRouter:
     @r.get("/v1/downloads/{download_id}/thumb.jpg", dependencies=dependencies)
     def download_thumb(download_id: str, engine: Engine) -> Response:
         path, url = engine.downloads.thumbnail(download_id)
-        if path:
-            return FileResponse(path, media_type="image/jpeg")
+        if path:  # a video's thumbnail never changes once saved
+            return FileResponse(path, media_type="image/jpeg",
+                                headers={"Cache-Control": "max-age=86400"})  # fmt: skip
         if url.startswith("https://"):
             return RedirectResponse(url)
         raise HTTPException(404, "no thumbnail")
@@ -1277,9 +1287,11 @@ def build_router(dependencies: list[Any]) -> APIRouter:
         since = datetime.now(UTC) - timedelta(minutes=2)
         names: dict[str, str] = {}
         out = []
-        for j in engine.queries.recent_jobs(since):
-            if j.payload.get("draft"):
-                continue  # editor previews show in the editor itself
+        jobs = [j for j in engine.queries.recent_jobs(since) if not j.payload.get("draft")]
+        titles = engine.queries.clip_titles(
+            sorted({str(j.payload["clip_id"]) for j in jobs if j.payload.get("clip_id")})
+        )
+        for j in jobs:  # editor previews (drafts) show in the editor itself
             if j.project_id not in names:
                 try:
                     names[j.project_id] = engine.queries.project(j.project_id).name
@@ -1290,7 +1302,7 @@ def build_router(dependencies: list[Any]) -> APIRouter:
                 "id": j.id, "type": j.type, "status": j.status, "stage": j.stage,
                 "progress": round(j.progress, 3), "error": j.error,
                 "project_id": j.project_id, "project": names[j.project_id],
-                "clip_id": cid, "title": engine.clips.title(cid) if cid else None,
+                "clip_id": cid, "title": titles.get(cid) if cid else None,
                 "export_dir": j.payload.get("export_dir"),
             })  # fmt: skip
         return out
@@ -1302,10 +1314,61 @@ def build_router(dependencies: list[Any]) -> APIRouter:
             raise HTTPException(404, "no preview yet")
         return FileResponse(path, media_type="video/mp4", headers={"Cache-Control": "no-store"})
 
+    strip_locks: dict[str, threading.Lock] = {}
+    strip_guard = threading.Lock()
+    # clip -> when its parts' tiles were last made; a miss a minute later (new parts) re-runs
+    strip_done: dict[str, float] = {}
+
+    def warm_strip(engine: LocalEngine, clip_id: str, uri: str) -> None:
+        """Every filmstrip tile around the Short's parts in one ffmpeg pass per part (±20 s
+        for trimming), instead of one process per tile. Later tiles hit the cache."""
+        with strip_guard:
+            lock = strip_locks.setdefault(clip_id, threading.Lock())
+        if not lock.acquire(timeout=30):
+            return  # another request is making them; fall back to a single tile
+        try:
+            if time.monotonic() - strip_done.get(clip_id, -1e9) < 60:
+                return
+            clip = engine.queries.clip(clip_id)
+            asset = next((a for a in engine.queries.assets(clip.project_id)
+                          if a.id == clip.asset_id), None)  # fmt: skip
+            dur = asset.media_info.duration_s if asset and asset.media_info else 0.0
+            spans: list[list[float]] = []
+            for seg in sorted(clip.segments, key=lambda s: s.start_s):
+                a, b = max(0.0, seg.start_s - 20), min(dur or seg.end_s + 20, seg.end_s + 20)
+                if spans and a <= spans[-1][1]:
+                    spans[-1][1] = max(spans[-1][1], b)
+                else:
+                    spans.append([a, b])
+            folder = engine.clips.frame_slot(clip_id, 0.0)[0].parent  # strip_<half>.jpg
+            folder.mkdir(parents=True, exist_ok=True)
+            for a, b in spans:
+                halves = range(math.floor(a * 2), math.ceil(b * 2))
+                if all((folder / f"strip_{k}.jpg").is_file() for k in halves):
+                    continue
+                for at, jpg in strip_frames(engine.toolchain.ffmpeg, uri, a, b):
+                    p = folder / f"strip_{round(at * 2)}.jpg"
+                    if not p.is_file():
+                        tmp = p.with_name(p.name + ".tmp")
+                        tmp.write_bytes(jpg)
+                        tmp.replace(p)
+            strip_done[clip_id] = time.monotonic()
+        except Exception as e:  # tiles are a convenience: single-tile fallback below
+            log.info("filmstrip pass for %s failed: %s", clip_id, e)
+            strip_done[clip_id] = time.monotonic()
+        finally:
+            lock.release()
+
     @r.get("/v1/clips/{clip_id}/frame.jpg", dependencies=dependencies)
     def strip_frame(clip_id: str, t: float, engine: Engine, w: int = 160) -> FileResponse:
         w = 640 if w > 160 else 160  # filmstrip, or a bigger frame to frame a part on
         path, uri, at = engine.clips.frame_slot(clip_id, t, w)
+        if (
+            not path.is_file()
+            and w == 160
+            and time.monotonic() - strip_done.get(clip_id, -1e9) > 60
+        ):
+            warm_strip(engine, clip_id, uri)
         if not path.is_file():
             try:
                 jpeg = engine.sampler.sample(uri, [at], w)[0]
@@ -1607,9 +1670,8 @@ def build_router(dependencies: list[Any]) -> APIRouter:
         return {"ok": True}
 
     @r.get("/publish.js", include_in_schema=False)
-    def publish_js() -> Response:
-        js = (WEB / "publish.js").read_text(encoding="utf-8")
-        return Response(js, media_type="text/javascript", headers={"Cache-Control": "no-cache"})
+    def publish_js(request: Request) -> Response:
+        return _web_file("publish.js", "text/javascript", request)
 
     @r.get("/v1/automake", dependencies=dependencies)
     def automake_get(engine: Engine) -> dict[str, Any]:

@@ -48,15 +48,20 @@ class SqliteResearchRepository:
 
     def videos(self, game: str | None = None) -> list[dict[str, Any]]:
         """Every video with its latest and previous snapshot."""
-        sql = "SELECT * FROM research_videos" + (" WHERE game=?" if game else "")
-        rows = self._db.conn.execute(sql, (game,) if game else ()).fetchall()
+        where, args = (" WHERE game=?", (game,)) if game else ("", ())
+        rows = self._db.conn.execute("SELECT * FROM research_videos" + where, args).fetchall()
         snaps: dict[str, list[dict[str, Any]]] = {}
-        for s in self._db.conn.execute(
-            "SELECT * FROM research_snapshots ORDER BY collected_at DESC"
-        ).fetchall():
-            lst = snaps.setdefault(s["video_id"], [])
-            if len(lst) < 2:
-                lst.append(dict(s))
+        # Only the newest two snapshots per video of this game, in one query
+        q = (
+            "SELECT * FROM (SELECT s.*, ROW_NUMBER() OVER (PARTITION BY s.video_id"
+            " ORDER BY s.collected_at DESC) AS rn FROM research_snapshots s"
+            + (" JOIN research_videos v ON v.video_id = s.video_id WHERE v.game=?" if game else "")
+            + ") WHERE rn <= 2 ORDER BY video_id, rn"
+        )
+        for s in self._db.conn.execute(q, args).fetchall():
+            d = dict(s)
+            d.pop("rn", None)
+            snaps.setdefault(d["video_id"], []).append(d)
         out = []
         for r in rows:
             v = {**json.loads(r["data"]), "video_id": r["video_id"], "game": r["game"],
@@ -66,6 +71,14 @@ class SqliteResearchRepository:
             v["previous"] = hist[1] if len(hist) > 1 else None
             out.append(v)
         return out
+
+    def version(self) -> tuple[Any, ...]:
+        """Changes whenever videos or snapshots are added: a cheap cache key."""
+        a = self._db.conn.execute("SELECT COUNT(*), MAX(last_seen) FROM research_videos").fetchone()
+        b = self._db.conn.execute(
+            "SELECT COUNT(*), MAX(collected_at) FROM research_snapshots"
+        ).fetchone()
+        return (*tuple(a), *tuple(b))
 
     def ids(self) -> list[str]:
         return [r[0] for r in self._db.conn.execute("SELECT video_id FROM research_videos")]

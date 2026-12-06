@@ -35,6 +35,7 @@ class ResearchService:
         self._client = client
         self._lock = threading.Lock()
         self._run: dict[str, Any] | None = None  # the refresh in progress
+        self._cache: dict[str, tuple[Any, list[dict[str, Any]]]] = {}  # game -> (key, scored)
 
     # --- API key -------------------------------------------------------------------------
 
@@ -155,6 +156,16 @@ class ResearchService:
     # --- reading -------------------------------------------------------------------------
 
     def _scored(self, game: str) -> list[dict[str, Any]]:
+        # Scores age with time, so the cache also turns over every 10 minutes
+        key = (game, self._repo.version(), int(datetime.now(UTC).timestamp() // 600))
+        hit = self._cache.get(game)
+        if hit and hit[0] == key:
+            return [dict(v) for v in hit[1]]  # callers drop keys; rows stay shared
+        vids = self._score(game)
+        self._cache[game] = (key, vids)
+        return [dict(v) for v in vids]
+
+    def _score(self, game: str) -> list[dict[str, Any]]:
         vids = [  # rules may tighten after collection: re-check what's kept
             v
             for v in self._repo.videos(game)

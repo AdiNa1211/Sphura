@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import itertools
 import json
 import logging
@@ -213,10 +214,28 @@ class TranscribeStage:
             stream_index,
             self._provider.model_name,
             language,
+            # Only a non-default decoding mode joins the key: existing transcripts stay valid
+            *([v] if (v := getattr(self._provider, "variant", None)) else []),
         )
         out_path = self.transcript_path(asset.project_id)
         if manifest.completed(self.name, key) and out_path.is_file():
             return Transcript.from_dict(json.loads(read_text_any(out_path)))
+        # Frees the speech model when done, so its VRAM goes back to the LLM
+        session = getattr(self._provider, "session", None)
+        with session() if session else contextlib.nullcontext():
+            return self._run(asset, wav_path, stream_index, language, manifest, progress, key)
+
+    def _run(
+        self,
+        asset: MediaAsset,
+        wav_path: Path,
+        stream_index: int,
+        language: str | None,
+        manifest: StageManifest,
+        progress: StageProgress,
+        key: str,
+    ) -> Transcript:
+        out_path = self.transcript_path(asset.project_id)
 
         wav = WavFile(wav_path)
         chunks = plan_chunks(wav)

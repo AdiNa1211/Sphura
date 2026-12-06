@@ -3,10 +3,18 @@ than one video). Each stretch is its own fast-seek input, scaled and padded to o
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Sequence
 from pathlib import Path
 
+from sphura.domain.errors import ToolchainError
 from sphura.infrastructure.media.ffmpeg.process import run
+
+log = logging.getLogger(__name__)
+_GPU = {"failed": False}  # NVENC/CUDA failed once: later stitches go straight to libx264
+_NVENC = ["-c:v", "h264_nvenc", "-preset", "p5", "-tune", "hq", "-rc", "vbr", "-cq", "17",
+          "-b:v", "0"]  # fmt: skip
+_X264 = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "17"]
 
 
 def stitch(ffmpeg: str, parts: Sequence[tuple[str, float, float, int | None]], out: Path,
@@ -16,10 +24,27 @@ def stitch(ffmpeg: str, parts: Sequence[tuple[str, float, float, int | None]], o
     if not parts:
         raise ValueError("nothing to stitch")
     out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_suffix(".part.mp4")
+    if not _GPU["failed"]:
+        try:  # NVIDIA: decode on the GPU and encode with NVENC
+            run(_command(ffmpeg, parts, tmp, width, height, fps, True), timeout_s=1800)
+            tmp.replace(out)
+            return out
+        except ToolchainError as e:
+            _GPU["failed"] = True
+            log.info("GPU stitch unavailable, using libx264: %s", e)
+    run(_command(ffmpeg, parts, tmp, width, height, fps, False), timeout_s=1800)
+    tmp.replace(out)
+    return out
+
+
+def _command(ffmpeg: str, parts: Sequence[tuple[str, float, float, int | None]], tmp: Path,
+             width: int, height: int, fps: float, gpu: bool) -> list[str]:  # fmt: skip
     cmd = [ffmpeg, "-hide_banner", "-y"]
+    hw = ["-hwaccel", "cuda"] if gpu else []
     chains, pads = [], []
     for k, (src, a, b, audio) in enumerate(parts):
-        cmd += ["-ss", f"{a:.3f}", "-t", f"{max(0.1, b - a):.3f}", "-i", src]
+        cmd += [*hw, "-ss", f"{a:.3f}", "-t", f"{max(0.1, b - a):.3f}", "-i", src]
         fit = f"scale={width}:{height}:force_original_aspect_ratio=decrease"
         chains.append(
             f"[{k}:v:0]setpts=PTS-STARTPTS,{fit},pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,"
@@ -34,10 +59,6 @@ def stitch(ffmpeg: str, parts: Sequence[tuple[str, float, float, int | None]], o
             )
         pads.append(f"[v{k}][a{k}]")
     chains.append(f"{''.join(pads)}concat=n={len(parts)}:v=1:a=1[v][a]")
-    tmp = out.with_suffix(".part.mp4")
-    cmd += ["-filter_complex", ";".join(chains), "-map", "[v]", "-map", "[a]",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-c:a", "aac", "-b:a", "192k",
+    return [*cmd, "-filter_complex", ";".join(chains), "-map", "[v]", "-map", "[a]",
+            *(_NVENC if gpu else _X264), "-c:a", "aac", "-b:a", "192k",
             "-movflags", "+faststart", str(tmp)]  # fmt: skip
-    run(cmd, timeout_s=1800)
-    tmp.replace(out)
-    return out

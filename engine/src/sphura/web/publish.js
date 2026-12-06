@@ -240,11 +240,11 @@ function pbList() {
   el.innerHTML = PB.hist.map(pbRow).join("");
   const act = PB.hist.filter(p => ["queued", "uploading", "processing", "finishing"].includes(p.status)), up = act.find(p => p.status === "uploading");
   if ($("#pbnav")) $("#pbnav").textContent = act.length ? (up ? `${Math.round(up.progress * 100)}%` : `${act.length}`) : "";
-  if (PB.hist.some(p => ["queued", "uploading", "processing", "finishing"].includes(p.status))) { clearTimeout(PB.timer); PB.timer = setTimeout(pbTick, 1500); }
+  if (PB.hist.some(p => ["queued", "uploading", "processing", "finishing"].includes(p.status))) { clearTimeout(PB.timer); PB.timer = pollLater(pbTick, 1500); }
 }
 async function pbTick() {
   if (!$("#pblist")) return;
-  try { PB.hist = await api("/v1/publish"); pbList(); } catch { PB.timer = setTimeout(pbTick, 4000); }
+  try { PB.hist = await api("/v1/publish"); pbList(); } catch { PB.timer = pollLater(pbTick, 4000); }
 }
 const PB_ST = { queued: "Waiting", uploading: "Uploading", processing: "Processing", finishing: "Finishing", done: "On YouTube", failed: "Failed", cancelled: "Cancelled" };
 function pbRow(p) {
@@ -288,7 +288,7 @@ async function pbWatch() {
     const up = h.find(p => p.status === "uploading");
     const el = $("#pbnav"); if (el) el.textContent = n ? (up ? `${Math.round(up.progress * 100)}%` : `${n}`) : "";
   } catch {}
-  if (n) PB.watchT = setTimeout(pbWatch, 3000);
+  if (n) PB.watchT = pollLater(pbWatch, 3000);
 }
 
 // ---------- Your channel: your own uploads, one click to bring one into SPHURA ----------
@@ -356,6 +356,6 @@ async function pbWatchDl() {
     items.forEach(d => by[d.video_id] = { id: d.id, status: d.status, project_id: d.project_id });
     PB.vids.forEach(v => { if (by[v.id]) v.download = by[v.id]; });
     pbVidsList();
-    if (items.some(d => ["queued", "downloading"].includes(d.status))) PB.dlT = setTimeout(pbWatchDl, 4000);
+    if (items.some(d => ["queued", "downloading"].includes(d.status))) PB.dlT = pollLater(pbWatchDl, 4000);
   } catch {}
 }

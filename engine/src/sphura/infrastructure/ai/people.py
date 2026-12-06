@@ -21,6 +21,8 @@ MODEL_BYTES = 35_858_002
 SIZE = 640
 MIN_SCORE = 0.35
 NMS_IOU = 0.5
+# Used when this onnxruntime build has them (onnxruntime-directml / -gpu); else the CPU
+_GPU_PROVIDERS = ("CUDAExecutionProvider", "DmlExecutionProvider")
 
 
 class YoloxPeopleDetector:
@@ -40,7 +42,16 @@ class YoloxPeopleDetector:
         w, h = round(width * r), round(height * r)
         canvas = np.full((SIZE, SIZE, 3), 114, np.float32)
         canvas[:h, :w] = _resize(img, w, h)[:, :, ::-1]  # the model expects BGR, top-left
-        out = sess.run(None, {"images": canvas.transpose(2, 0, 1)[None]})[0][0]
+        feed = {"images": canvas.transpose(2, 0, 1)[None]}
+        try:
+            out = sess.run(None, feed)[0][0]
+        except Exception as e:  # a GPU provider that fails at run time: back to the CPU
+            if sess.get_providers() == ["CPUExecutionProvider"]:
+                raise
+            log.warning("GPU person detection failed (%s); using the CPU", e)
+            with self._lock:
+                self._session = sess = self._new_session(["CPUExecutionProvider"])
+            out = sess.run(None, feed)[0][0]
         return _people(self._decode(out), r, width, height)
 
     def _decode(self, out: npt.NDArray[np.float32]) -> npt.NDArray[np.float32]:
@@ -70,15 +81,29 @@ class YoloxPeopleDetector:
 
                 if not self._path.is_file() or self._path.stat().st_size != MODEL_BYTES:
                     self._download()
-                opts = ort.SessionOptions()
-                opts.log_severity_level = 3
-                self._session = ort.InferenceSession(
-                    str(self._path), opts, providers=["CPUExecutionProvider"]
-                )
+                gpu = [p for p in _GPU_PROVIDERS if p in ort.get_available_providers()]
+                try:
+                    self._session = self._new_session([*gpu, "CPUExecutionProvider"])
+                except Exception as e:
+                    if not gpu:
+                        raise
+                    log.warning("GPU person detection unavailable (%s); using the CPU", e)
+                    self._session = self._new_session(["CPUExecutionProvider"])
+                log.info("person detection on %s", self._session.get_providers()[0])
             except Exception as e:  # no onnxruntime, offline, bad file: fall back to motion
                 log.warning("person detection unavailable (%s); framing follows motion", e)
                 self._failed = True
             return self._session
+
+    def _new_session(self, providers: list[str]) -> Any:
+        import onnxruntime as ort
+
+        opts = ort.SessionOptions()
+        opts.log_severity_level = 3
+        if "DmlExecutionProvider" in providers:  # DirectML needs these two off
+            opts.enable_mem_pattern = False
+            opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+        return ort.InferenceSession(str(self._path), opts, providers=providers)
 
     def _download(self) -> None:
         self._path.parent.mkdir(parents=True, exist_ok=True)

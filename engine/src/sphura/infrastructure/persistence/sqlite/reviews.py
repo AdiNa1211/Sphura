@@ -177,8 +177,7 @@ class SqliteWorkflowRepository:
         marks = ", ".join("?" * len(wanted))
         with self._db.tx() as conn:
             cur = conn.execute(
-                f"UPDATE workflows SET {assignments} "
-                f"WHERE id = ? AND status IN ({marks})",
+                f"UPDATE workflows SET {assignments} WHERE id = ? AND status IN ({marks})",
                 [
                     *(_value(c, value) for c, value in changes.items()),
                     workflow_id,
@@ -241,8 +240,7 @@ class SqliteReviewRepository:
             args.extend(s.value for s in statuses)
         clause = f"WHERE {' AND '.join(where)}" if where else ""
         rows = self._db.conn.execute(
-            f"SELECT * FROM review_items {clause} "
-            "ORDER BY created_at DESC, id LIMIT ? OFFSET ?",
+            f"SELECT * FROM review_items {clause} ORDER BY created_at DESC, id LIMIT ? OFFSET ?",
             [*args, max(1, limit), max(0, offset)],
         ).fetchall()
         return [_review_row(row) for row in rows]
@@ -278,8 +276,7 @@ class SqliteReviewRepository:
         marks = ", ".join("?" * len(wanted))
         with self._db.tx() as conn:
             cur = conn.execute(
-                f"UPDATE review_items SET {assignments} "
-                f"WHERE id = ? AND status IN ({marks})",
+                f"UPDATE review_items SET {assignments} WHERE id = ? AND status IN ({marks})",
                 [
                     *(_value(c, value) for c, value in changes.items()),
                     item_id,

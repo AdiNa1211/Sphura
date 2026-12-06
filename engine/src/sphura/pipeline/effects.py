@@ -2,9 +2,8 @@
 
 Structure: cold open (the climax first) -> glitch flash -> build-up with a slow push-in and a
 riser -> speed ramp into slow motion on the key hit with a bass drop -> back to speed as the
-music drops in. Impacts get punch-ins with camera shake, a sub-hit and an RGB split; jump
-cuts get a whoosh and a small zoom so the pacing never sags. Nothing is invented: every
-effect is anchored to a real impact or cut in the footage.
+music drops in. Impacts get punch-ins with camera shake, a sub-hit and an RGB split. Nothing
+is invented: every effect is anchored to a real impact in the footage, none to a timer.
 
 All edits are plain dicts on Clip.effects (editable). Times are on the pre-speed timeline
 (teaser included) unless named out_s.
@@ -13,7 +12,6 @@ All edits are plain dicts on Clip.effects (editable). Times are on the pre-speed
 from __future__ import annotations
 
 import hashlib
-import itertools
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -29,13 +27,12 @@ STYLE_VERSION = 4  # bump to re-plan clips made with an older style
 
 COLD_OPEN_BEFORE_S, COLD_OPEN_AFTER_S = 0.7, 0.5
 COLD_OPEN_MIN_LEAD_S = 4.0  # if the climax is this early anyway, no teaser needed
-KEY_ZOOM, PUNCH_ZOOM, CUT_ZOOM = 1.16, 1.1, 1.06
+KEY_ZOOM, PUNCH_ZOOM = 1.16, 1.1
 PUNCH_S = 0.45
 MAX_PUNCHES, PUNCH_GAP_S, PUNCH_MIN_Z = 4, 2.0, 2.0
 PUSH_S, PUSH_ZOOM = 2.0, 0.07  # slow push-in that builds anticipation before the key hit
 # Speed ramp around the key hit: (seconds before/after the hit, factor)
 RAMP = ((-0.45, -0.25, 0.7), (-0.25, 0.55, 0.4), (0.55, 0.8, 0.7))
-CALM_S = 5.0  # longest stretch without any visual accent before a pattern interrupt
 GRADE = {"type": "grade", "contrast": 1.08, "saturation": 1.18, "gamma": 0.98}
 GRADE_MEME = {"type": "grade", "contrast": 1.04, "saturation": 1.08, "gamma": 1.0}
 # Near-monochrome, crushed blacks, cool cast: the look of the top "edit" Shorts
@@ -155,22 +152,6 @@ def _plan_hype(
             sfx.append(_sfx("hit", tc, -8))
             accents.append(tc)
 
-    # Pattern interrupts: every jump cut gets a whoosh and a small zoom
-    acc = lead
-    for seg in clip.segments[:-1]:
-        acc += seg.duration_s
-        if all(abs(acc - x) >= 1.0 for x in accents):
-            fx.append(_punch(acc, CUT_ZOOM, shake=False, dur=0.3))
-            sfx.append(_sfx("whoosh", acc, -9))
-            accents.append(acc)
-    # ...and long calm stretches get a gentle zoom so the frame keeps moving
-    total = lead + clip.duration_s
-    marks = sorted([lead, *accents, total])
-    for a, b in itertools.pairwise(marks):
-        t = a + CALM_S
-        while t < b - 1.5:
-            fx.append(_punch(t, CUT_ZOOM, shake=False, dur=1.4))
-            t += CALM_S
     fx.extend(sfx)
     return fx
 
@@ -242,7 +223,6 @@ def _plan_cinematic(
     for seg in clip.segments[:-1]:
         acc += seg.duration_s
         fx.append({"type": "pixel", "t_s": _r(acc), "dur_s": 0.22})
-        fx.append(_sfx("whoosh", acc, -8))
     return fx
 
 

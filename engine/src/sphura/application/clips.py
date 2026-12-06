@@ -394,7 +394,7 @@ class ClipService:
                      "format": plan.format, "format_label": fmt.label, "reason": plan.reason,
                      "about": v.about, "structure": c.structure, "version": PLAN_VERSION},
             "music": {"choice": "none"} if v.music == "none" else
-            (old.publish.get("music") if old else None) or {"choice": "auto"},
+            (old.publish.get("music") if old else None) or {"choice": "none"},
         }  # fmt: skip
         self._ctx = (judgement, transcript)
         wav = self._wav(clip)
@@ -501,11 +501,14 @@ class ClipService:
         clip.crop_path = []  # the teaser adds footage the camera must cover
 
     def _apply_music(self, clip: Clip, tracks: list[MusicTrack], reroll: bool = False) -> None:
-        """Music per the clip's choice (publish["music"]): auto, none, or a track path.
-        Whatever plays, the edit is synced to it: cuts trimmed onto the beat grid, the key
-        hit on a beat, the drop where the action comes back to speed."""
+        """Music per the clip's choice (publish["music"]): none (the default), a track path
+        the user picked, or "score" when they ask for a new SPHURA score. Nothing is applied
+        or composed on its own; "auto" (older clips) keeps what is already there. Whatever
+        plays, the edit is synced to it: cuts on the beat grid, the key hit on a beat."""
         pref = clip.publish.get("music") or {}
-        choice = pref.get("choice", "auto")
+        choice = pref.get("choice", "none")
+        if choice == "auto":
+            return
         volume = pref.get("volume_db")
         current = next((e for e in clip.effects if e["type"] == "music"), None)
         gen = (current or {}).get("generated") or {}
@@ -530,20 +533,22 @@ class ClipService:
         if current:
             clip.effects.remove(current)
         clip.audio.game_gain = 1.0
-        if choice == "none" or (choice == "auto" and clip.style == "meme"):
-            return  # memes live on game audio unless music is picked by hand
         judgement, transcript = self._ctx
-        ai = clip.publish.get("music_ai")
-        if tracks and (not ai or ai.get("library") != library_key(tracks)):
-            ai = pick_music(self._llm, judgement, clip.style, clip.output_duration_s, tracks)
-            clip.publish = {**clip.publish, "music_ai": ai}
-        # Auto: a folder track only when the AI judges it a good fit; otherwise SPHURA
-        # composes an original score for the clip (nothing to download or license)
-        if choice == "score" or (choice == "auto" and not (ai and ai.get("fits_well"))):
+        if choice == "none":
+            # Only a suggestion for the user to accept; nothing is applied
+            ai = clip.publish.get("music_ai")
+            if (
+                tracks
+                and clip.style != "meme"
+                and (not ai or ai.get("library") != library_key(tracks))
+            ):
+                ai = pick_music(self._llm, judgement, clip.style, clip.output_duration_s, tracks)
+                clip.publish = {**clip.publish, "music_ai": ai}
+            return
+        if choice == "score":
             self._score(clip, choice, judgement, transcript, prev_mood if reroll else "")
             return
-        by_path = {t.path: t for t in tracks}
-        track = by_path.get(ai["path"]) if choice == "auto" and ai else by_path.get(choice)
+        track = {t.path: t for t in tracks}.get(choice)
         if track is None:
             return
         beat_sync_cuts(clip, track.beat_s)
@@ -702,7 +707,7 @@ class ClipService:
         return self._wav(Clip(project_id=project_id, asset_id=asset_id, title="", segments=[]))
 
     def set_music(self, clip_id: str, choice: str, volume_db: float | None = None) -> Clip:
-        """choice: "auto", "none" or the path of a track in the music folder."""
+        """choice: "none", "score" or the path of a track in the music folder."""
         clip = self._clips.get(clip_id)
         if clip is None:
             raise NotFoundError("clip not found")

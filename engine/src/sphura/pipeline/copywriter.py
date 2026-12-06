@@ -30,6 +30,9 @@ Rules:
 - Never invent events, numbers, or names. Use a character, boss or place name only if it
   appears in the dialogue or on-screen text you were given.
 - No claims like "one hit", "no damage", "first try", "flawless".
+- Create curiosity without spoiling or misleading: hint at what is about to happen or ask
+  the question the moment answers, but never state the outcome before the footage shows
+  it, and never promise something the viewer will not see. No emoji in on-screen lines.
 - Banned: generic trailer hype that could fit any game, e.g. "a massive threat emerges",
   "the ultimate strike", "an epic battle", "unleash", "unstoppable", "insane", "you won't
   believe", "legendary", "showdown", "chaos".
@@ -68,6 +71,7 @@ _GENERIC = re.compile(
     re.IGNORECASE,
 )
 _TEXT_FIELDS = ("reaction", "hype", "setup", "punchline", "title")
+_EMOJI = re.compile("[\U0001f000-\U0001faff\u2600-\u27bf\u2b00-\u2bff\ufe0f\u200d]")
 
 
 def is_generic(text: str) -> bool:
@@ -139,7 +143,10 @@ def _prompt(j: AIJudgement, game: str | None, dialogue: list[str]) -> str:
 def _clean(raw: dict[str, Any]) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for key in ("reaction", "hype", "setup", "punchline", "title", "description"):
-        text = re.sub(r"#\w+", "", str(raw.get(key, ""))).strip().strip('"')
+        text = re.sub(r"#\w+", "", str(raw.get(key, "")))
+        if key in _TEXT_FIELDS:
+            text = " ".join(_EMOJI.sub("", text).split())
+        text = text.strip().strip('"')
         if not text or not guard_claims(text):
             continue
         if key in _TEXT_FIELDS and is_generic(text):

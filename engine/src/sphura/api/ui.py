@@ -114,7 +114,7 @@ class RateRequest(BaseModel):
 
 
 class MusicChoice(BaseModel):
-    choice: str = Field(description='"auto", "none", or the path of a track in the music folder')
+    choice: str = Field(description='"none", "score", or the path of a track in the music folder')
     volume_db: float | None = Field(default=None, ge=-40, le=0)
     render: bool = True
 
@@ -1824,7 +1824,7 @@ def _youtube_url(url: str) -> str:
 
 def _music_info(clip: Any) -> dict[str, Any]:
     m = next((e for e in clip.effects if e["type"] == "music"), None)
-    choice = (clip.publish.get("music") or {}).get("choice", "auto")
+    choice = (clip.publish.get("music") or {}).get("choice", "none")
     ai = clip.publish.get("music_ai") or None
     if ai:
         ai = {

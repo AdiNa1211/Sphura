@@ -81,7 +81,7 @@ PRESETS: dict[str, dict[str, Any]] = {
 DEFAULTS: dict[str, Any] = {
     "target_s": 60,
     "preset": "shorts",
-    "music": True,
+    "music": False,  # never composed or added unless the user ticks it
     "captions": True,
     "hook": True,
     "effects": True,

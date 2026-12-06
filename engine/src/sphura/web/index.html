@@ -1832,10 +1832,10 @@ async function uploadMusic(files) {
 
 function musicControls(c, tracks) {
   const m = c.music || {};
-  const opts = [["auto", "Auto (SPHURA decides)"], ["score", "New SPHURA music (makes a different track each time)"], ["none", "No music"], ...tracks.map(t => [t.path, t.name + (t.bpm ? ` · ${t.bpm} BPM` : "")])];
+  const opts = [...(m.choice === "auto" ? [["auto", "Kept from before"]] : []), ["none", "No music"], ["score", "New SPHURA music (makes a different track each time)"], ...tracks.map(t => [t.path, t.name + (t.bpm ? ` · ${t.bpm} BPM` : "")])];
   const vol = m.gain_db ?? (c.style === "cinematic" ? -7 : c.style === "meme" ? -16 : -15);
   return `<div class="musicrow">
-    <span class="small muted">${ic("music")} ${m.score ? `${m.score.ai ? "AI music" : "SPHURA score"} · ${esc(m.score.label || MOOD_LABEL[m.score.mood] || m.score.mood)} · ${m.score.bpm} BPM` : m.name ? esc(m.name) : "no music"}${m.choice === "auto" && m.ai && m.name === m.ai.name ? " (AI pick)" : ""}${m.credit ? " · credited" : ""}</span>
+    <span class="small muted">${ic("music")} ${m.score ? `${m.score.ai ? "AI music" : "SPHURA score"} · ${esc(m.score.label || MOOD_LABEL[m.score.mood] || m.score.mood)} · ${m.score.bpm} BPM` : m.name ? esc(m.name) : "no music"}${m.choice === "auto" && m.ai && m.name === m.ai.name ? " (AI pick)" : ""}${m.credit ? " · credited" : ""}${m.choice === "none" && m.ai && m.ai.fits_well && m.ai.name ? ` · suggested: ${esc(m.ai.name)}` : ""}</span>
     ${m.work && m.work.busy ? `<span class="small"><span class="spin"></span> Making music…</span>` : `<button class="ghost small" onclick="toggleMusic('${c.id}')">Change</button>`}</div>
     ${m.work && m.work.error ? `<div class="small err">Music change failed: ${esc(m.work.error)}</div>` : ""}
     <div class="edit" id="mus-${c.id}" hidden>
@@ -2159,7 +2159,7 @@ function rlArrange(el) {
         ${rlLengthPicker()}
         <label>Transitions <select onchange="rlSet({transitions:this.value})">
           ${[["smart", "Smart: cuts within a video, short dissolve between videos"], ["cuts", "Clean cuts only"], ["fades", "Short dissolve everywhere"]].map(([k, l]) => `<option value="${k}" ${k === s.transitions ? "selected" : ""}>${l}</option>`).join("")}</select></label>
-        ${check("music", "Background music (cuts land on the beat)", "AI music when it's installed, otherwise SPHURA's composer. It backs off when the game is loud.")}
+        ${check("music", "Background music (cuts land on the beat)", "Off by default. When ticked, SPHURA makes the music (AI music if installed, otherwise its composer). It backs off when the game is loud.")}
         ${check("captions", "Captions for spoken lines", "From the speech in your videos")}
         ${check("hook", "Hook text at the start", "A short line on screen during the first seconds")}
         ${check("effects", "Light effects (gentle zooms, slow-mo on the hit)", "Much lighter than single Shorts")}

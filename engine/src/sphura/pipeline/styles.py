@@ -30,7 +30,7 @@ class Geometry:
 
 
 def style_aspect(style: str, requested: AspectRatio) -> AspectRatio:
-    return {"meme": AspectRatio.PORTRAIT, "cinematic": AspectRatio.SQUARE}.get(style, requested)
+    return AspectRatio.PORTRAIT if style == "meme" else requested  # meme has its own layout
 
 
 def geometry(clip: Clip, frame_w: int, frame_h: int) -> Geometry:

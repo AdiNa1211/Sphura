@@ -244,6 +244,7 @@ def unfinished_fights(candidates: list[HighlightCandidate]) -> None:
                 j,
                 payoff_seen=False,
                 payoff_s=None,
+                payoff_strength=0,  # v7: no payoff means no payoff strength (plan 10)
                 title=_DEFEAT.sub("Fighting", j.title),
                 what_happens=j.what_happens,
             )

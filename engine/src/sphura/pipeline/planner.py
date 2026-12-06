@@ -13,6 +13,11 @@ import numpy as np
 from sphura.domain.models import AIJudgement, HighlightCandidate, TimeRange
 from sphura.domain.transcript import Transcript, TranscriptSegment
 from sphura.pipeline.clips import remove_dead_time
+
+# Game priorities from the brief (GoW leans on story/dialogue, Phantom Blade on combat).
+# Shared with pipeline.ranking (plan 5.8); lives in pipeline.games so ranking can read
+# it without an import cycle through pipeline.clips.
+from sphura.pipeline.games import GAME_BIAS
 from sphura.pipeline.stories import Story
 from sphura.pipeline.timeline import SignalTimeline
 
@@ -64,11 +69,8 @@ VARIANTS: dict[str, Variant] = {
                  "like the top Shorts of this game"),
 }  # fmt: skip
 
-# Game priorities from the brief: GoW leans on story and dialogue, Phantom Blade on combat
-GAME_BIAS = {
-    "gow": {"story": 0.6, "lore": 0.5, "boss": 0.4, "unexpected": 0.4, "combat": 0.1},
-    "pbz": {"combat": 0.6, "boss": 0.5, "unexpected": 0.3, "discovery": 0.2, "story": 0.1},
-}
+# Game priorities from the brief: GoW leans on story and dialogue, Phantom Blade on
+# combat - see pipeline.games (shared with pipeline.ranking).
 PIECE_S = {"A": (10.0, 8.0, 14.0), "B": (5.0, 5.0, 9.0), "C": (10.0, 0.0, 14.0)}
 PLAN_VERSION = 1
 MAX_PER_FORMAT = 2
@@ -106,6 +108,30 @@ PUNCHLINE_GAP_S = 8.0
 LONG_LINE_S = 9.0  # longer than this is a transcription merge, not one spoken line
 
 
+def is_talky(c: HighlightCandidate) -> bool:
+    """The moment is carried by talk, not fight: the judge read the dialogue as the
+    point, or the window was found from the dialogue itself. Chatter over a real fight
+    doesn't count. Shared with ClipService.generate's beat cut (plan phase 5)."""
+    j = c.judgement
+    if j is None:
+        return "story scene" in c.drivers
+    talky = j.dialogue_matters or bool({"story", "lore", "unexpected"} & set(j.formats))
+    if talky and j.intensity >= 6 and "cutscene" not in j.tags and "funny" not in j.tags:
+        talky = False  # chatter during a fight: the fight is the beat, if anything
+    return talky or "story scene" in c.drivers
+
+
+def moment_beat(c: HighlightCandidate, transcript: Transcript | None) -> TimeRange | None:
+    """The one continuous beat this moment belongs to, exactly as `beat_plans` would
+    cut it: for a talky moment, the exchange around its payoff (plan phase 5 lets
+    `generate` use it directly, so a story Short is one beat, never pieces glued
+    together). None for fight moments or when no dialogue is near."""
+    if not is_talky(c):
+        return None
+    lines = [s for s in (transcript.segments if transcript else []) if s.text.strip()]
+    return _dialogue_beat(c, lines)
+
+
 def beat_plans(
     moments: list[HighlightCandidate],
     transcript: Transcript | None,
@@ -122,10 +148,7 @@ def beat_plans(
         j = c.judgement
         if j is None or not j.is_highlight or "routine" in j.tags:
             continue
-        talky = j.dialogue_matters or bool({"story", "lore", "unexpected"} & set(j.formats))
-        if talky and j.intensity >= 6 and "cutscene" not in j.tags and "funny" not in j.tags:
-            talky = False  # chatter during a fight: the fight is the beat, if anything
-        talky = talky or "story scene" in c.drivers  # found from the dialogue itself
+        talky = is_talky(c)
         beat = _dialogue_beat(c, lines) if talky else None
         kind = "dialogue"
         if beat is None:

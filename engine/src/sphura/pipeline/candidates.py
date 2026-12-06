@@ -29,8 +29,14 @@ _MAX_STILL_SHARE = 0.5
 _BLOCK_PCT = 75
 _BLOCK_MIN_S = 90.0
 _BLOCK_GAP_S = 30.0
-_FINALE_BEFORE_S, _FINALE_AFTER_S = 20.0, 35.0
+_FINALE_BEFORE_S, _FINALE_AFTER_S = 28.0, 35.0
 FINALE = "fight finale"
+# Phase 5: the calm right after a fight - a reaction, a payoff said out loud in the
+# quiet - which interest peaks never find because the curve is low there.
+_QUIET_AFTER_S = 25.0  # how far past a taken window the aftermath is watched
+_QUIET_MIN_S = 15.0  # never judge a quiet window shorter than this
+_QUIET_CALM_PCT = 0.6  # share of frames at/below the local baseline that counts as calm
+QUIET = "quiet after action"
 
 
 @dataclass(slots=True)
@@ -110,6 +116,11 @@ def detect_candidates(
         # The finale replaces ordinary windows whose peak falls inside it
         merged = [w for w in merged if not fin.start_s <= w.peak_s <= fin.end_s]
         merged.append(fin)
+    # Phase 5: quiet-after-action windows take the weakest peak slots instead of adding
+    # to them, so the judge's bill stays exactly where it was (plan: never more
+    # candidates without approval).
+    quiet = _quiet_after_action(tl, cuts, segments, still, merged)
+    merged = _displace_peaks(merged, quiet, limit)
     for w in merged:
         w.transcript = [s for s in segments if s.end_s > w.start_s and s.start_s < w.end_s]
     return sorted(merged, key=lambda w: w.start_s)
@@ -161,6 +172,78 @@ def _finales(
             )
         )  # fmt: skip
     return out
+
+
+def _displace_peaks(
+    merged: list[CandidateWindow], quiet: list[CandidateWindow], limit: int
+) -> list[CandidateWindow]:
+    """Quiet windows take the weakest peak slots instead of adding to them (plan
+    phase 5): the judge's bill never grows, and at most a quarter of the run's windows
+    can be quiet ones. Finales keep their slots - they cover the payoff itself."""
+    peaks = [w for w in merged if FINALE not in w.drivers]
+    for w in quiet[: limit // 4]:
+        if not peaks:
+            break
+        merged.remove(peaks.pop())  # peaks are in score order: the weakest gives its slot
+        merged.append(w)
+    return merged
+
+
+def _quiet_after_action(
+    tl: SignalTimeline,
+    cuts: Curve,
+    segments: list[TranscriptSegment],
+    still: Curve,
+    taken: list[CandidateWindow],
+) -> list[CandidateWindow]:
+    """The calm right after a taken window (plan phase 5): a reaction, a cutscene line,
+    the payoff said out loud once the noise stops. Peak-picking never finds it - the
+    interest curve is low there - and short fights make no finale window, so without
+    this it would never be judged. A quiet stretch with nobody talking is dead air and
+    is skipped, as is one already covered by another window."""
+    f, hop = tl.features, tl.hop_s
+    interest = np.nan_to_num(f["interest"])
+    if interest.size == 0:
+        return []
+    baseline = rolling_median(interest, int(120 / hop) | 1)
+    out: list[CandidateWindow] = []
+    for w in taken:
+        start, end = w.end_s, min(tl.duration_s, w.end_s + _QUIET_AFTER_S)
+        if end - start < _QUIET_MIN_S:
+            continue
+        a, b = int(start / hop), min(interest.size, max(int(start / hop) + 1, int(end / hop)))
+        if b <= a or float(still[a:b].mean()) > _MAX_STILL_SHARE:
+            continue  # a menu, not a reaction
+        calm = float(np.mean(interest[a:b] <= baseline[a:b]))
+        if calm < _QUIET_CALM_PCT:
+            continue  # the action is still running: not a quiet aftermath
+        if not any(s.end_s > start and s.start_s < end for s in segments):
+            continue  # quiet with nobody saying anything is just dead air
+        span = _snap((start, end), cuts, segments, tl.duration_s)
+        span = (max(span[0], w.end_s), span[1])  # never double-cover the window it follows
+        if span[1] - span[0] < _QUIET_MIN_S:
+            continue
+        if any(_touches(span, t) for t in [*taken, *out]):
+            continue  # another window already covers this stretch
+        a, b = int(span[0] / hop), max(int(span[0] / hop) + 1, int(span[1] / hop))
+        b = min(b, interest.size)
+        peak = a + int(np.argmax(interest[a:b]))
+        out.append(
+            CandidateWindow(
+                start_s=span[0], end_s=span[1], peak_s=peak * hop,
+                peak_score=float(interest[peak]),
+                # Same 0.9..1 band story windows use (plan): a quiet payoff must not lose
+                # to loud moments before the judge has seen it.
+                signal_score=0.9 + 0.1 * calm,
+                drivers=(QUIET, *_drivers(f, a, b))[:4],
+                features=_summary(f, a, b) | {"quiet_after_s": round(w.end_s, 1)},
+            )
+        )  # fmt: skip
+    return out
+
+
+def _touches(a: tuple[float, float], w: CandidateWindow) -> bool:
+    return min(a[1], w.end_s) - max(a[0], w.start_s) > 0.0
 
 
 def _peaks(x: Curve, threshold: float, gap: int) -> list[int]:

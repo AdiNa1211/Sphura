@@ -24,7 +24,7 @@ from sphura.ports.storage import StorageProvider
 
 log = logging.getLogger(__name__)
 
-COMPARE_VERSION = 1
+COMPARE_VERSION = 2
 GROUP_SIZE = 4
 ROUNDS = 4
 FRAMES_PER_MOMENT = 3
@@ -40,9 +40,12 @@ YouTube Shorts, Instagram Reels). You are shown several candidate moments from t
 recording. Rank them from best to worst as standalone shorts.
 
 What makes one better than another:
-- A stranger scrolling past would stop and watch: a clear, surprising or dramatic payoff.
+- A stranger scrolling past would stop and watch: a clear, surprising or dramatic payoff, \
+and a visible reaction to it when there is one.
 - It stands out from the rest of this recording. Ordinary fights that look like the others \
 rank below rare events, deaths, comebacks, story reveals or funny moments.
+- Story beats count as much as fights: a quiet reveal or a line that changes everything \
+earns its place when it pays off, even without spectacle.
 - The action is easy to follow in the frames.
 Judge only from the frames and descriptions given. Every moment must appear exactly once."""
 

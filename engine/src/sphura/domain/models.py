@@ -18,6 +18,7 @@ def utcnow() -> datetime:
 
 
 MIN_CLIP_S = 15.0  # shortest clip worth posting
+MAX_CLIP_S = 90.0  # longest single moment a refined range may span
 
 
 class EditingMode(StrEnum):
@@ -178,6 +179,57 @@ class TimeRange:
         return self.end_s - self.start_s
 
 
+# Widening a refined range keeps the payoff and its reaction on screen
+_PAYOFF_TAIL_S = 2.0  # room after the outcome for the reaction to land
+_PAYOFF_LEAD_S = 8.0  # setup kept when the model started after the payoff
+_HOOK_LEAD_S = 0.5  # the hook instant must never be cut away
+
+
+def bound_refined(
+    refined: TimeRange | None,
+    candidate: TimeRange,
+    payoff_s: float | None = None,
+    hook_s: float | None = None,
+    min_s: float = MIN_CLIP_S,
+    max_s: float = MAX_CLIP_S,
+) -> TimeRange | None:
+    """Keep a judge's tighter range honest: it must contain the payoff and the hook,
+    stay inside the candidate window, and remain a usable length.
+
+    Edges only ever move outward for the payoff/hook rules (start earlier, end later),
+    so a payoff the candidate already contained stays contained. Length limits run in
+    between: candidates are capped at `max_s` anyway, so the shrink is a safety net."""
+    if refined is None:
+        return None
+    lo, hi = candidate.start_s, candidate.end_s
+    a, b = max(refined.start_s, lo), min(refined.end_s, hi)
+    if b - a <= 0:  # no overlap with the candidate: the window wins
+        return None
+    if b - a > max_s:  # keep the payoff, favouring the build-up side
+        anchor = payoff_s if payoff_s is not None else (a + b) / 2.0
+        a = min(max(a, anchor - max_s * 0.6), b - max_s)
+        b = a + max_s
+    if b - a < min_s:  # too short to stand alone: mostly lead-in, some tail
+        need = min_s - (b - a)
+        a = max(lo, a - need * 2 / 3)
+        b = min(hi, max(b, a + min_s))
+        a = max(lo, min(a, b - min_s))
+    if payoff_s is not None:
+        if payoff_s > b:
+            b = payoff_s + _PAYOFF_TAIL_S
+        if payoff_s < a:
+            a = payoff_s - _PAYOFF_LEAD_S
+    if hook_s is not None and hook_s < a:
+        a = hook_s - _HOOK_LEAD_S
+    a, b = max(a, lo), min(b, hi)
+    if payoff_s is not None:  # clamping may have trimmed the tail back; keep the outcome
+        b = max(b, min(payoff_s, hi))
+        a = min(a, max(payoff_s, lo))
+    if b - a <= 0:
+        return None
+    return TimeRange(a, b)
+
+
 @dataclass(frozen=True, slots=True)
 class AIJudgement:
     """What the AI judge concluded about one candidate, grounded in frames + transcript."""
@@ -207,6 +259,14 @@ class AIJudgement:
     payoff_s: float | None = None  # source time of the payoff
     hook_s: float | None = None  # source time of the most gripping instant
     visual: str = ""  # good | dark | cluttered | blurry
+    # Retention view (judge prompt v7); None = older verdict, loaded/scored with the
+    # plan's compat defaults (entertainment=quality, hook=1, context=0, ...)
+    entertainment: int | None = None  # 1-10: would a cold viewer watch to the end?
+    hook_strength: int | None = None  # 0-3: does the first ~1.5 s stop a scroller?
+    context_needed: int | None = None  # 0-3: prior knowledge a cold viewer must have
+    payoff_strength: int | None = None  # 0-3: how visible/satisfying the outcome is
+    reaction_seen: bool | None = None  # a visible reaction after the payoff
+    originality: int | None = None  # 0-3: fresh relative to ordinary play
 
 
 @dataclass(slots=True)
@@ -226,8 +286,15 @@ class HighlightCandidate:
     @property
     def clip_range(self) -> TimeRange:
         j = self.judgement
-        if j and j.refined and j.refined.duration_s >= MIN_CLIP_S:
-            return j.refined
+        if j and j.refined:
+            r = bound_refined(
+                j.refined,
+                self.range,
+                j.payoff_s if j.payoff_seen else None,
+                j.hook_s,
+            )
+            if r is not None:
+                return r
         return self.range
 
 
@@ -374,3 +441,77 @@ class Job:
     created_at: datetime = field(default_factory=utcnow)
     started_at: datetime | None = None
     finished_at: datetime | None = None
+
+
+# --- Workflow: one automated import -> analysis -> Shorts run ---
+
+
+class WorkflowStatus(StrEnum):
+    PROCESSING = "processing"
+    REVIEW = "review"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+
+
+class WorkflowStage(StrEnum):
+    INGESTING = "ingesting"
+    ANALYZING = "analyzing"
+    SELECTING = "selecting"
+    RENDERING = "rendering"
+    REVIEW = "review"
+    FAILED = "failed"
+
+
+@dataclass(slots=True)
+class Workflow:
+    project_id: str
+    source_path: str
+    selection: str = "shorts"  # shorts (Make Shorts) | plans (AutoMake)
+    status: WorkflowStatus = WorkflowStatus.PROCESSING
+    stage: WorkflowStage = WorkflowStage.INGESTING
+    options: dict[str, Any] = field(default_factory=dict)
+    analyze_job_id: str | None = None
+    error: str | None = None
+    id: str = field(default_factory=new_id)
+    created_at: datetime = field(default_factory=utcnow)
+    updated_at: datetime = field(default_factory=utcnow)
+    finished_at: datetime | None = None
+
+
+# --- Review Queue: one row per clip, independent of the clip's own edit state ---
+
+
+class ReviewStatus(StrEnum):
+    PROCESSING = "processing"
+    READY = "ready"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    EXPORTED = "exported"
+    PUBLISHED = "published"
+    FAILED = "failed"
+
+
+@dataclass(slots=True)
+class ReviewItem:
+    project_id: str
+    status: ReviewStatus = ReviewStatus.PROCESSING
+    workflow_id: str | None = None
+    clip_id: str | None = None
+    candidate_id: str | None = None
+    title: str = ""
+    style: str = ""
+    stage: str = ""
+    render_job_id: str | None = None
+    export_path: str | None = None
+    publish_id: str | None = None
+    clip_version: int | None = None
+    approved_version: int | None = None
+    error: str | None = None
+    note: str | None = None
+    approved_at: datetime | None = None
+    rejected_at: datetime | None = None
+    exported_at: datetime | None = None
+    published_at: datetime | None = None
+    id: str = field(default_factory=new_id)
+    created_at: datetime = field(default_factory=utcnow)
+    updated_at: datetime = field(default_factory=utcnow)

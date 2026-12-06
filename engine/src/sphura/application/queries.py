@@ -19,6 +19,7 @@ from sphura.pipeline.stages import read_text_any
 from sphura.pipeline.stories import Story, canonical_names, unfinished_fights, with_names
 from sphura.pipeline.stories import link as link_stories
 from sphura.pipeline.timeline import SignalTimeline
+from sphura.pipeline.trending import detect_game
 from sphura.ports.repositories import (
     CandidateRepository,
     ClipRepository,
@@ -105,7 +106,9 @@ class QueryService:
         found = self.candidates(project_id)
         if not found:
             raise NotFoundError("no highlights yet; run analyze first")
-        return rank(found, mode or project.mode, limit, self.taste())
+        # Plan 5.8: the project's game gets its small ranking defaults
+        game = detect_game(project.name) or ""
+        return rank(found, mode or project.mode, limit, self.taste(), game)
 
     def candidates(self, project_id: str) -> list[HighlightCandidate]:
         """Stored moments with names spelled the same way across the whole video."""

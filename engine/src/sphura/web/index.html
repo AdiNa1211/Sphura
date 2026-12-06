@@ -138,7 +138,7 @@
   .pbthumb.tall { width: 48px; aspect-ratio: 9/16; margin: 0 32px; }
   .pbthumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .b-short { color: #f0a7a0; }
-  #pbnav { margin-left: auto; font: var(--fs-xs) var(--mono); color: var(--muted); }
+  #pbnav, #rvnav { margin-left: auto; font: var(--fs-xs) var(--mono); color: var(--muted); }
   /* A card inside a card is a section of it, not another box */
   .card .card { background: transparent; border: 0; border-top: 1px solid var(--line); border-radius: 0; padding: var(--s3) 0 0; margin: var(--s3) 0 0; }
   .row { display: flex; gap: var(--s2); align-items: center; flex-wrap: wrap; }
@@ -227,6 +227,15 @@
   .empty { text-align: center; padding: 36px var(--s4); color: var(--muted); border: 1px dashed var(--line2); border-radius: var(--radius); }
   .empty b { display: block; color: var(--text); font-size: var(--fs-md); margin-bottom: 4px; }
   .empty .row { justify-content: center; margin-top: var(--s3); }
+
+  /* Review Queue: cards like the Downloads library, with inline playback */
+  .rvlist { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: var(--s3); }
+  .rvbadge { font-size: var(--fs-xs); border: 1px solid var(--line2); border-radius: 99px; padding: 1px 8px; white-space: nowrap; }
+  .rvbadge.ready { border-color: var(--good); color: var(--good); }
+  .rvbadge.failed, .rvbadge.rejected { border-color: var(--bad); color: var(--bad); }
+  .rvbadge.published, .rvbadge.exported { border-color: var(--accent); color: var(--accent); }
+  .rvplay { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(0,0,0,.16); color: #fff; font-size: 30px; text-shadow: 0 2px 10px #000; pointer-events: none; }
+  .tabs.rvtabs { flex-wrap: wrap; }
 
   /* Make Shorts: ranked plan list with a sticky action bar */
   .plans { border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); overflow: hidden; }
@@ -686,10 +695,11 @@
 <div class="layout">
   <aside>
     <div class="logo">SPHU<span>RA</span></div>
-    <button class="primary" onclick="showNew()"><svg class="ic"><use href="#i-plus"/></svg> New stream</button>
+    <button class="primary" onclick="showNew()"><svg class="ic"><use href="#i-plus"/></svg> Import VOD</button>
     <h3>Streams</h3>
     <div id="projects"><div class="muted small" style="padding:0 8px">Loading…</div></div>
     <h3>Tools</h3>
+    <div class="nav" data-nav="review" tabindex="0" onclick="showReview()" title="Shorts waiting for your decision"><svg class="ic"><use href="#i-check"/></svg> Review Queue <span id="rvnav"></span></div>
     <div class="nav" data-nav="downloads" tabindex="0" onclick="showDownloads('queue')" title="Download your own YouTube videos to edit"><svg class="ic"><use href="#i-download"/></svg> Downloads</div>
     <div class="nav" data-nav="lore" tabindex="0" onclick="showLore()" title="Lore, story and hidden-detail videos from your footage"><svg class="ic"><use href="#i-book"/></svg> Lore Studio</div>
     <div class="nav" data-nav="reels" tabindex="0" onclick="showReels()" title="Turn many clips into one edited highlight video"><svg class="ic"><use href="#i-reel"/></svg> Highlight reel</div>
@@ -721,6 +731,7 @@ const STYLE_INFO = {
   hype: ["Hype edit", "Cold open, zooms, shake, slow-mo, sound effects. 9:16"],
 };
 let state = { styleFilter: ["stories", "old", "lore"].includes(localStorage.getItem("cf_style_filter")) ? localStorage.getItem("cf_style_filter") : "stories", project: null, tab: location.hash === "#shorts" ? "shorts" : "make", timer: null, styles: new Set(["meme", "cinematic"]) };
+let CF_WORKFLOWS = true; // one-action import -> Shorts; the old path stays as a fallback
 
 function ic(n) { return `<svg class="ic"><use href="#i-${n}"/></svg>`; }
 // Marks the sidebar entry for the current screen; the editor gets the full width
@@ -728,6 +739,8 @@ function nav(key) {
   document.querySelectorAll(".nav").forEach(el => el.classList.toggle("on", el.dataset.nav === key));
   if (typeof LS !== "undefined") clearTimeout(LS.timer);
   if (typeof VI !== "undefined") clearTimeout(VI.timer);
+  if (typeof RV !== "undefined") clearTimeout(RV.timer);
+  if (key !== "review") { const m = $("#main"); if (m) delete m.dataset.rv; }
   if (key !== "project") document.querySelectorAll(".proj.active").forEach(el => el.classList.remove("active"));
   $("#main").classList.toggle("wide", key === "editor");
   document.body.classList.toggle("edmode", key === "editor"); // the editor takes the whole window
@@ -813,6 +826,7 @@ async function api(path, opts = {}) {
 async function loadStatus() {
   try {
     const s = await api("/v1/system/status");
+    CF_WORKFLOWS = s.workflows !== false;
     const pills = [];
     pills.push(s.ai.problem ? `<span class="pill warn" title="${esc(s.ai.problem)}">AI judge: off</span>`
                             : `<span class="pill ok">AI: ${esc(s.ai.name)}${s.ai.local ? " (local)" : ""}</span>`);
@@ -855,19 +869,26 @@ async function showNew() {
   leaveDownloads();
   stopPolling(); state.project = null; loadProjects();
   $("#main").innerHTML = `
-    <h1>New stream</h1>
-    <div class="sub">Pick a recording. SPHURA finds the best moments, then you choose how to cut them.</div>
+    <h1>${CF_WORKFLOWS ? "Import VOD" : "New stream"}</h1>
+    <div class="sub">${CF_WORKFLOWS ? "One action: import, analyse, pick the best moments, render Shorts, then review them." : "Pick a recording. SPHURA finds the best moments, then you choose how to cut them."}</div>
     <div class="card">
       <h2>Paste a file path</h2>
       <div class="row"><input type="text" id="path" class="grow" placeholder='D:\\stream\\my recording.mp4'>
         <button class="ghost" onclick="browseVideo(this)">Browse…</button>
-        <button class="primary" onclick="processPath($('#path').value.trim().replace(/^\\"|\\"$/g, ''))">Process</button></div>
+        <button class="primary" onclick="processPath($('#path').value.trim().replace(/^\\"|\\"$/g, ''))">${CF_WORKFLOWS ? "Start workflow" : "Process"}</button></div>
     </div>
-    <div class="card row">
+    ${CF_WORKFLOWS ? `<div class="card">
+      <h2>Or import from YouTube</h2>
+      <div class="row"><input type="text" id="ytlink" class="grow" placeholder="Paste a YouTube video link"
+          onkeydown="if(event.key==='Enter')importYouTube()">
+        <button class="primary" id="ytgo" onclick="importYouTube()">Download &amp; make Shorts</button></div>
+      <label class="small" style="display:block;margin-top:10px"><input type="checkbox" id="ytok"> These are my videos, or I have permission to download and use them</label>
+      <div class="small muted" style="margin-top:8px">Playlists and channel videos: <a href="#" onclick="showDownloads('queue');return false">open Downloads</a> · <a href="#" onclick="showPublished('channel');return false">from your channel</a>.</div>
+    </div>` : `<div class="card row">
       <div class="grow"><h2 style="margin:0">Or use a YouTube video or playlist</h2>
         <div class="small muted">Download it in Downloads, then click Edit video.</div></div>
       <button class="primary" onclick="showDownloads('queue')">Open Downloads</button>
-    </div>
+    </div>`}
     <div class="card">
       <h2>Recent recordings</h2>
       <div id="recent"><span class="spin"></span> <span class="muted">Looking in your OBS folder, Videos, Downloads and other drives…</span></div>
@@ -878,7 +899,7 @@ async function showNew() {
       <div class="rec">
         <div class="grow"><div class="name">${esc(v.name)} ${v.from_obs ? '<span class="badge b-obs">OBS</span>' : ""}</div>
           <div class="small muted">${esc(v.folder)} · ${size(v.size_bytes)} · ${ago(v.modified)}</div></div>
-        <button class="primary" data-path="${esc(v.path)}" onclick="processPath(this.dataset.path)">Process</button>
+        <button class="primary" data-path="${esc(v.path)}" onclick="processPath(this.dataset.path)">${CF_WORKFLOWS ? "Import" : "Process"}</button>
       </div>`).join("") : `<div class="muted">No recordings found. Paste a path or use Browse above.</div>`;
   } catch (e) { $("#recent").innerHTML = `<div class="err">${esc(e.message)}</div>`; }
 }
@@ -893,12 +914,59 @@ async function browseVideo(btn) {
 async function processPath(path) {
   if (!path) return toast("Enter a file path first");
   try {
+    if (CF_WORKFLOWS) {
+      toast("One action: importing, analysing and making Shorts…");
+      const r = await api("/v1/workflows", { method: "POST", body: { path } });
+      await loadProjects();
+      toast(r.workflow?.counts?.ready ? "Shorts are ready to review" : "Working in the background — the Review Queue will fill up");
+      openProject(r.project.id);
+      return;
+    }
     toast("Registering the recording…");
     const r = await api("/v1/ingest", { method: "POST", body: { path } });
     await api(`/v1/projects/${r.project.id}/analyze`, { method: "POST", body: {} });
     await loadProjects();
     openProject(r.project.id);
   } catch (e) { toast("Error: " + e.message); }
+}
+
+// Import VOD from YouTube: one link, then the same analysis -> Shorts -> Review Queue run.
+async function importYouTube() {
+  const url = ($("#ytlink")?.value || "").trim();
+  if (!url) return toast("Paste a YouTube link first");
+  if (!$("#ytok")?.checked) return toast("Tick the permission box first");
+  const kind = dlLinkKind(url);
+  if (!kind) return toast("That doesn't look like a YouTube link");
+  const btn = $("#ytgo");
+  if (btn) { btn.disabled = true; btn.textContent = "Checking…"; }
+  try {
+    if (kind !== "video") { await openDownloadsFor(url); return; }
+    const v = await api("/v1/downloads/preview", { method: "POST", body: { url } });
+    if (v.kind !== "video") { await openDownloadsFor(url); return; }
+    if (v.problem) return toast(v.problem);
+    const r = await api("/v1/downloads", { method: "POST", body: {
+      items: [{ id: v.id, title: v.title, channel: v.channel, duration_s: v.duration_s, thumbnail: v.thumbnail }],
+      confirm_rights: true, workflow: true } });
+    if (!r.added) {
+      // Already downloaded before: make the Shorts from the file that is already here.
+      const data = await api("/v1/downloads");
+      const done = data.items.find(d => d.video_id === v.id && d.status === "completed" && d.file_exists);
+      if (done) { await dlMakeShorts(done.id); return; }
+      toast(r.skipped[0]?.reason || "That video is already in Downloads");
+      await showDownloads("queue");
+      return;
+    }
+    toast("Downloading. The Shorts will wait in the Review Queue when ready.");
+    await showDownloads("queue");
+  } catch (e) { toast(e.message); }
+  finally { const b = $("#ytgo"); if (b) { b.disabled = false; b.textContent = "Download & make Shorts"; } }
+}
+
+// Playlists and channels keep their existing picker; just carry the link over.
+async function openDownloadsFor(url) {
+  await showDownloads("queue");
+  const inp = $("#dllink");
+  if (inp) { inp.value = url; dlKindHint(); dlPreview(); }
 }
 
 // ---------- Downloads ----------
@@ -966,7 +1034,7 @@ async function dlPoll() {
     dlRenderQueue(queue); dlRenderLibrary(false);
     if (!$("#dlsettings").hidden && !$("#dlsettings").innerHTML) dlRenderSettings();
     const busy = queue.some(d => d.status === "downloading" || d.status === "queued") || data.setup.running
-      || lib.some(d => d.editing === "analysing" || d.work);
+      || lib.some(d => d.editing === "analysing" || d.work || d.workflow);
     state.timer = setTimeout(dlPoll, busy ? 1000 : 4000);
   } catch (e) { $("#dlqueue").innerHTML = `<div class="card err">${esc(e.message)}</div>`; state.timer = setTimeout(dlPoll, 4000); }
 }
@@ -1096,7 +1164,7 @@ async function dlAdd(items, playlistTitle) {
 
 // --- queue ---
 function dlRenderQueue(queue) {
-  const sig = JSON.stringify(queue.map(d => [d.id, d.status, Math.round((d.progress || 0) * 1000), d.speed_bps, d.step, d.error, Math.round((d.done_bytes || 0) / 1e6)]));
+  const sig = JSON.stringify(queue.map(d => [d.id, d.status, d.workflow, Math.round((d.progress || 0) * 1000), d.speed_bps, d.step, d.error, Math.round((d.done_bytes || 0) / 1e6)]));
   if (sig === state.dl.sig.queue) return; state.dl.sig.queue = sig;
   const el = $("#dlqueue");
   if (!queue.length) { el.innerHTML = `<div class="card muted">The queue is empty. Paste a video or playlist link above. Finished downloads move to <a href="#" onclick="dlTab('library');return false">Downloaded videos</a>.</div>`; return; }
@@ -1113,7 +1181,7 @@ function dlRenderQueue(queue) {
     return `<div class="rec" style="align-items:flex-start">
       ${dlThumb(d) ? `<img src="${dlThumb(d)}" style="width:128px;aspect-ratio:16/9;object-fit:cover;border-radius:6px" loading="lazy">` : ""}
       <div class="grow" style="min-width:0"><div class="name" style="word-break:normal">${esc(d.title)}</div>
-        <div class="small muted">${[esc(d.channel), d.duration_s ? hms(d.duration_s) : "", QLABEL[d.quality] || d.quality + "p"].filter(Boolean).join(" · ")}${d.playlist_title ? " · from " + esc(d.playlist_title) : ""}</div>
+        <div class="small muted">${[esc(d.channel), d.duration_s ? hms(d.duration_s) : "", QLABEL[d.quality] || d.quality + "p", d.workflow ? "then Shorts" : ""].filter(Boolean).join(" · ")}${d.playlist_title ? " · from " + esc(d.playlist_title) : ""}</div>
         <div class="row" style="margin-top:8px;gap:8px"><span class="badge ${cls}">${label}</span>
           <span class="small">${Math.round((d.progress || 0) * 100)}%</span>
           <span class="small muted">${live ? esc(d.step && !d.step.startsWith("Downloading") ? d.step : "") : ""} ${esc(detail)}</span>
@@ -1160,7 +1228,14 @@ function dlRenderLibrary(force) {
           <div class="small muted" style="word-break:break-all" title="${esc(d.file_path)}">${esc(d.file_path)}</div>
           <div style="margin:8px 0"><span class="badge ${cls}">${el2}</span>${d.file_exists ? "" : ` <span class="badge b-bad">File missing</span>`}</div>${doing}
           <div class="row" style="gap:6px;flex-wrap:wrap">
-            <button class="primary" ${d.file_exists ? "" : "disabled"} onclick="dlEdit('${d.id}')">${d.project_id ? "Open in editor" : "Edit video"}</button>
+            ${CF_WORKFLOWS
+              ? (d.editing === "shorts"
+                  ? `<button class="primary" ${d.file_exists ? "" : "disabled"} onclick="dlMakeShorts('${d.id}')">Make more Shorts</button>
+                     <button ${d.file_exists ? "" : "disabled"} onclick="dlReview('${d.id}')">Review Shorts</button>
+                     <button ${d.file_exists ? "" : "disabled"} onclick="dlEdit('${d.id}')">Open in editor</button>`
+                  : `<button class="primary" ${d.file_exists ? "" : "disabled"} onclick="dlMakeShorts('${d.id}')">Make Shorts</button>
+                     <button ${d.file_exists ? "" : "disabled"} onclick="dlEdit('${d.id}')">${d.project_id ? "Open editor" : "Edit video"}</button>`)
+              : `<button class="primary" ${d.file_exists ? "" : "disabled"} onclick="dlEdit('${d.id}')">${d.project_id ? "Open in editor" : "Edit video"}</button>`}
             <button ${d.file_exists ? "" : "disabled"} onclick="dlAct('${d.id}','reveal')">Show in folder</button>${del}</div></div></div>`; }).join("")}</div>`;
 }
 function dlPlay(id) { state.dl.playing = state.dl.playing === id ? null : id; dlRenderLibrary(true); }
@@ -1174,6 +1249,24 @@ async function dlEdit(id) {
     toast("Opening in the editor…");
     const r = await api(`/v1/downloads/${id}/edit`, { method: "POST" });
     await loadProjects(); openProject(r.project_id);
+  } catch (e) { toast(e.message); }
+}
+async function dlMakeShorts(id) {
+  try {
+    toast("One action: analysing, picking moments and making Shorts.");
+    const r = await api(`/v1/downloads/${id}/workflow`, { method: "POST" });
+    await loadProjects();
+    toast(r.workflow?.counts?.ready ? "Shorts are ready to review" : "Working in the background - the Review Queue will fill up");
+    await showReview("all", 90000);
+  } catch (e) { toast(e.message); }
+}
+async function dlReview(id) {
+  try {
+    const r = await api(`/v1/downloads/${id}/review`, { method: "POST" });
+    toast(r.added
+      ? `Added ${r.added} Short${r.added > 1 ? "s" : ""} to the Review Queue.`
+      : "Everything from this video is already in the Review Queue.");
+    await showReview("all");
   } catch (e) { toast(e.message); }
 }
 
@@ -3149,11 +3242,131 @@ async function viKeep(which) {
   catch (e) { toast(e.message); }
 }
 
+// ---------- Review Queue: the persisted state of every Short ----------
+const RV = { status: "ready", data: null, timer: null, badgeT: null, pendingUntil: 0, playing: null, empty: "" };
+const RV_TABS = [["ready", "Ready"], ["processing", "Processing"], ["approved", "Approved"], ["exported", "Exported"], ["published", "Published"], ["rejected", "Rejected"], ["failed", "Failed"]];
+const RV_LABEL = Object.fromEntries(RV_TABS);
+
+async function showReview(status, pendingMs) {
+  nav("review");
+  if (typeof leaveDownloads === "function") leaveDownloads();
+  if (typeof rlStop === "function") rlStop();
+  history.replaceState(null, "", "#review");
+  RV.status = status || RV.status || "ready";
+  RV.playing = null;
+  if (pendingMs) RV.pendingUntil = Date.now() + pendingMs;
+  await rvLoad();
+}
+
+function rvShow(status) { RV.status = status; RV.playing = null; rvLoad(true); }
+
+function rvBadge(counts) {
+  const n = (counts && counts.ready) || 0;
+  const el = $("#rvnav");
+  if (el) el.textContent = n ? String(n) : "";
+}
+
+async function rvBadgeLoad() {
+  try { rvBadge(await api("/v1/review/counts")); } catch {}
+  clearTimeout(RV.badgeT);
+  RV.badgeT = setTimeout(rvBadgeLoad, 15000);
+}
+
+async function rvLoad(force) {
+  clearTimeout(RV.timer);
+  if (RV.playing && !force) return;
+  const el = $("#main");
+  if (!el) return;
+  if (!el.dataset.rv) el.innerHTML = `<div class="muted small"><span class="spin"></span> Loading the Review Queue…</div>`;
+  const query = RV.status === "all" ? "?limit=200" : `?status=${encodeURIComponent(RV.status)}&limit=200`;
+  let d;
+  try { d = await api("/v1/review" + query); }
+  catch (e) { el.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
+  el.dataset.rv = "1";
+  RV.data = d;
+  const counts = d.counts || {};
+  rvBadge(counts);
+  const tab = (key, label, n) => `<div class="tab ${RV.status === key ? "active" : ""}" tabindex="0" onclick="rvShow('${key}')">${label}<span class="n">${n ?? (counts[key] || "")}</span></div>`;
+  const total = Object.values(counts).reduce((a, b) => a + b, 0);
+  const tabs = RV_TABS.map(([key, label]) => tab(key, label)).join("") + tab("all", "All", total || "");
+  const items = d.items || [];
+  const empty = `<div class="empty"><b>${RV.status === "all" ? "No Shorts yet" : RV.status === "ready" ? "No Shorts ready for review" : "Nothing in " + esc(RV_LABEL[RV.status] || RV.status)}</b>${RV.status === "ready" ? "Make Shorts from a stream and they will wait here for your decision." : "Items move here automatically as their state changes."}${RV.status === "ready" ? `<div class="row"><button class="primary" onclick="showNew()">${ic("plus")} Import VOD</button></div>` : ""}</div>`;
+  RV.empty = empty;
+  el.innerHTML = `<div class="row"><h1 class="grow">Review Queue</h1><button class="ghost" onclick="rvLoad(true)" title="Check again">${ic("refresh")} Refresh</button></div>
+    <div class="sub">Every Short SPHURA makes, with its real state. Approving never uploads.</div>
+    <div class="tabs rvtabs">${tabs}</div>
+    <div class="rvlist" id="rvlist">${items.map(rvCard).join("") || empty}</div>`;
+  const live = (counts.processing || 0) + (counts.approved || 0) > 0;
+  const waiting = (counts.exported || 0) > 0;
+  const pending = Date.now() < RV.pendingUntil;
+  const active = (d.active_workflows || 0) > 0;
+  if ((live || waiting || pending || active) && location.hash.startsWith("#review")) RV.timer = setTimeout(rvLoad, active || pending ? 2000 : live ? 4000 : 10000);
+}
+
+function rvCard(i) {
+  const label = RV_LABEL[i.status] || i.status;
+  const canPlay = !!(i.video_url && i.file_exists);
+  const media = RV.playing === i.id && canPlay
+    ? `<video src="${esc(i.video_url)}" controls autoplay playsinline style="width:100%;aspect-ratio:16/9;background:#000;display:block;object-fit:contain"></video>`
+    : `<div class="thumb" style="background-image:url('${esc(i.thumb_url || "")}');cursor:${canPlay ? "pointer" : "default"}" ${canPlay ? `onclick="rvPlay('${attr(i.id)}')" title="Play this Short"` : ""}>
+        ${i.duration_s ? `<span class="when">${Math.round(i.duration_s)}s</span>` : ""}${canPlay ? `<span class="rvplay">▶</span>` : ""}</div>`;
+  const meta = [i.project, i.style, i.duration_s ? `${i.duration_s}s` : null, i.rank ? `#${i.rank}` : null].filter(Boolean).map(esc).join(" · ");
+  const file = i.file_exists ? (i.stale ? "The file is older than the latest edit" : "Export file ready") : (i.export_path ? "Export file is missing" : "No export file yet");
+  const err = i.error ? `<div class="err small">${esc(i.error)}</div>` : "";
+  const note = i.note ? `<div class="small faint">Note: ${esc(i.note)}</div>` : "";
+  const pub = i.publish ? `<div class="small faint">YouTube: ${esc(i.publish.status || "")}${i.publish.error ? " · " + esc(i.publish.error) : ""}</div>` : "";
+  return `<div class="card" style="padding:0;overflow:hidden;margin:0">${media}
+    <div style="padding:12px">
+      <div class="row" style="gap:8px;align-items:center"><b class="grow" style="font-weight:600">${esc(i.title || "Untitled Short")}</b><span class="rvbadge ${esc(i.status)}">${esc(label)}</span></div>
+      <div class="small muted" style="margin:4px 0">${meta}</div>
+      ${i.stage ? `<div class="small faint">Step: ${esc(i.stage)}</div>` : ""}
+      <div class="small faint">${esc(file)}</div>
+      ${err}${note}${pub}
+      <div class="row" style="gap:6px;flex-wrap:wrap;margin-top:8px">${rvActions(i)}</div>
+    </div>
+  </div>`;
+}
+
+function rvPlay(id) {
+  RV.playing = RV.playing === id ? null : id;
+  clearTimeout(RV.timer);
+  if (RV.playing) {
+    const el = $("#rvlist");
+    if (el && RV.data) el.innerHTML = (RV.data.items || []).map(rvCard).join("") || RV.empty;
+  } else {
+    rvLoad(true);
+  }
+}
+
+function rvActions(i) {
+  const b = [];
+  if (i.video_url && i.file_exists) b.push(`<button onclick="rvPlay('${attr(i.id)}')">${ic(RV.playing === i.id ? "pause" : "play")} ${RV.playing === i.id ? "Pause" : "Play"}</button>`);
+  if (i.clip_id) b.push(`<button onclick="openEditor('${attr(i.clip_id)}')">${ic("edit")} Open</button>`);
+  if (i.status === "ready" || i.status === "approved") b.push(`<button class="primary" onclick="rvAct('approve','${attr(i.id)}')">${ic("check")} Approve</button>`);
+  if (["ready", "approved", "exported"].includes(i.status)) b.push(`<button class="ghost" onclick="rvAct('reject','${attr(i.id)}')">${ic("x")} Reject</button>`);
+  if (i.status === "exported" && i.clip_id) b.push(`<button class="primary" onclick="pbOpen('clip','${attr(i.clip_id)}')">${ic("video")} Publish</button>`);
+  if (i.status === "rejected") b.push(`<button onclick="rvAct('reopen','${attr(i.id)}')">${ic("undo")} Reopen</button>`);
+  if (i.status === "failed") b.push(`<button class="primary" onclick="rvAct('retry','${attr(i.id)}')">${ic("refresh")} Retry</button>`);
+  if (i.publish?.video_id) b.push(`<a class="btn ghost" href="https://youtu.be/${attr(i.publish.video_id)}" target="_blank" rel="noopener">${ic("export")} YouTube</a>`);
+  return b.join("");
+}
+
+async function rvAct(act, id) {
+  if (act === "reject" && !await askBox({ title: "Reject this Short?", ok: "Reject", danger: true, body: "It stays on disk and in the queue. You can reopen it later." })) return;
+  try {
+    const r = await api(`/v1/review/${encodeURIComponent(id)}/${act}`, { method: "POST", body: act === "reject" ? {} : undefined });
+    const msg = act === "approve" ? (r.status === "exported" ? "Approved — export verified" : "Approved — re-rendering") : act === "reject" ? "Rejected" : act === "retry" ? "Retrying" : "Reopened";
+    toast(msg);
+    await rvLoad(true);
+  } catch (e) { toast(e.message); }
+}
+
 // ---------- Start ----------
 (async () => {
-  loadStatus(); localStorage.removeItem("sphura_theme"); pollJobs(); pbWatch();
+  loadStatus(); localStorage.removeItem("sphura_theme"); pollJobs(); pbWatch(); rvBadgeLoad();
   const ps = await loadProjects().catch(() => []);
-  if (location.hash === "#music") showMusic();
+  if (location.hash.startsWith("#review")) showReview();
+  else if (location.hash === "#music") showMusic();
   else if (location.hash === "#reels") showReels();
   else if (location.hash === "#lore") showLore();
   else if (location.hash === "#voice") showVoice();

@@ -23,7 +23,9 @@ from sphura.pipeline.timeline import SignalTimeline
 STORY = "story scene"
 LINE_GAP_S = 4.0  # lines closer than this belong to one scene
 SCENE_MIN_S, SCENE_MAX_S = 15.0, 75.0
-PAD_BEFORE_S, PAD_AFTER_S = 1.5, 2.5
+# Phase 5: a scene starts a little earlier, so the line that sets up the exchange is
+# in the window (and in what the judge reads) even when the scene itself opens cold.
+PAD_BEFORE_S, PAD_AFTER_S = 4.0, 2.5
 GAP_BETWEEN_S = 45.0  # two story windows must be this far apart (peak to peak)
 
 _REVEAL = re.compile(
@@ -179,14 +181,34 @@ def _recurring(lines: list[TranscriptSegment], cast: frozenset[str]) -> frozense
 
 
 def _scenes(lines: list[TranscriptSegment]) -> list[list[TranscriptSegment]]:
+    """Runs of spoken lines. Two phase-5 cases keep setup with its exchange instead of
+    losing it: a scene split by the 75 s cap carries the line it split on into the new
+    scene, and a short (<12 word) run between two scenes joins the scene it follows."""
     out: list[list[TranscriptSegment]] = [[lines[0]]]
     for s in lines[1:]:
         cur = out[-1]
         if s.start_s - cur[-1].end_s <= LINE_GAP_S and s.end_s - cur[0].start_s <= SCENE_MAX_S:
             cur.append(s)
+        elif s.start_s - cur[-1].end_s <= LINE_GAP_S and s.end_s - cur[-1].start_s <= SCENE_MAX_S:
+            out.append([cur[-1], s])  # split by length, not by a pause: keep the setup line
         else:
             out.append([s])
-    return [sc for sc in out if sum(len(s.text.split()) for s in sc) >= 12]
+    kept: list[list[TranscriptSegment]] = []
+    for sc in out:
+        words = sum(len(s.text.split()) for s in sc)
+        if (
+            kept
+            and words < 12
+            and sc[0].start_s - kept[-1][-1].end_s <= LINE_GAP_S
+            # the setup exception may stretch a full scene, but never double it
+            and sc[-1].end_s - kept[-1][0].start_s <= SCENE_MAX_S + 15.0
+        ):
+            # same exchange: the short run is setup, not a scene (skip the line the
+            # 75 s split already carried over, so it is not counted or read twice)
+            kept[-1].extend(s for s in sc if s not in kept[-1])
+        else:
+            kept.append(sc)
+    return [sc for sc in kept if sum(len(s.text.split()) for s in sc) >= 12]
 
 
 def _peak_line(sc: list[TranscriptSegment], topic: frozenset[str], cast: frozenset[str]) -> float:

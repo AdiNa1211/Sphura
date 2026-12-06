@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -23,6 +24,7 @@ from sphura.application.voice_bench import VoiceBenchService
 from sphura.application.voice_intel import VoiceIntelService
 from sphura.application.voice_qa import VoiceQAService
 from sphura.application.voiceover import VoiceoverService
+from sphura.application.workflow import WorkflowService
 from sphura.config import Settings, default_data_dir
 from sphura.domain.models import JobType, MediaAsset
 from sphura.infrastructure.ai.accel import WhisperAccelChecker
@@ -48,7 +50,10 @@ from sphura.infrastructure.media.ffmpeg.toolchain import FFmpegToolchain
 from sphura.infrastructure.media.sniff import MagicBytesSniffer
 from sphura.infrastructure.media.ytdlp import YouTubeImporter
 from sphura.infrastructure.persistence.sqlite.db import SqliteDatabase
-from sphura.infrastructure.persistence.sqlite.downloads import SqliteDownloadRepository
+from sphura.infrastructure.persistence.sqlite.downloads import (
+    Download,
+    SqliteDownloadRepository,
+)
 from sphura.infrastructure.persistence.sqlite.lore import SqliteLoreRepository
 from sphura.infrastructure.persistence.sqlite.publish import SqlitePublishRepository
 from sphura.infrastructure.persistence.sqlite.reels import SqliteReelRepository
@@ -61,6 +66,10 @@ from sphura.infrastructure.persistence.sqlite.repositories import (
     SqliteProjectRepository,
 )
 from sphura.infrastructure.persistence.sqlite.research import SqliteResearchRepository
+from sphura.infrastructure.persistence.sqlite.reviews import (
+    SqliteReviewRepository,
+    SqliteWorkflowRepository,
+)
 from sphura.infrastructure.persistence.sqlite.voice import SqliteVoiceRepository
 from sphura.infrastructure.queue.local_queue import LocalJobQueue
 from sphura.infrastructure.storage.local import LocalSourceReader, LocalWorkspaceStorage
@@ -72,6 +81,8 @@ from sphura.pipeline.signals import SignalsStage
 from sphura.pipeline.stages import ExtractAudioStage, TranscribeStage
 from sphura.pipeline.story_windows import StoryHints, title_terms
 from sphura.ports.ai import LLMProvider
+
+log = logging.getLogger(__name__)
 
 
 @dataclass(slots=True)
@@ -106,14 +117,23 @@ class LocalEngine:
     storage_manager: StorageService
     publish: PublishService
     automake: AutoMakeService
+    workflows: SqliteWorkflowRepository
+    reviews: SqliteReviewRepository
+    workflow: WorkflowService
 
     def start(self) -> None:
         self.queue.start()
         self.downloads.start()
         self.reels.start()
         self.publish.start()
+        try:
+            self.workflow.backfill()
+        except Exception:
+            log.exception("could not import existing Shorts into the Review Queue")
+        self.workflow.start()
 
     def stop(self) -> None:
+        self.workflow.stop()
         self.publish.stop()
         self.reels.stop()
         self.downloads.stop()
@@ -280,7 +300,6 @@ def build_local_engine(settings: Settings) -> LocalEngine:
         people,
     )
     automake = AutoMakeService(settings.data_dir, clips, queries)
-    analyze_handler.after = automake.after_analysis
     publish = PublishService(
         SqlitePublishRepository(db),
         settings.data_dir,
@@ -290,6 +309,36 @@ def build_local_engine(settings: Settings) -> LocalEngine:
         probe,
         lambda uri, times, width: sampler.sample(uri, times, width),
     )
+    workflow_repo = SqliteWorkflowRepository(db)
+    review_repo = SqliteReviewRepository(db)
+    workflow = WorkflowService(
+        ingest,
+        analysis,
+        queries,
+        jobs,
+        workflow_repo,
+        review_repo,
+        clips,
+        clip_repo,
+        publish,
+    )
+
+    def after_analysis(project_id: str) -> None:
+        automake.after_analysis(project_id)
+        workflow.wake()
+
+    analyze_handler.after = after_analysis
+
+    if settings.workflows:
+        def start_download_workflow(d: Download) -> None:
+            # Import VOD -> YouTube: the download finishing is the import.
+            if not d.file_path:
+                raise RuntimeError("the downloaded file is missing")
+            run = workflow.start_run(d.file_path, project_name=d.title)
+            downloads.attach_project(d.id, run.project_id)
+
+        downloads.workflow_start = start_download_workflow
+
     return LocalEngine(
         settings=settings,
         events=events,
@@ -312,6 +361,9 @@ def build_local_engine(settings: Settings) -> LocalEngine:
         reels=reels,
         publish=publish,
         automake=automake,
+        workflows=workflow_repo,
+        reviews=review_repo,
+        workflow=workflow,
         research=research,
         lore=lore,
         lore_scripts=LoreScriptService(

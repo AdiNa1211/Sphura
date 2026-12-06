@@ -10,6 +10,10 @@ from sphura.domain.models import (
     JobStatus,
     MediaAsset,
     Project,
+    ReviewItem,
+    ReviewStatus,
+    Workflow,
+    WorkflowStatus,
 )
 from sphura.pipeline.preferences import Rating
 
@@ -90,6 +94,50 @@ class ClipRepository(Protocol):
         ...
 
     def output_of(self, clip_id: str) -> str | None: ...
+
+
+class WorkflowRepository(Protocol):
+    def add(self, workflow: Workflow) -> None: ...
+    def get(self, workflow_id: str) -> Workflow | None: ...
+    def update(self, workflow: Workflow) -> None: ...
+    def processing_for_project(self, project_id: str) -> Workflow | None:
+        """The run currently driving analysis/selection, if any."""
+        ...
+
+    def list_recent(self, limit: int = 50) -> list[Workflow]: ...
+    def list_processing(self, limit: int = 50) -> list[Workflow]: ...
+
+    def transition(
+        self,
+        workflow_id: str,
+        expected: WorkflowStatus | tuple[WorkflowStatus, ...],
+        **changes: object,
+    ) -> bool:
+        """Apply changes only if the row is still in one of `expected` states."""
+        ...
+
+
+class ReviewRepository(Protocol):
+    def add(self, item: ReviewItem) -> None: ...
+    def get(self, item_id: str) -> ReviewItem | None: ...
+    def get_by_clip(self, clip_id: str) -> ReviewItem | None: ...
+    def update(self, item: ReviewItem) -> None: ...
+    def list(
+        self,
+        project_id: str | None = None,
+        statuses: set[ReviewStatus] | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> list[ReviewItem]: ...
+    def counts(self, project_id: str | None = None) -> dict[ReviewStatus, int]: ...
+    def transition(
+        self,
+        item_id: str,
+        expected: ReviewStatus | tuple[ReviewStatus, ...],
+        **changes: object,
+    ) -> bool:
+        """Apply changes only if the row is still in one of `expected` states."""
+        ...
 
 
 class FeedbackRepository(Protocol):

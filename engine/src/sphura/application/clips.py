@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from sphura.application.queries import QueryService
+from sphura.config import selection_v2
 from sphura.domain.clip_codec import clip_to_dict
 from sphura.domain.errors import ConflictError, InvalidMediaError, NotFoundError, SphuraError
 from sphura.domain.models import (
@@ -30,7 +31,7 @@ from sphura.domain.models import (
 from sphura.pipeline import reframe
 from sphura.pipeline.candidates import FINALE
 from sphura.pipeline.captions import CAPTION_PRESETS, apply_known, caption_preset
-from sphura.pipeline.clips import build_clip
+from sphura.pipeline.clips import build_clip, snap_to_sentences
 from sphura.pipeline.copywriter import COPY_VERSION, on_screen_text, render_txt, write_copy
 from sphura.pipeline.effects import (
     STYLE_VERSION,
@@ -54,15 +55,19 @@ from sphura.pipeline.planner import (
     Plan,
     beat_plans,
     budget,
+    moment_beat,
     subtitle_lines,
     tune_music,
 )
 from sphura.pipeline.planner import cut as cut_plan
+from sphura.pipeline.preferences import TasteModel
+from sphura.pipeline.ranking import RankedHighlight, shortlist, shortlist_explained, tier_reason
 from sphura.pipeline.reframe import plan_reframe
 from sphura.pipeline.score import MOODS, ScorePlan, base_bpm, compose, fit_bpm, mood_for
 from sphura.pipeline.score import write_wav as write_score
 from sphura.pipeline.styles import (
     CUT_VERSION,
+    ensure_span,
     fit_length,
     geometry,
     style_aspect,
@@ -88,6 +93,35 @@ def shorts_folder(project_name: str) -> Path:
 def slugify(text: str, limit: int = 40) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
     return slug[:limit].rstrip("-") or "clip"
+
+
+def _worthy(
+    r: RankedHighlight,
+    taste: TasteModel | None,
+    reviewed: bool,
+    include_maybe: bool,
+) -> bool:
+    """A moment worth posting: TOP/STRONG (or any tier with include_maybe) and not
+    rejected by the taste model. `select` and `generate` share this so a workflow run
+    and the manual Make Shorts button pick the same moments."""
+    if taste is not None and taste.rejected(r.candidate):
+        return False
+    return include_maybe or not reviewed or r.tier in (HighlightTier.TOP, HighlightTier.STRONG)
+
+
+def why_not_worthy(
+    r: RankedHighlight,
+    taste: TasteModel | None,
+    reviewed: bool,
+    include_maybe: bool,
+) -> str:
+    """The other half of `_worthy` (plan 5.9): why a moment never reached the run."""
+    if taste is not None and taste.rejected(r.candidate):
+        return "you rejected this moment in the Review Queue"
+    if not include_maybe and reviewed and r.tier not in (HighlightTier.TOP, HighlightTier.STRONG):
+        j = r.candidate.judgement
+        return tier_reason(j, r.score, r.tier)
+    return "not selected"
 
 
 OVERLAY_STYLES = ("hook", "caps", "plain", "bar")
@@ -128,6 +162,35 @@ class ClipService:
         self._ctx: tuple[Any, Any] = (None, None)  # (judgement, transcript) of the clip in hand
         self.on_replan: Callable[[Clip], Any] | None = None  # set by the container (voice-over)
 
+    def select(
+        self, project_id: str, top: int = 4, include_maybe: bool = False
+    ) -> list[RankedHighlight]:
+        """The moments one run should cut (plan 5.7): `generate`'s pick returned without
+        building clips, so the caller can give each moment a single best-fit style.
+        `top` is the maximum number of unique moments, not a per-style count."""
+        return self.select_explained(project_id, top, include_maybe)[0]
+
+    def select_explained(
+        self, project_id: str, top: int = 4, include_maybe: bool = False
+    ) -> tuple[list[RankedHighlight], dict[str, str]]:
+        """`select` plus a why-line per moment of the video (plan 5.9): why the chosen
+        ones were cut, and why every other one was not (tier gate, your reject vote,
+        duplicate arc, category/format cap, floor, run already full)."""
+        everything = self._queries.highlights(project_id)
+        reviewed = any(r.tier is not None for r in everything)
+        taste = self._queries.taste()
+        worthy: list[RankedHighlight] = []
+        reasons: dict[str, str] = {}
+        for r in everything:
+            if _worthy(r, taste, reviewed, include_maybe):
+                worthy.append(r)
+            else:
+                reasons[r.candidate.id] = why_not_worthy(r, taste, reviewed, include_maybe)
+        # One moment per arc, at most two per category/format, nothing below the floor
+        chosen, picked = shortlist_explained(worthy, top)
+        reasons.update(picked)
+        return chosen, reasons
+
     def generate(
         self,
         project_id: str,
@@ -152,20 +215,9 @@ class ClipService:
         hints = hints or {}
         reviewed = any(r.tier is not None for r in everything)
         taste = self._queries.taste()
-        worthy = [
-            r
-            for r in everything
-            if not (taste and taste.rejected(r.candidate))
-            and (
-                include_maybe or not reviewed or r.tier in (HighlightTier.TOP, HighlightTier.STRONG)
-            )
-        ]
-        # A fight's finale always makes it in when the AI judged it a highlight
-        ranked = worthy[:top] + [
-            r for r in worthy[top:]
-            if FINALE in r.candidate.drivers
-            and r.candidate.judgement is not None and r.candidate.judgement.is_highlight
-        ]  # fmt: skip
+        worthy = [r for r in everything if _worthy(r, taste, reviewed, include_maybe)]
+        # One moment per arc, at most two per category/format, nothing below the floor
+        ranked = shortlist(worthy, top)
         if only is not None:
             by_id = {r.candidate.id: r for r in everything}
             ranked = [by_id[c] for c in only if c in by_id]
@@ -192,18 +244,42 @@ class ClipService:
                 # Each style/length cuts the moment differently: start from the full moment
                 base = build_clip(r, tl, transcript)
                 clip.style = style
+                j = r.candidate.judgement
+                payoff = j.payoff_s if (j and j.payoff_seen and j.payoff_s is not None) else None
                 key = key_moment(base, r.candidate.peak_s, tl, wav)
+                # The judged payoff is the moment: meme/cinematic cut around it; hype
+                # keeps its cold-open impact key but still has to show the outcome.
+                centred = payoff is not None and style in ("meme", "cinematic")
+                if centred:
+                    key = payoff
                 finale = FINALE in r.candidate.drivers and bool(base.segments)
-                if length_s:
-                    if finale:  # finales pay off at the end: keep the ending in
-                        key = max(s.end_s for s in base.segments) - length_s * 0.3
+                media = None
+                if length_s or payoff is not None:
                     asset = self._assets.get(clip.asset_id)
-                    src = asset.media_info.duration_s if asset and asset.media_info else 1e9
+                    media = asset.media_info if asset else None
+                if length_s:
+                    if payoff is None and finale:  # finales pay off at the end
+                        key = max(s.end_s for s in base.segments) - length_s * 0.3
+                    src = media.duration_s if media else 1e9
                     clip.segments = fit_length(base.segments, key, style, length_s, src)
                 else:
-                    if finale:
+                    if payoff is None and finale:
                         key = max(key, max(s.end_s for s in base.segments) - window_after(style))
                     clip.segments = trim_for_style(base.segments, key, style)
+                    if selection_v2() and (beat := moment_beat(r.candidate, transcript)):
+                        # One continuous beat for a story/lore moment (plan phase 5):
+                        # only the exchange's pieces stay. ensure_span below widens the
+                        # judged payoff back in if the beat somehow misses it.
+                        inside = [
+                            TimeRange(max(s.start_s, beat.start_s), min(s.end_s, beat.end_s))
+                            for s in clip.segments
+                            if s.end_s > beat.start_s and s.start_s < beat.end_s
+                        ]
+                        if inside:
+                            clip.segments = inside
+                max_s = media.duration_s if media else None
+                clip.segments = snap_to_sentences(clip.segments, transcript, max_s=max_s)
+                clip.segments = ensure_span(clip.segments, payoff, max_s=max_s)
                 clip.overlays, clip.effects, clip.crop_path = base.overlays, [], []
                 if new_style:
                     clip.publish = {}

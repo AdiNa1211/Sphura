@@ -7,6 +7,7 @@ import numpy.typing as npt
 
 from sphura.domain.models import (
     MIN_CLIP_S,
+    AIJudgement,
     AspectRatio,
     Clip,
     TextOverlay,
@@ -21,6 +22,25 @@ EDGE_DEAD_MIN_S = 1.5  # dead lead-in/tail shorter than this is kept
 KEEP_MARGIN_S = 0.4  # keep a little of each dead stretch so cuts don't feel abrupt
 MIN_PIECE_S = 1.0  # don't leave slivers of footage between two cuts
 HOOK_S = 3.0
+PAYOFF_LEAD_S = 4.0  # quiet setup protected when no hook instant was judged
+PAYOFF_TAIL_S = 2.0  # reaction beat after the outcome: never cut as dead air
+SENTENCE_SNAP_S = 2.0  # a style-trimmed edge this close to a boundary moves to it
+
+
+def protected_range(j: AIJudgement | None) -> TimeRange | None:
+    """hook -> payoff + reaction: dead time may never be cut from inside this, or the
+    landing of the moment (often quiet) disappears from the clip."""
+    if j is None:
+        return None
+    end = j.payoff_s + PAYOFF_TAIL_S if (j.payoff_seen and j.payoff_s is not None) else None
+    start = j.hook_s
+    if start is None and end is not None and j.payoff_s is not None:
+        start = j.payoff_s - PAYOFF_LEAD_S
+    if end is None and j.hook_s is not None:
+        end = j.hook_s + PAYOFF_TAIL_S
+    if start is None or end is None or end <= start:
+        return None
+    return TimeRange(max(0.0, start), end)
 
 
 def build_clip(
@@ -28,8 +48,8 @@ def build_clip(
 ) -> Clip:
     c = r.candidate
     span = c.clip_range
-    segments = remove_dead_time(span, tl, transcript) if tl else [span]
     j = c.judgement
+    segments = remove_dead_time(span, tl, transcript, protected_range(j)) if tl else [span]
     title = (j.title if j and j.title else "") or f"Moment at {_hms(c.peak_s)}"
     overlays = []
     if j and j.hook:
@@ -63,10 +83,15 @@ def dead_mask(tl: SignalTimeline, transcript: Transcript | None) -> npt.NDArray[
 
 
 def remove_dead_time(
-    span: TimeRange, tl: SignalTimeline, transcript: Transcript | None
-) -> list[TimeRange]:
+    span: TimeRange, tl: SignalTimeline, transcript: Transcript | None,
+    protect: TimeRange | None = None,
+) -> list[TimeRange]:  # fmt: skip
     hop = tl.hop_s
     mask = dead_mask(tl, transcript)
+    if protect is not None:  # a quiet reaction inside the payoff still belongs on screen
+        pa = int(protect.start_s / hop)
+        pb = min(tl.length, int(np.ceil(protect.end_s / hop)))
+        mask[max(0, pa) : pb] = False
     a, b = int(span.start_s / hop), min(tl.length, int(np.ceil(span.end_s / hop)))
     runs = _runs(mask[a:b])
 
@@ -94,6 +119,37 @@ def remove_dead_time(
     if not pieces or sum(p.duration_s for p in pieces) < MIN_CLIP_S:
         return [span]
     return pieces
+
+
+def snap_to_sentences(
+    segments: list[TimeRange],
+    transcript: Transcript | None,
+    tolerance_s: float = SENTENCE_SNAP_S,
+    max_s: float | None = None,
+) -> list[TimeRange]:
+    """Style trimming re-introduces the mid-sentence edges candidate snapping removed:
+    move each edge out to a sentence boundary when one is within `tolerance_s`.
+    Edges only move outward, so a contained payoff stays contained. `max_s` keeps the
+    end inside the source file."""
+    if not segments or transcript is None or not transcript.segments:
+        return segments
+    out: list[TimeRange] = []
+    for i, seg in enumerate(segments):
+        a, b = seg.start_s, seg.end_s
+        for s in transcript.segments:
+            if s.start_s < a < s.end_s and a - s.start_s <= tolerance_s:
+                a = s.start_s
+            if s.start_s < b < s.end_s and s.end_s - b <= tolerance_s:
+                b = s.end_s + 0.2
+        if out:  # snapped pieces must never run into each other
+            a = max(a, out[-1].end_s + 0.1)
+        if i + 1 < len(segments):
+            b = min(b, segments[i + 1].start_s - 0.1)
+        if max_s is not None:
+            b = min(b, max_s)
+        if b - a >= 0.5:
+            out.append(TimeRange(a, b))
+    return out or segments
 
 
 def _runs(mask: npt.NDArray[np.bool_]) -> list[tuple[int, int]]:

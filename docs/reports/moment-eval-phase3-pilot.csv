@@ -1,0 +1,23 @@
+project,rank,tier,source_start_s,source_end_s,style,duration_s,quality,entertainment,payoff_s,contains_payoff,setup_s,reaction_s,starts_mid_sentence,ends_mid_sentence,title
+GoW Part 8: The Norns,1,top,6642.5,6697.0,meme,20.0,8,8,6687.5,True,14.0,6.0,False,True,Kratos's Resolve: 'Atreus... I am coming!'
+GoW Part 8: The Norns,1,top,6642.5,6697.0,cinematic,19.5,8,8,6687.5,True,11.0,8.5,False,False,Kratos's Resolve: 'Atreus... I am coming!'
+GoW Part 8: The Norns,2,top,7454.5,7475.0,meme,16.4,8,8,7466.5,True,10.4,6.0,False,False,Unexpected Strike in the Snow
+GoW Part 8: The Norns,2,top,7454.5,7475.0,cinematic,16.8,8,8,7466.5,True,10.4,6.4,False,False,Unexpected Strike in the Snow
+GoW Part 8: The Norns,3,top,1585.0,1640.0,meme,20.0,7,7,1612.5,True,14.0,6.0,False,False,Defeating The Hateful
+GoW Part 8: The Norns,3,top,1585.0,1640.0,cinematic,18.4,7,7,1612.5,True,11.0,7.4,False,False,Defeating The Hateful
+GoW Part 8: The Norns,12,strong,5342.5,5358.0,meme,15.5,6,6,5352.5,True,10.0,5.5,False,False,Uncovering Ancient History in the Snow
+GoW Part 8: The Norns,12,strong,5342.5,5358.0,cinematic,15.5,6,6,5352.5,True,10.0,5.5,False,False,Uncovering Ancient History in the Snow
+GoW Part 1: Thor,1,strong,3526.5,3543.5,meme,17.0,8,8,,,,,False,False,Taking Down THOR
+GoW Part 1: Thor,1,strong,3526.5,3543.5,cinematic,16.8,8,8,,,,,False,False,Taking Down THOR
+GoW Part 1: Thor,2,strong,2245.5,2301.0,meme,20.0,8,8,,,,,False,False,The Final Blow in the Snow
+GoW Part 1: Thor,2,strong,2245.5,2301.0,cinematic,19.0,8,8,,,,,False,False,The Final Blow in the Snow
+GoW Part 1: Thor,3,strong,3792.0,3846.0,meme,20.0,7,7,,,,,False,False,The Blood Debt is Paid
+GoW Part 1: Thor,3,strong,3792.0,3846.0,cinematic,19.0,7,7,,,,,False,False,The Blood Debt is Paid
+GoW Part 1: Thor,4,strong,1245.5,1263.0,meme,17.0,6,6,,,,,False,False,A Dramatic Cinematic Shift
+GoW Part 1: Thor,4,strong,1245.5,1263.0,cinematic,17.5,6,6,,,,,False,False,A Dramatic Cinematic Shift
+PBZ live,1,top,2779.5,2837.5,meme,20.0,8,8,2831.0,True,14.0,6.0,False,False,Massive Energy Blast Finisher
+PBZ live,1,top,2779.5,2837.5,cinematic,17.5,8,8,2831.0,True,11.0,6.5,False,False,Massive Energy Blast Finisher
+PBZ live,2,top,3540.5,3559.5,meme,18.5,7,7,3553.0,True,12.5,6.0,False,False,Crushing Blow to the Armored Giant
+PBZ live,2,top,3540.5,3559.5,cinematic,17.5,7,7,3553.0,True,11.0,6.5,False,False,Crushing Blow to the Armored Giant
+PBZ HellWalker,1,strong,1257.5,1312.5,meme,21.2,7,8,,,,,False,False,"Fighting Peng Meng, the Axemaster"
+PBZ HellWalker,1,strong,1257.5,1312.5,cinematic,19.0,7,8,,,,,False,False,"Fighting Peng Meng, the Axemaster"

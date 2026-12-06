@@ -1,0 +1,21 @@
+project,rank,tier,source_start_s,source_end_s,style,duration_s,quality,entertainment,payoff_s,contains_payoff,setup_s,reaction_s,starts_mid_sentence,ends_mid_sentence,reason,title
+GoW Part 8: The Norns,1,top,6642.5,6697.0,meme,20.0,7,8,,,,,False,False,"TOP 0.89, arc 'atreus'",Kratos's Resolve to Atreus
+GoW Part 8: The Norns,1,top,6642.5,6697.0,cinematic,19.0,7,8,,,,,False,False,"TOP 0.89, arc 'atreus'",Kratos's Resolve to Atreus
+GoW Part 8: The Norns,2,strong,3745.5,3801.9,meme,17.8,6,7,3798.1,True,14.0,3.8,False,False,"STRONG 0.80, arc 'regiondiscovered'",Freyaa claims the Fjoturlund crest
+GoW Part 8: The Norns,2,strong,3745.5,3801.9,cinematic,14.8,6,7,3798.1,True,11.0,3.8,False,False,"STRONG 0.80, arc 'regiondiscovered'",Freyaa claims the Fjoturlund crest
+GoW Part 1: Thor,1,top,2245.5,2301.0,meme,20.0,7,8,2275.5,True,14.0,6.0,False,False,TOP 0.89,Final Blow to the Armored Giant
+GoW Part 1: Thor,1,top,2245.5,2301.0,cinematic,19.0,7,8,2275.5,True,11.0,8.0,False,False,TOP 0.89,Final Blow to the Armored Giant
+GoW Part 1: Thor,2,strong,3533.5,3586.0,meme,20.1,5,9,,,,,False,False,"STRONG 0.93, arc 'thor'",Thor vs Kratos: The Final Struggle
+GoW Part 1: Thor,2,strong,3533.5,3586.0,cinematic,20.1,5,9,,,,,False,False,"STRONG 0.93, arc 'thor'",Thor vs Kratos: The Final Struggle
+GoW Part 1: Thor,3,strong,1245.5,1263.0,meme,17.0,5,8,1256.5,True,11.0,6.0,False,False,STRONG 0.82,Kratos's Emotional Reaction
+GoW Part 1: Thor,3,strong,1245.5,1263.0,cinematic,17.5,5,8,1256.5,True,11.0,6.5,False,False,STRONG 0.82,Kratos's Emotional Reaction
+GoW Part 1: Thor,5,strong,2889.5,2912.5,meme,11.2,5,8,,,,,False,False,STRONG 0.76,Kratos's Stand in the Snow
+GoW Part 1: Thor,5,strong,2889.5,2912.5,cinematic,13.2,5,8,,,,,False,False,STRONG 0.76,Kratos's Stand in the Snow
+PBZ live,1,top,2779.5,2837.5,meme,20.0,8,8,2831.0,True,14.0,6.0,False,False,TOP 0.80,Massive Energy Blast Finisher
+PBZ live,1,top,2779.5,2837.5,cinematic,17.5,8,8,2831.0,True,11.0,6.5,False,False,TOP 0.80,Massive Energy Blast Finisher
+PBZ live,2,top,3540.5,3559.5,meme,18.5,7,7,3553.0,True,12.5,6.0,False,False,TOP 0.78,Crushing Blow to the Armored Giant
+PBZ live,2,top,3540.5,3559.5,cinematic,17.5,7,7,3553.0,True,11.0,6.5,False,False,TOP 0.78,Crushing Blow to the Armored Giant
+PBZ HellWalker,1,strong,1257.5,1312.5,meme,21.2,7,8,,,,,False,False,"STRONG 0.81, arc 'festeringsecret'","Fighting Peng Meng, the Axemaster"
+PBZ HellWalker,1,strong,1257.5,1312.5,cinematic,19.0,7,8,,,,,False,False,"STRONG 0.81, arc 'festeringsecret'","Fighting Peng Meng, the Axemaster"
+PBZ HellWalker,2,strong,1328.8,1363.2,meme,17.4,5,8,1359.8,True,14.0,3.4,False,False,"STRONG 0.78, arc 'etherealswordsman'",Soul and the Ethereal Swordsman
+PBZ HellWalker,2,strong,1328.8,1363.2,cinematic,14.4,5,8,1359.8,True,11.0,3.4,False,False,"STRONG 0.78, arc 'etherealswordsman'",Soul and the Ethereal Swordsman

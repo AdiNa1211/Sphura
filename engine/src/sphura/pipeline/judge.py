@@ -26,7 +26,9 @@ from sphura.domain.models import (
     HighlightCategory,
     MediaAsset,
     TimeRange,
+    bound_refined,
 )
+from sphura.domain.transcript import TranscriptSegment
 from sphura.infrastructure.ai.http import AIProviderError
 from sphura.pipeline.candidates import CandidateWindow
 from sphura.pipeline.manifest import stage_key
@@ -36,7 +38,7 @@ from sphura.ports.storage import StorageProvider
 
 log = logging.getLogger(__name__)
 
-PROMPT_VERSION = 6  # v6: episode context; story scenes judged by story weight
+PROMPT_VERSION = 7  # v7: retention rubric (entertainment, context, payoff strength)
 FRAMES_PER_CANDIDATE = 8
 FRAME_WIDTH = 512
 READ_WIDTH = 1280  # close-ups of subtitles / HUD, so names can actually be read
@@ -121,6 +123,45 @@ SCHEMA: dict[str, Any] = {
         "payoff_offset_s": {"type": "number"},
         "hook_offset_s": {"type": "number"},
         "visual": {"type": "string", "enum": ["good", "dark", "cluttered", "blurry"]},
+        "entertainment": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10,
+            "description": "Would a cold viewer watch to the end and want more? "
+            "1-3 skip, 4-5 competent but forgettable, 6-7 strong, 8-9 exceptional, 10 all-time",
+        },
+        "hook_strength": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3,
+            "description": "Does the first ~1.5 s create a question or visual jolt? "
+            "0 none, 1 mild, 2 strong, 3 instant",
+        },
+        "context_needed": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3,
+            "description": "How much prior knowledge does a cold viewer need? "
+            "0 self-contained, 1 one line, 2 needs the previous scene, 3 incomprehensible",
+        },
+        "payoff_strength": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3,
+            "description": "How visible and satisfying is the outcome? "
+            "0 none, 1 implied, 2 visible, 3 visible + reaction",
+        },
+        "reaction_seen": {
+            "type": "boolean",
+            "description": "A character or player visibly reacts after the payoff",
+        },
+        "originality": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3,
+            "description": "How fresh is this relative to ordinary play? "
+            "0 routine, 1 familiar, 2 fresh, 3 genuinely surprising",
+        },
     },
     "required": [
         "on_screen_dialogue",
@@ -148,12 +189,40 @@ SCHEMA: dict[str, Any] = {
         "payoff_offset_s",
         "hook_offset_s",
         "visual",
+        "entertainment",
+        "hook_strength",
+        "context_needed",
+        "payoff_strength",
+        "reaction_seen",
+        "originality",
     ],
 }
 
-SYSTEM = """You are an experienced short-form video editor for gaming content (TikTok, \
-YouTube Shorts, Instagram Reels). You review ONE candidate moment cut from a long recording \
-and decide whether it would make an engaging standalone short.
+SYSTEM = """You are programming a Shorts feed, not logging highlights.
+Judge the moment as a cold viewer who has never seen this game or this VOD. You review \
+ONE candidate moment cut from a long recording.
+
+A strong Short has:
+1. a hook in the first 1.5 seconds,
+2. enough context by ~3 seconds to know who is doing what and why it matters,
+3. escalation or tension,
+4. a visible payoff,
+5. a reaction or a beat after the payoff that lets it land.
+
+Do not reward loudness, a boss bar, a finisher, or a cutscene by itself.
+Most boss kills are routine: entertainment 3-5 even when quality is 6-7.
+A quiet story scene can be entertainment 8+ if the stakes are clear and the \
+dialogue pays off without prior context.
+
+Penalise:
+- starting mid-action or mid-sentence,
+- no visible outcome,
+- no reaction after the outcome,
+- needing the previous 30 seconds to understand,
+- menus/HUD clutter,
+- the same fight we have already seen in this run.
+
+Use the full 1-10 range. A 7 is already good; 8+ is exceptional.
 
 First READ, then judge:
 - on_screen_dialogue: copy every subtitle line visible in the "Subtitle close-up" images, \
@@ -194,7 +263,8 @@ or in the transcript. Do not guess which game this is. Say "the player" otherwis
 - category: action (intense combat, boss fight), clutch (survival or win against the odds, \
 skillful play), funny (fails, glitches, humour, reactions), cinematic (scenery, cutscene, \
 dramatic reveal), unexpected (rare or surprising events), none.
-- title: at most 60 characters, specific to what happens.
+- title: at most 60 characters. Name the specific enemy, place, or action. Never submit \
+"Taking Down the Armored Giant" if a more specific detail is visible.
 - hook: at most 45 characters of on-screen opening text, different from the title. It \
 must be true to the clip: no counts, "one hit", "1vX", HP or win/loss claims unless the \
 frames or transcript clearly show them; no fake stakes. If unsure, describe the moment.
@@ -223,6 +293,19 @@ fight is not over. payoff_seen: true only if payoff_what names a visible outcome
 - payoff_offset_s / hook_offset_s: seconds from window start of the payoff and of the most \
 gripping instant (the best possible first second of a Short).
 - visual: good, dark (hard to see), cluttered (menus/HUD over the action) or blurry.
+Retention fields (answer for every moment):
+- entertainment 1-10: your willingness to keep watching, not production value. Would a \
+cold viewer stop, understand, and watch to the end?
+- hook_strength 0-3: does the first ~1.5 s create a question or a visual jolt? \
+0 none, 1 mild, 2 strong, 3 instant.
+- context_needed 0-3: what the clip itself must explain; do not count the episode \
+context the pipeline already gave you. 0 self-contained, 3 incomprehensible without \
+the previous scene.
+- payoff_strength 0-3: 0 if the outcome is only implied or the health bar is still up; \
+3 if the outcome is visible and lands with a reaction.
+- reaction_seen: true only if a face/body/player reaction is visible after the outcome.
+- originality 0-3: 0 for the 40th identical armored-enemy finisher; 3 for a glitch, \
+an unusual mechanic, a genuine surprise.
 - Episode context (when given) says where the moment sits in the episode and what the \
 episode is about. A story scene that advances that main topic (a reveal, a confrontation, \
 an emotional turn) is rated by its story weight, not its action: it can be 8+ with no \
@@ -315,20 +398,22 @@ _RISKY_CLAIM = re.compile(
 
 
 def rubric_quality(d: dict[str, Any]) -> float:
-    """1-10 from factual answers. Small vision models describe well but rate nearly
-    everything 8-9; a fixed rubric over what they saw spreads moments apart."""
+    """1-10 from factual answers (plan 5.2). Small vision models describe well but rate
+    nearly everything 8-9; a fixed rubric over what they saw spreads moments apart and
+    stops the "boss finisher = 8" floor."""
     q = 4.0
-    q += 1.0 if d.get("kill_or_finisher") else 0.0
-    q += 1.0 if d.get("player_dies_or_fails") else 0.0
-    q += 1.0 if d.get("boss_or_giant_enemy") else 0.0
+    q += 0.75 if d.get("kill_or_finisher") else 0.0
+    q += 0.75 if d.get("player_dies_or_fails") else 0.0
+    q += 0.75 if d.get("boss_or_giant_enemy") else 0.0
     q += 0.5 if d.get("multiple_enemies") else 0.0
-    q += 1.0 if d.get("cutscene_or_story") else 0.0
-    q += 2.0 if d.get("rare_or_surprising") else 0.0
-    q += 2.0 if d.get("funny") else 0.0
-    q -= 1.5 if d.get("routine_combat") else 0.0
+    q += 0.75 if d.get("cutscene_or_story") else 0.0
+    q += 1.5 if d.get("rare_or_surprising") else 0.0
+    q += 1.5 if d.get("funny") else 0.0
+    q -= 2.0 if d.get("routine_combat") else 0.0
     q += 0.5 if d.get("outcome_clear") else -1.0
-    q += {"high": 1.5, "medium": 0.5}.get(str(d.get("spectacle")), 0.0)
+    q += {"high": 1.0, "medium": 0.25}.get(str(d.get("spectacle")), 0.0)
     q -= {"some": 1.0, "mostly": 4.0}.get(str(d.get("menu_or_loading")), 0.0)
+    q -= 0.5 if str(d.get("visual")) in ("dark", "blurry") else 0.0
     return min(max(q, 1.0), 10.0)
 
 
@@ -341,6 +426,25 @@ def guard_claims(text: str) -> bool:
     return not _RISKY_CLAIM.search(text)
 
 
+def _retention(d: dict[str, Any], quality: int, payoff: bool) -> dict[str, Any]:
+    """v7 retention answers (plan 5.2). Anything missing gets the plan's compat default
+    (plan 10), so old judgements load unchanged and a model that skips a field can never
+    crash the keep gate."""
+
+    def opt(key: str, lo: int, hi: int, default: int) -> int:
+        v = d.get(key)
+        return default if v is None else _int(v, lo, hi)
+
+    return {
+        "entertainment": opt("entertainment", 1, 10, quality),
+        "hook_strength": opt("hook_strength", 0, 3, 1),
+        "context_needed": opt("context_needed", 0, 3, 0),
+        "payoff_strength": opt("payoff_strength", 0, 3, 2 if payoff else 0),
+        "reaction_seen": bool(d.get("reaction_seen")),
+        "originality": opt("originality", 0, 3, 1),
+    }
+
+
 def parse_judgement(text: str, w: CandidateWindow, provider: str) -> AIJudgement:
     d: dict[str, Any] = json.loads(text)
     cat = str(d.get("category", "none")).lower()
@@ -351,9 +455,17 @@ def parse_judgement(text: str, w: CandidateWindow, provider: str) -> AIJudgement
     tags = tuple(label for key, label in _TAG_LABELS.items() if d.get(key))
     if d.get("spectacle") == "high":
         tags += ("high spectacle",)
+    payoff = bool(d.get("payoff_seen")) and len(str(d.get("payoff_what", "")).strip()) >= 4
+    payoff_s = _offset(d.get("payoff_offset_s"), w) if payoff else None
+    hook_s = _offset(d.get("hook_offset_s"), w)
     refined = None
     if b - a >= MIN_REFINED_S and (a > 0.5 or b < w.duration_s - 0.5):
-        refined = TimeRange(w.start_s + a, w.start_s + b)
+        # The model's tight edges can hide the payoff or start mid-sentence: repair
+        # them here so HighlightCandidate.clip_range can never omit the moment.
+        s0, s1 = _snap_sentences(w.start_s + a, w.start_s + b, w.transcript)
+        refined = bound_refined(
+            TimeRange(s0, s1), TimeRange(w.start_s, w.end_s), payoff_s, hook_s
+        )
     dialogue = tuple(
         (str(x.get("speaker", "")).strip(), str(x.get("text", "")).strip())
         for x in d.get("on_screen_dialogue") or []
@@ -374,21 +486,24 @@ def parse_judgement(text: str, w: CandidateWindow, provider: str) -> AIJudgement
     intensity = _int(d.get("intensity"), 0, 10)
     visual = str(d.get("visual", "good"))
     confidence = float(min(max(float(d.get("confidence", 0.5)), 0.0), 1.0))
-    payoff = bool(d.get("payoff_seen")) and len(str(d.get("payoff_what", "")).strip()) >= 4
     q = rubric_quality(d)
-    if emotion >= 7 and d.get("dialogue_matters"):
-        q += 1.0  # a strong scene, even without action
-    if visual in ("dark", "blurry"):
-        q -= 1.0
-    q = min(max(q, 1.0), 10.0)
-    quality = round(0.8 * q + 0.2 * model_q)
-    # The model says yes to most moments; only keep the ones the evidence supports
+    quality = round(0.8 * min(max(q, 1.0), 10.0) + 0.2 * model_q)
+    retention = _retention(d, quality, payoff)
+    # The model says yes to most moments; only keep what a cold viewer would watch
+    # (plan 5.2): entertainment 6+, or a real story/funny/rare exception, with a payoff.
     keep = (
         bool(d.get("is_highlight"))
         and category is not None
         and d.get("menu_or_loading") != "mostly"
         and confidence >= 0.35
-        and (quality >= 6 or emotion >= 7 or bool(d.get("funny")))
+        and retention["context_needed"] <= 2
+        and (
+            retention["entertainment"] >= 6
+            or (emotion >= 8 and bool(d.get("dialogue_matters")))
+            or bool(d.get("funny"))
+            or bool(d.get("rare_or_surprising"))
+        )
+        and (payoff or emotion >= 7 or bool(d.get("funny")) or bool(d.get("rare_or_surprising")))
     )
     return AIJudgement(
         provider=provider,
@@ -413,9 +528,15 @@ def parse_judgement(text: str, w: CandidateWindow, provider: str) -> AIJudgement
         intensity=intensity,
         dialogue_matters=bool(d.get("dialogue_matters")),
         payoff_seen=payoff,
-        payoff_s=_offset(d.get("payoff_offset_s"), w) if payoff else None,
-        hook_s=_offset(d.get("hook_offset_s"), w),
+        payoff_s=payoff_s,
+        hook_s=hook_s,
         visual=visual if visual in ("good", "dark", "cluttered", "blurry") else "",
+        entertainment=retention["entertainment"],
+        hook_strength=retention["hook_strength"],
+        context_needed=retention["context_needed"],
+        payoff_strength=retention["payoff_strength"],
+        reaction_seen=retention["reaction_seen"],
+        originality=retention["originality"],
     )
 
 
@@ -449,6 +570,19 @@ def _offset(v: Any, w: CandidateWindow) -> float | None:
     except (TypeError, ValueError):
         return None
     return w.start_s + min(max(x, 0.0), w.duration_s)
+
+
+def _snap_sentences(
+    a: float, b: float, segments: list[TranscriptSegment], tol: float = 4.0
+) -> tuple[float, float]:
+    """Move a mid-sentence edge out to the nearest sentence boundary when one is close.
+    Edges only move outward (start earlier, end later), so the payoff stays inside."""
+    for s in segments:
+        if s.start_s < a < s.end_s and a - s.start_s <= tol:
+            a = s.start_s
+        if s.start_s < b < s.end_s and s.end_s - b <= tol:
+            b = s.end_s + 0.2
+    return a, b
 
 
 _WORD = re.compile(r"\b[^\W\d_][\w'\u2019-]{3,}\b")
@@ -539,11 +673,19 @@ def judgement_to_dict(j: AIJudgement) -> dict[str, Any]:
         "payoff_s": j.payoff_s,
         "hook_s": j.hook_s,
         "visual": j.visual,
+        "entertainment": j.entertainment,
+        "hook_strength": j.hook_strength,
+        "context_needed": j.context_needed,
+        "payoff_strength": j.payoff_strength,
+        "reaction_seen": j.reaction_seen,
+        "originality": j.originality,
     }
 
 
 def judgement_from_dict(d: dict[str, Any]) -> AIJudgement:
     r = d.get("refined")
+    payoff = bool(d.get("payoff_seen"))
+    retention = _retention(d, int(d["quality"]), payoff)
     return AIJudgement(
         provider=d["provider"],
         is_highlight=d["is_highlight"],
@@ -570,6 +712,12 @@ def judgement_from_dict(d: dict[str, Any]) -> AIJudgement:
         payoff_s=d.get("payoff_s"),
         hook_s=d.get("hook_s"),
         visual=str(d.get("visual") or ""),
+        entertainment=retention["entertainment"],
+        hook_strength=retention["hook_strength"],
+        context_needed=retention["context_needed"],
+        payoff_strength=retention["payoff_strength"],
+        reaction_seen=retention["reaction_seen"],
+        originality=retention["originality"],
     )
 
 

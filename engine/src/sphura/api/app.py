@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import asdict
@@ -38,6 +39,8 @@ from sphura.pipeline.judge import judgement_to_dict
 from sphura.pipeline.signals import top_peaks
 from sphura.pipeline.stories import speech_stats
 from sphura.pipeline.stories import to_dict as story_dict
+
+log = logging.getLogger(__name__)
 
 
 def engine_of(request: Request) -> LocalEngine:
@@ -216,7 +219,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         layout: str | None = None,
     ) -> list[JobOut]:
         clips = engine.clips.generate(project_id, top, aspect=AspectRatio(aspect), layout=layout)
-        return [JobOut.of(j) for j in engine.clips.render(clips)]
+        jobs = engine.clips.render(clips)
+        try:
+            engine.workflow.track(clips, jobs)
+        except Exception:
+            log.exception("could not add Shorts to the Review Queue")
+        return [JobOut.of(j) for j in jobs]
 
     @app.get("/v1/projects/{project_id}/signals", dependencies=v1)
     def signals(

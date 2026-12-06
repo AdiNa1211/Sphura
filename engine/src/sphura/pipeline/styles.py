@@ -57,7 +57,7 @@ def window_after(style: str) -> float:
     return _WINDOW.get(style, (0.0, 0.0))[1]
 
 
-CUT_VERSION = 3  # bump when cut rules change, so older cuts are re-made (v3: length = limit)
+CUT_VERSION = 4  # bump when cut rules change, so older cuts are re-made (v4: payoff kept in frame)
 
 # Seconds a style adds on top of the source footage (teaser, slow-mo, freeze-frame)
 _EXTRA_S = {"hype": 2.0, "cinematic": 1.0, "meme": 0.6}
@@ -94,6 +94,44 @@ def trim_for_style(segments: list[TimeRange], key: float, style: str) -> list[Ti
         return segments
     before, after = _WINDOW[style]
     a, b = key - before, key + after
-    out = [TimeRange(max(s.start_s, a), min(s.end_s, b)) for s in segments]
-    out = [s for s in out if s.duration_s >= 0.8]
+    out = []
+    for s in segments:  # clip each piece to the window; pieces that fall outside go
+        lo, hi = max(s.start_s, a), min(s.end_s, b)
+        if hi - lo >= 0.8:  # a fragment this short is a flicker, not a cut
+            out.append(TimeRange(lo, hi))
     return out or segments
+
+
+def _covers(segments: list[TimeRange], a: float, b: float) -> bool:
+    """True when one segment holds [a, b] whole (segments are disjoint and ordered)."""
+    return any(s.start_s <= a and b <= s.end_s for s in segments)
+
+
+def ensure_span(
+    segments: list[TimeRange],
+    payoff_s: float | None,
+    pad_before: float = 0.5,
+    pad_after: float = 1.5,
+    max_s: float | None = None,
+) -> list[TimeRange]:
+    """Guarantee [payoff - pad_before, payoff + pad_after] is inside the cut.
+
+    Style windows centre on a signal key, which can be nowhere near the judged
+    payoff, so this runs after trimming: the missing piece is widened back in, never
+    trimmed away (setup shortens before the payoff does). `max_s` is the source
+    duration, so the widening can't run past the end of the file."""
+    if payoff_s is None or not segments:
+        return segments
+    a = max(0.0, payoff_s - pad_before)
+    b = payoff_s + pad_after
+    if max_s is not None:
+        b = min(b, max_s)
+    if b <= a or _covers(segments, a, b):
+        return segments
+    out = list(segments)
+    idx = next((i for i, s in enumerate(out) if s.start_s <= payoff_s <= s.end_s), None)
+    if idx is None:  # payoff in a gap or past the end: widen the piece that reaches it
+        idx = next((i for i, s in enumerate(out) if s.end_s > payoff_s), len(out) - 1)
+    s = out[idx]
+    out[idx] = TimeRange(min(s.start_s, a), max(s.end_s, b))
+    return out

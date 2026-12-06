@@ -96,6 +96,9 @@ class DownloadManager:
         self._live: dict[str, dict[str, Any]] = {}  # running downloads: stop event, speed, …
         self._threads: dict[str, threading.Thread] = {}
         self._scheduler: threading.Thread | None = None
+        # Set by the composition root when one-action workflows are enabled. It
+        # receives a finished download and starts the analysis/selection/render run.
+        self.workflow_start: Callable[[Download], None] | None = None
         self.setup: dict[str, Any] = {"running": False, "step": "", "progress": 0.0, "error": None}
 
     # ---------- lifecycle ----------
@@ -109,6 +112,14 @@ class DownloadManager:
         self._closing.clear()
         self._scheduler = threading.Thread(target=self._schedule, daemon=True, name="downloads")
         self._scheduler.start()
+        # A download finished just before a restart still honours "then make Shorts".
+        if self.workflow_start is not None:
+            for d in self._repo.all():
+                if d.status == "completed" and d.workflow:
+                    try:
+                        self._spawn_workflow(d)
+                    except Exception:
+                        log.exception("could not resume the workflow for %s", d.video_id)
 
     def stop(self) -> None:
         """Shutting down: running downloads stop and go back to the queue for next time."""
@@ -237,7 +248,11 @@ class DownloadManager:
         }  # fmt: skip
 
     def add(
-        self, items: list[dict[str, Any]], quality: str | None, playlist_title: str | None
+        self,
+        items: list[dict[str, Any]],
+        quality: str | None,
+        playlist_title: str | None,
+        workflow: bool = False,
     ) -> dict[str, Any]:
         self._need_tools()
         quality = quality or self.settings().quality
@@ -256,7 +271,13 @@ class DownloadManager:
                     continue
                 stale = [d for d in self._repo.by_video(vid) if d.status in ("failed", "cancelled")]
                 if stale:
-                    self._repo.update(stale[0], status="queued", error=None, quality=quality)
+                    self._repo.update(
+                        stale[0],
+                        status="queued",
+                        error=None,
+                        quality=quality,
+                        workflow=max(stale[0].workflow, 1 if workflow else 0),
+                    )
                     for extra in stale[1:]:
                         self._repo.delete(extra.id)
                     added.append(stale[0].id)
@@ -266,6 +287,7 @@ class DownloadManager:
                     quality=quality, channel=str(it.get("channel") or ""),
                     duration_s=float(it.get("duration_s") or 0),
                     thumbnail_url=str(it.get("thumbnail") or ""), playlist_title=playlist_title,
+                    workflow=1 if workflow else 0,
                 )  # fmt: skip
                 self._repo.add(d)
                 added.append(d.id)
@@ -461,6 +483,15 @@ class DownloadManager:
             raise NotFoundError("the downloaded file is missing")
         return Path(d.file_path)
 
+    def detail(self, download_id: str) -> Download:
+        return self._get(download_id)
+
+    def attach_project(self, download_id: str, project_id: str) -> None:
+        """Point a finished download at the project its workflow created."""
+        d = self._repo.get(download_id)
+        if d is not None and d.project_id != project_id:
+            self._repo.update(d, project_id=project_id)
+
     # ---------- workers ----------
 
     def _schedule(self) -> None:
@@ -527,6 +558,11 @@ class DownloadManager:
             final = self._place(path, d, folder, settings.filename)
             self._finish(d, final)
             shutil.rmtree(work, ignore_errors=True)
+            if d.workflow:
+                try:
+                    self._spawn_workflow(d)
+                except Exception:
+                    log.exception("could not queue the Shorts workflow for %s", d.video_id)
         except Stopped:
             self._stopped(d, live, work)
         except SphuraError as e:
@@ -539,6 +575,30 @@ class DownloadManager:
                 self._live.pop(d.id, None)
                 self._threads.pop(d.id, None)
             self._wake.set()
+
+    def _spawn_workflow(self, d: Download) -> None:
+        threading.Thread(
+            target=self._run_workflow,
+            args=(d.id,),
+            daemon=True,
+            name=f"workflow-{d.video_id}",
+        ).start()
+
+    def _run_workflow(self, download_id: str) -> None:
+        starter = self.workflow_start
+        if starter is None:
+            return
+        with self._lock:
+            d = self._repo.get(download_id)
+            if d is None or d.status != "completed" or not d.workflow:
+                return
+            # Consume once. If the hand-off itself fails the file is still usable and
+            # the library keeps its manual "Make Shorts" button.
+            self._repo.update(d, workflow=0)
+        try:
+            starter(d)
+        except Exception:
+            log.exception("could not start the Shorts workflow for %s", d.video_id)
 
     def _stopped(self, d: Download, live: dict[str, Any], work: Path) -> None:
         mode = live.get("mode")

@@ -26,6 +26,14 @@ def default_data_dir() -> Path:
     return Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "sphura"
 
 
+def selection_v2() -> bool:
+    """Plan section 10: the read-time selection rules (shortlist dedupe/caps/floor,
+    the story exception, one moment per run with best-fit styles, per-game defaults,
+    story-beat cuts) default on. Set SPHURA_SELECTION_V2=0 for the pre-plan behaviour.
+    Read at call time, so a flag change applies to the next run without a restart."""
+    return _env("SELECTION_V2", "1").lower() not in ("0", "false", "off", "no")
+
+
 @dataclass(frozen=True, slots=True)
 class Settings:
     data_dir: Path
@@ -43,6 +51,7 @@ class Settings:
     ollama_host: str = "http://localhost:11434"
     ollama_model: str = "gemma4:12b"
     music_dir: Path = field(default_factory=lambda: Path.home() / "Music" / "SPHURA")
+    workflows: bool = True  # one-action import -> analysis -> Shorts -> Review Queue
 
     @property
     def db_path(self) -> Path:
@@ -80,4 +89,5 @@ class Settings:
             ollama_model=_env("OLLAMA_MODEL", "gemma4:12b"),
             ffmpeg_dir=Path(d) if (d := _env("FFMPEG_DIR")) else None,
             music_dir=Path(m) if (m := _env("MUSIC_DIR")) else Path.home() / "Music" / "SPHURA",
+            workflows=_env("WORKFLOWS", "1").lower() not in ("0", "false", "off", "no"),
         )

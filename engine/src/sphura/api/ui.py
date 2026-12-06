@@ -20,11 +20,18 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
 
-from sphura.application.clips import shorts_folder
+from sphura.application.clips import final_fresh, shorts_folder
 from sphura.application.library import recent_videos
 from sphura.container import LocalEngine
 from sphura.domain.errors import SphuraError
-from sphura.domain.models import AspectRatio, JobType
+from sphura.domain.models import (
+    AspectRatio,
+    EditingMode,
+    JobType,
+    ReviewItem,
+    ReviewStatus,
+    Workflow,
+)
 from sphura.infrastructure.ai.ollama import OllamaProvider
 from sphura.pipeline.styles import STYLES
 
@@ -81,6 +88,24 @@ class ShortsRequest(BaseModel):
     caption_bar: bool | None = None  # True: white caption bar on hype/cinematic too
 
 
+class WorkflowRequest(ShortsRequest):
+    """Options for an automated run. In `shorts` selection `top` is the maximum number of
+    unique moments the run cuts (plan 5.7), each in one best-fit style; the manual
+    /v1/projects/{id}/shorts endpoint keeps ShortsRequest's per-style `top`."""
+
+    styles: list[str] = Field(default_factory=lambda: ["hype", "meme", "cinematic"])
+    path: str
+    project_name: str | None = None
+    mode: EditingMode = EditingMode.AUTO
+    selection: str = "shorts"
+    language: str | None = None
+    count: int = Field(default=3, ge=1, le=6)  # plans mode
+
+
+class ReviewNote(BaseModel):
+    note: str | None = Field(default=None, max_length=2000)
+
+
 class RateRequest(BaseModel):
     good: bool
 
@@ -113,6 +138,7 @@ class AddDownloads(BaseModel):
     quality: str | None = None
     playlist_title: str | None = None
     confirm_rights: bool = False
+    workflow: bool = False  # finish by starting the one-action Shorts workflow
 
 
 class StorageDelete(BaseModel):
@@ -209,6 +235,156 @@ def _page(title: str, text: str) -> str:
     )
 
 
+def _track(engine: LocalEngine, clips: list[Any], jobs: list[Any]) -> None:
+    """Queue tracking must never break the manual Make Shorts path."""
+    try:
+        engine.workflow.track(clips, jobs)
+    except Exception:
+        log.exception("could not add Shorts to the Review Queue")
+
+
+def _iso(value: Any) -> str | None:
+    return value.isoformat() if value else None
+
+
+def _clip_for(engine: LocalEngine, item: ReviewItem) -> tuple[Any, str | None]:
+    if item.clip_id is None:
+        return None, None
+    for clip, path in engine.queries.all_clips(item.project_id):
+        if clip.id == item.clip_id:
+            return clip, path
+    return None, None
+
+
+def _project_name(engine: LocalEngine, project_id: str) -> str:
+    try:
+        return engine.queries.project(project_id).name
+    except SphuraError:
+        return ""
+
+
+def _publish_states(engine: LocalEngine) -> dict[str, dict[str, Any]]:
+    states: dict[str, dict[str, Any]] = {}
+    for record in engine.publish.history():
+        if record.get("kind") != "clip":
+            continue
+        source = str(record.get("source_id") or "")
+        if not source:
+            continue
+        previous = states.get(source)
+        if previous is None or _record_rank(record) >= _record_rank(previous):
+            states[source] = record
+    return states
+
+
+def _record_rank(record: dict[str, Any]) -> str:
+    return str(record.get("created_at") or record.get("updated_at") or "")
+
+
+def _review_context(
+    engine: LocalEngine, items: list[ReviewItem]
+) -> tuple[dict[str, tuple[Any, str | None]], dict[str, str]]:
+    clips: dict[str, tuple[Any, str | None]] = {}
+    projects: dict[str, str] = {}
+    for item in items:
+        if item.project_id in projects:
+            continue
+        projects[item.project_id] = _project_name(engine, item.project_id)
+        for clip, path in engine.queries.all_clips(item.project_id):
+            clips[clip.id] = (clip, path)
+    return clips, projects
+
+
+def _review_out(
+    engine: LocalEngine,
+    item: ReviewItem,
+    publishes: dict[str, dict],
+    clips: dict[str, tuple[Any, str | None]] | None = None,
+    projects: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    if clips is None:
+        clip, path = _clip_for(engine, item)
+    else:
+        clip, path = clips.get(item.clip_id or "", (None, None))
+    output = item.export_path or path
+    exists = bool(output and Path(output).is_file())
+    fresh = final_fresh(clip, Path(output)) if clip is not None and exists else None
+    record = publishes.get(item.clip_id or "")
+    return {
+        "id": item.id,
+        "workflow_id": item.workflow_id,
+        "project_id": item.project_id,
+        "project": (projects or {}).get(item.project_id)
+        if projects is not None
+        else _project_name(engine, item.project_id),
+        "clip_id": item.clip_id,
+        "candidate_id": item.candidate_id,
+        "title": clip.title if clip is not None else item.title,
+        "style": clip.style if clip is not None else item.style,
+        "rank": clip.rank if clip is not None else None,
+        "duration_s": round(clip.output_duration_s, 1) if clip is not None else None,
+        "status": item.status.value,
+        "stage": item.stage,
+        "error": item.error,
+        "note": item.note,
+        "export_path": output,
+        "file_exists": exists,
+        "stale": fresh is False,
+        "video_url": f"/v1/clips/{clip.id}/video" if clip is not None else None,
+        "thumb_url": (
+            f"/v1/projects/{item.project_id}/moments/{item.candidate_id}/thumb.jpg"
+            if item.candidate_id
+            else None
+        ),
+        "approved_at": _iso(item.approved_at),
+        "rejected_at": _iso(item.rejected_at),
+        "exported_at": _iso(item.exported_at),
+        "published_at": _iso(item.published_at),
+        "created_at": _iso(item.created_at),
+        "updated_at": _iso(item.updated_at),
+        "publish": (
+            {
+                "id": record.get("id"),
+                "status": record.get("status"),
+                "video_id": record.get("video_id"),
+                "error": record.get("error"),
+                "url": record.get("url"),
+            }
+            if record
+            else None
+        ),
+    }
+
+
+def _workflow_out(
+    engine: LocalEngine, run: Workflow, publishes: dict[str, dict]
+) -> dict[str, Any]:
+    items = [
+        item
+        for item in engine.reviews.list(project_id=run.project_id, limit=500)
+        if item.workflow_id in (run.id, None)
+    ]
+    counts: dict[str, int] = {status.value: 0 for status in ReviewStatus}
+    for item in items:
+        counts[item.status.value] += 1
+    clips, projects = _review_context(engine, items)
+    return {
+        "id": run.id,
+        "project_id": run.project_id,
+        "project": _project_name(engine, run.project_id),
+        "source_path": run.source_path,
+        "selection": run.selection,
+        "status": run.status.value,
+        "stage": run.stage.value,
+        "error": run.error,
+        "created_at": _iso(run.created_at),
+        "updated_at": _iso(run.updated_at),
+        "finished_at": _iso(run.finished_at),
+        "counts": counts,
+        "items": [_review_out(engine, item, publishes, clips, projects) for item in items],
+    }
+
+
 def build_router(dependencies: list[Any]) -> APIRouter:
     r = APIRouter()
     batches: dict[str, dict[str, Any]] = {}  # project -> state of the running shorts batch
@@ -284,6 +460,7 @@ def build_router(dependencies: list[Any]) -> APIRouter:
             },
             "encoders": list(profile.h264_encoders),
             "data_dir": str(engine.settings.data_dir),
+            "workflows": engine.settings.workflows,
         }
 
     @r.get("/v1/projects/{project_id}/moments/{candidate_id}/thumb.jpg", dependencies=dependencies)
@@ -343,6 +520,7 @@ def build_router(dependencies: list[Any]) -> APIRouter:
                         body.caption_bar,
                     )  # fmt: skip
                     jobs = engine.clips.render(clips, out / style)
+                    _track(engine, clips, jobs)
                     state["jobs"] += len(jobs)
                 state["step"] = "rendering"
             except SphuraError as e:
@@ -382,7 +560,9 @@ def build_router(dependencies: list[Any]) -> APIRouter:
                         if vo and vo.get("lines"):
                             state["step"] = f"recording the voice-over ({fmt})"
                             engine.voiceover.apply(c, str(vo.get("voice") or ""), vo["lines"])
-                    state["jobs"] += len(engine.clips.render(clips, out / fmt))
+                    made = engine.clips.render(clips, out / fmt)
+                    _track(engine, clips, made)
+                    state["jobs"] += len(made)
                 state["step"] = "rendering"
             except SphuraError as e:
                 state["error"] = str(e)
@@ -465,7 +645,9 @@ def build_router(dependencies: list[Any]) -> APIRouter:
                     for v in [x for x in pick.get("variants", []) if x in plan.variants]:
                         state["step"] = f"cutting Short {i}/{len(picks)}, version {v}"
                         clip = engine.clips.make_plan(project_id, plan, v, game_name, titles)
-                        state["jobs"] += len(engine.clips.render([clip], out / plan.format))
+                        made = engine.clips.render([clip], out / plan.format)
+                        _track(engine, [clip], made)
+                        state["jobs"] += len(made)
                 state["step"] = "rendering"
             except SphuraError as e:
                 state["error"] = str(e)
@@ -716,6 +898,120 @@ def build_router(dependencies: list[Any]) -> APIRouter:
             "shorts": items,
         }
 
+    @r.post("/v1/workflows", dependencies=dependencies)
+    def start_workflow(body: WorkflowRequest, engine: Engine) -> dict[str, Any]:
+        options = {
+            "top": body.top,
+            "count": body.count,
+            "styles": body.styles,
+            "game": body.game,
+            "include_maybe": body.include_maybe,
+            "plain": body.plain,
+            "length_s": body.length_s,
+            "lengths": body.lengths,
+            "caption_bar": body.caption_bar,
+            "language": body.language,
+        }
+        run = engine.workflow.start_run(
+            body.path, body.project_name, body.mode, body.selection, options
+        )
+        job = engine.queries.job(run.analyze_job_id) if run.analyze_job_id else None
+        return {
+            "workflow": _workflow_out(engine, run, _publish_states(engine)),
+            "project": {"id": run.project_id, "name": _project_name(engine, run.project_id)},
+            "analyze_job": (
+                {"id": job.id, "status": job.status.value, "stage": job.stage}
+                if job is not None
+                else None
+            ),
+            "already_registered": job is None and run.stage.value == "selecting",
+        }
+
+    @r.get("/v1/workflows/{workflow_id}", dependencies=dependencies)
+    def workflow_detail(workflow_id: str, engine: Engine) -> dict[str, Any]:
+        run = engine.workflows.get(workflow_id)
+        if run is None:
+            raise HTTPException(404, "workflow not found")
+        return _workflow_out(engine, run, _publish_states(engine))
+
+    @r.post("/v1/workflows/{workflow_id}/cancel", dependencies=dependencies)
+    def cancel_workflow(workflow_id: str, engine: Engine) -> dict[str, Any]:
+        return {"cancelled": engine.workflow.cancel(workflow_id)}
+
+    @r.post("/v1/workflows/{workflow_id}/retry", dependencies=dependencies)
+    def retry_workflow(workflow_id: str, engine: Engine) -> dict[str, Any]:
+        if not engine.workflow.retry(workflow_id):
+            raise HTTPException(409, "only a failed or cancelled workflow can be retried")
+        run = engine.workflows.get(workflow_id)
+        return _workflow_out(engine, run, _publish_states(engine)) if run else {}
+
+    @r.get("/v1/review/counts", dependencies=dependencies)
+    def review_counts(engine: Engine, project_id: str | None = None) -> dict[str, int]:
+        return {status.value: n for status, n in engine.reviews.counts(project_id).items()}
+
+    @r.get("/v1/review", dependencies=dependencies)
+    def review_queue(
+        engine: Engine,
+        status: str | None = None,
+        project_id: str | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        statuses: set[ReviewStatus] | None = None
+        if status:
+            try:
+                statuses = {
+                    ReviewStatus(value.strip())
+                    for value in status.split(",")
+                    if value.strip()
+                }
+            except ValueError as exc:
+                raise HTTPException(400, f"unknown review status: {exc}") from exc
+        items = engine.reviews.list(
+            project_id=project_id,
+            statuses=statuses,
+            limit=max(1, min(limit, 500)),
+            offset=max(0, offset),
+        )
+        publishes = _publish_states(engine)
+        clips, projects = _review_context(engine, items)
+        return {
+            "items": [_review_out(engine, item, publishes, clips, projects) for item in items],
+            "counts": {s.value: n for s, n in engine.reviews.counts(project_id).items()},
+            "active_workflows": len(engine.workflows.list_processing()),
+            "limit": limit,
+            "offset": offset,
+        }
+
+    @r.get("/v1/review/{item_id}", dependencies=dependencies)
+    def review_detail(item_id: str, engine: Engine) -> dict[str, Any]:
+        item = engine.reviews.get(item_id)
+        if item is None:
+            raise HTTPException(404, "review item not found")
+        return _review_out(engine, item, _publish_states(engine))
+
+    @r.post("/v1/review/{item_id}/approve", dependencies=dependencies)
+    def review_approve(item_id: str, engine: Engine) -> dict[str, Any]:
+        item = engine.workflow.approve(item_id)
+        return _review_out(engine, item, _publish_states(engine))
+
+    @r.post("/v1/review/{item_id}/reject", dependencies=dependencies)
+    def review_reject(
+        item_id: str, engine: Engine, body: ReviewNote | None = None
+    ) -> dict[str, Any]:
+        item = engine.workflow.reject(item_id, body.note if body else None)
+        return _review_out(engine, item, _publish_states(engine))
+
+    @r.post("/v1/review/{item_id}/retry", dependencies=dependencies)
+    def review_retry(item_id: str, engine: Engine) -> dict[str, Any]:
+        item = engine.workflow.retry_item(item_id)
+        return _review_out(engine, item, _publish_states(engine))
+
+    @r.post("/v1/review/{item_id}/reopen", dependencies=dependencies)
+    def review_reopen(item_id: str, engine: Engine) -> dict[str, Any]:
+        item = engine.workflow.reopen(item_id)
+        return _review_out(engine, item, _publish_states(engine))
+
     @r.patch("/v1/clips/{clip_id}/text", dependencies=dependencies)
     def edit_text(clip_id: str, body: TextEdit, engine: Engine) -> dict[str, Any]:
         clip = engine.clips.edit_text(clip_id, body.text, body.title, body.description)
@@ -743,7 +1039,9 @@ def build_router(dependencies: list[Any]) -> APIRouter:
     def add_downloads(body: AddDownloads, engine: Engine) -> dict[str, Any]:
         if not body.confirm_rights:
             raise HTTPException(400, "confirm that these are your videos or you have permission")
-        return engine.downloads.add(body.items, body.quality, body.playlist_title)
+        return engine.downloads.add(
+            body.items, body.quality, body.playlist_title, workflow=body.workflow
+        )
 
     @r.post("/v1/downloads/settings/choose-folder", dependencies=dependencies)
     def choose_folder(engine: Engine) -> dict[str, Any]:
@@ -756,6 +1054,33 @@ def build_router(dependencies: list[Any]) -> APIRouter:
                    "retry": dm.retry, "remove": dm.remove}  # fmt: skip
         if action == "edit":
             return {"project_id": dm.edit(download_id)}
+        if action == "workflow":
+            d = dm.detail(download_id)
+            if d.status != "completed" or not d.file_path:
+                raise HTTPException(409, "the download has not finished yet")
+            run = engine.workflow.start_run(d.file_path, project_name=d.title)
+            dm.attach_project(d.id, run.project_id)
+            job = engine.queries.job(run.analyze_job_id) if run.analyze_job_id else None
+            return {
+                "workflow": _workflow_out(engine, run, _publish_states(engine)),
+                "project": {
+                    "id": run.project_id,
+                    "name": _project_name(engine, run.project_id),
+                },
+                "analyze_job": (
+                    {"id": job.id, "status": job.status.value, "stage": job.stage}
+                    if job is not None
+                    else None
+                ),
+            }
+        if action == "review":
+            d = dm.detail(download_id)
+            if not d.project_id:
+                raise HTTPException(409, "open this download in the editor first")
+            return {
+                "project_id": d.project_id,
+                "added": engine.workflow.queue_project(d.project_id),
+            }
         if action == "reveal":
             _reveal(dm.file_of(download_id))
             return {"ok": True}
@@ -941,6 +1266,8 @@ def build_router(dependencies: list[Any]) -> APIRouter:
             return {"job_id": None, "version": clip.version}
         job = (clips.draft(clip_id, body.full, body.solo) if body.render == "draft"
                else clips.rerender(clip_id))  # fmt: skip
+        if body.render == "final":
+            _track(engine, [clip], [job])
         return {"job_id": job.id, "duration": round(clip.output_duration_s, 3),
                 "version": clip.version}  # fmt: skip
 

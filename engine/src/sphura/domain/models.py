@@ -489,6 +489,7 @@ class ReviewStatus(StrEnum):
     EXPORTED = "exported"
     PUBLISHED = "published"
     FAILED = "failed"
+    REMOVED = "removed"  # its moment was replaced by a re-analysis; the clip is gone
 
 
 @dataclass(slots=True)

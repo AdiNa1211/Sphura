@@ -233,6 +233,7 @@
   .rvbadge { font-size: var(--fs-xs); border: 1px solid var(--line2); border-radius: 99px; padding: 1px 8px; white-space: nowrap; }
   .rvbadge.ready { border-color: var(--good); color: var(--good); }
   .rvbadge.failed, .rvbadge.rejected { border-color: var(--bad); color: var(--bad); }
+  .rvbadge.removed { opacity: .7; }
   .rvbadge.published, .rvbadge.exported { border-color: var(--accent); color: var(--accent); }
   .rvplay { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(0,0,0,.16); color: #fff; font-size: 30px; text-shadow: 0 2px 10px #000; pointer-events: none; }
   .tabs.rvtabs { flex-wrap: wrap; }
@@ -3291,7 +3292,7 @@ async function viKeep(which) {
 
 // ---------- Review Queue: the persisted state of every Short ----------
 const RV = { status: "ready", data: null, timer: null, badgeT: null, pendingUntil: 0, playing: null, empty: "" };
-const RV_TABS = [["ready", "Ready"], ["processing", "Processing"], ["approved", "Approved"], ["exported", "Exported"], ["published", "Published"], ["rejected", "Rejected"], ["failed", "Failed"]];
+const RV_TABS = [["ready", "Ready"], ["processing", "Processing"], ["approved", "Approved"], ["exported", "Exported"], ["published", "Published"], ["rejected", "Rejected"], ["failed", "Failed"], ["removed", "Removed"]];
 const RV_LABEL = Object.fromEntries(RV_TABS);
 
 async function showReview(status, pendingMs) {

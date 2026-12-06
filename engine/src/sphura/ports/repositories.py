@@ -63,8 +63,11 @@ class JobRepository(Protocol):
 
 
 class CandidateRepository(Protocol):
-    def replace_for_asset(self, asset_id: str, candidates: list[HighlightCandidate]) -> None:
-        """Atomically swap the asset's candidates for a fresh analysis result."""
+    def replace_for_asset(
+        self, asset_id: str, candidates: list[HighlightCandidate]
+    ) -> dict[str, int]:
+        """Atomically swap the asset's candidates for a fresh analysis result. Clips follow
+        their moment when the match is unique; returns how many were mapped/ambiguous/gone."""
         ...
 
     def list_for_project(self, project_id: str) -> list[HighlightCandidate]: ...

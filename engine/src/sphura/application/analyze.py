@@ -165,7 +165,7 @@ class AnalyzeHandler:
         with lane if self._compare.runs_locally else contextlib.nullcontext():
             found, report = self._judge.run(asset, windows, self._progress(ctx, "judge"))
             cmp = self._compare.run(asset, found, self._progress(ctx, "compare"))
-        self._candidates.replace_for_asset(asset.id, found)
+        carried = self._candidates.replace_for_asset(asset.id, found)
         result["highlights"] = {
             "candidates": len(found),
             "judge": report.provider,
@@ -176,6 +176,7 @@ class AnalyzeHandler:
             "input_tokens": report.input_tokens + cmp.input_tokens,
             "output_tokens": report.output_tokens + cmp.output_tokens,
             "comparisons": cmp.calls + cmp.cached,
+            "clips_followed": carried,
         }
         ctx.report("done", 1.0)
         if self.after is not None:

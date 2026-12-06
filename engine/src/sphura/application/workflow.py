@@ -660,7 +660,7 @@ class WorkflowService:
     def _reconcile_review_items(self) -> int:
         if self._clip_repo is None:
             return 0
-        changed = 0
+        changed = self._sweep_removed()
         statuses = {
             ReviewStatus.READY,
             ReviewStatus.PROCESSING,
@@ -677,11 +677,9 @@ class WorkflowService:
 
     def _reconcile_item(self, item: ReviewItem) -> int:
         assert self._clip_repo is not None
-        if item.clip_id is None:
-            return self._fail_item(item, "the clip no longer exists")
-        clip = self._clip_repo.get(item.clip_id)
+        clip = self._clip_repo.get(item.clip_id) if item.clip_id else None
         if clip is None:
-            return self._fail_item(item, "the clip no longer exists")
+            return self._remove_item(item)
         output = self._clip_repo.output_of(clip.id)
         path = item.export_path or output
         fresh = _is_current(clip, path)
@@ -892,6 +890,30 @@ class WorkflowService:
         if plan.get("format"):
             return shorts_folder(project.name) / "stories" / str(plan["format"])
         return shorts_folder(project.name) / clip.style
+
+    def _remove_item(self, item: ReviewItem) -> int:
+        """The clip is gone (a re-analysis replaced its moment): not a render failure."""
+        return self._transition_item(
+            item,
+            (
+                ReviewStatus.PROCESSING,
+                ReviewStatus.READY,
+                ReviewStatus.APPROVED,
+                ReviewStatus.EXPORTED,
+                ReviewStatus.FAILED,
+            ),
+            status=ReviewStatus.REMOVED,
+            stage="removed",
+            error="Replaced by a re-analysis; the clip no longer exists.",
+        )
+
+    def _sweep_removed(self) -> int:
+        """Failed items whose clip is gone were never render failures: reclassify them."""
+        changed = 0
+        for item in self._reviews.list(statuses={ReviewStatus.FAILED}, limit=500):
+            if item.clip_id is None:
+                changed += self._remove_item(item)
+        return changed
 
     def _fail_item(self, item: ReviewItem, error: str) -> int:
         return self._transition_item(

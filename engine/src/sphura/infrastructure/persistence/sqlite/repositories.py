@@ -26,6 +26,7 @@ from sphura.domain.models import (
     utcnow,
 )
 from sphura.infrastructure.persistence.sqlite.db import SqliteDatabase
+from sphura.pipeline.candidate_map import Span, match_spans
 from sphura.pipeline.judge import judgement_from_dict, judgement_to_dict
 from sphura.pipeline.preferences import Rating
 
@@ -287,13 +288,56 @@ class SqliteJobRepository:
         return cur.rowcount
 
 
+KEPT_PREFIX = "kept:"  # clips whose moment could not be matched uniquely after a re-analysis
+
+
+def _carry_over(c: Any, asset_id: str, candidates: list[HighlightCandidate]) -> dict[str, int]:
+    """Point clips and queue items at their moment in the fresh analysis. A unique match
+    moves them; a doubtful one is marked `kept:` so nothing deletes it; no overlap leaves
+    them alone."""
+    rows = c.execute(
+        "SELECT id, start_s, end_s, peak_s FROM candidates WHERE asset_id = ?", (asset_id,)
+    ).fetchall()
+    old = [Span(r["id"], r["start_s"], r["end_s"], r["peak_s"]) for r in rows]
+    new = [Span(x.id, x.range.start_s, x.range.end_s, x.peak_s) for x in candidates]
+    counts = {"mapped": 0, "ambiguous": 0, "gone": 0}
+    for old_id, m in match_spans(old, new).items():
+        clips = c.execute(
+            "SELECT id, edl FROM clips WHERE asset_id = ? AND candidate_id = ?", (asset_id, old_id)
+        ).fetchall()
+        if not clips:
+            continue
+        counts[m.verdict] += len(clips)
+        if m.verdict == "mapped" and m.new_id:
+            for clip in clips:
+                edl = json.loads(clip["edl"])
+                edl["candidate_id"] = m.new_id
+                c.execute(
+                    "UPDATE clips SET candidate_id = ?, edl = ? WHERE id = ?",
+                    (m.new_id, json.dumps(edl, ensure_ascii=False), clip["id"]),
+                )
+            c.execute(
+                "UPDATE review_items SET candidate_id = ? WHERE candidate_id = ?",
+                (m.new_id, old_id),
+            )
+        elif m.verdict == "ambiguous":
+            c.execute(
+                "UPDATE clips SET candidate_id = ? WHERE asset_id = ? AND candidate_id = ?",
+                (KEPT_PREFIX + old_id, asset_id, old_id),
+            )
+    return counts
+
+
 class SqliteCandidateRepository:
     def __init__(self, db: SqliteDatabase) -> None:
         self._db = db
 
-    def replace_for_asset(self, asset_id: str, candidates: list[HighlightCandidate]) -> None:
+    def replace_for_asset(
+        self, asset_id: str, candidates: list[HighlightCandidate]
+    ) -> dict[str, int]:
         now = _ts(utcnow())
         with self._db.tx() as c:
+            carried = _carry_over(c, asset_id, candidates)
             c.execute("DELETE FROM candidates WHERE asset_id = ?", (asset_id,))
             c.executemany(
                 """INSERT INTO candidates (id, project_id, asset_id, start_s, end_s, peak_s,
@@ -319,6 +363,7 @@ class SqliteCandidateRepository:
                     for x in candidates
                 ],
             )
+        return carried
 
     def list_for_project(self, project_id: str) -> list[HighlightCandidate]:
         rows = self._db.conn.execute(
@@ -421,13 +466,33 @@ class SqliteClipRepository:
 
     def delete_except(self, project_id: str, candidate_ids: set[str]) -> int:
         rows = self._db.conn.execute(
-            "SELECT id, candidate_id FROM clips WHERE project_id = ?", (project_id,)
+            "SELECT id, candidate_id, version FROM clips WHERE project_id = ?", (project_id,)
         ).fetchall()
-        # Lore Shorts aren't cut from a highlight: they stay when the highlights change
-        stale = [r["id"] for r in rows if r["candidate_id"] not in candidate_ids
-                 and not str(r["candidate_id"] or "").startswith("lore:")]  # fmt: skip
+        keep = self._worth_keeping(project_id)
+        # Lore Shorts aren't cut from a highlight, and `kept:` ones lost their moment
+        # ambiguously: both stay. So does anything edited, reviewed or published.
+        stale = [
+            r["id"]
+            for r in rows
+            if r["candidate_id"] not in candidate_ids
+            and not str(r["candidate_id"] or "").startswith(("lore:", KEPT_PREFIX))
+            and r["version"] <= 1
+            and r["id"] not in keep
+        ]
         self._db.conn.executemany("DELETE FROM clips WHERE id = ?", [(i,) for i in stale])
         return len(stale)
+
+    def _worth_keeping(self, project_id: str) -> set[str]:
+        """Clips in the Review Queue or with a finished upload."""
+        conn = self._db.conn
+        queued = conn.execute(
+            "SELECT clip_id FROM review_items WHERE project_id = ? AND clip_id IS NOT NULL",
+            (project_id,),
+        ).fetchall()
+        uploaded = conn.execute(
+            "SELECT source_id FROM publishes WHERE kind = 'clip' AND status = 'done'"
+        ).fetchall()
+        return {r[0] for r in queued} | {r[0] for r in uploaded}
 
     def output_of(self, clip_id: str) -> str | None:
         r = self._db.conn.execute(

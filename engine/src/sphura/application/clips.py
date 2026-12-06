@@ -51,7 +51,7 @@ from sphura.pipeline.effects import (
 )
 from sphura.pipeline.effects import _anchor as effects_anchor
 from sphura.pipeline.effects import _to_clip as effects_to_clip
-from sphura.pipeline.fx_context import LABELS, TOGGLES, classify, filter_off
+from sphura.pipeline.fx_context import LABELS, TOGGLES, classify, filter_off, teaser_safe
 from sphura.pipeline.music_picker import library_key, pick_music
 from sphura.pipeline.music_prompt import write_music_prompt
 from sphura.pipeline.planner import FORMATS as PLAN_FORMATS
@@ -152,7 +152,9 @@ class ClipService:
         ai_music: AceStep | None = None,
         analyze: Callable[..., MusicTrack] | None = None,
         envelope: Callable[[Path, float, float, float], list[float]] | None = None,
+        caption_y: Callable[[Clip], float] | None = None,
     ) -> None:
+        self._caption_y = caption_y
         self._envelope = envelope
         self._queries = queries
         self._clips = clips
@@ -413,9 +415,7 @@ class ClipService:
         for i, e in enumerate(clip.effects):
             if e["type"] == "music":
                 clip.effects[i] = tune_music(e, variant, bool(subs))
-        clip.effects.append({"type": "subs", "lines": [
-            {**ln, "start": round(clip.to_output_time(ln["start"]), 2),
-             "end": round(clip.to_output_time(ln["end"]), 2)} for ln in subs]})  # fmt: skip
+        clip.effects.append({"type": "subs", "lines": _out_lines(clip, subs), **self._subs_y(clip)})
         clip.overlays = self._plan_text(clip, variant)
         self._clips.save(clip)
         return clip
@@ -476,18 +476,21 @@ class ClipService:
             self._plan(clip, peak_s, tl, wav)
         self._apply_music(clip, tracks)
 
+    def _subs_y(self, clip: Clip) -> dict[str, float]:
+        """Where dialogue captions sit when the game's HUD is in the usual spot."""
+        return {"y": self._caption_y(clip)} if self._caption_y else {}
+
     def _resub(self, clip: Clip, old: dict[str, Any]) -> dict[str, Any]:
         who = {ln["text"]: ln.get("speaker", "") for ln in old.get("lines") or []}
         lines = subtitle_lines(clip.render_segments(), self._ctx[1], [])
-        return {"type": "subs", "lines": [
-            {**ln, "speaker": who.get(ln["text"], ln.get("speaker", "")),
-             "start": round(clip.to_output_time(ln["start"]), 2),
-             "end": round(clip.to_output_time(ln["end"]), 2)} for ln in lines]}  # fmt: skip
+        return {"type": "subs", **self._subs_y(clip), "lines": [
+            {**ln, "speaker": who.get(ln["text"], ln.get("speaker", ""))}
+            for ln in _out_lines(clip, lines)]}  # fmt: skip
 
     def _plan(self, clip: Clip, peak_s: float, tl: Any, wav: WavFile | None) -> None:
         """Effects for the moment's kind, minus the ones switched off in the editor."""
         kind = classify(self._ctx[0])
-        fx = plan_effects(clip, peak_s, tl, wav, kind)
+        fx = plan_effects(clip, peak_s, tl, wav, kind, teaser_safe(self._ctx[0]))
         voice = [e for e in clip.effects if e["type"] == "voiceover"]  # narration stays
         subs = next((e for e in clip.effects if e["type"] == "subs"), None)
         off = list(clip.publish.get("fx_off") or [])
@@ -1266,6 +1269,9 @@ class ClipService:
             raise NotFoundError("source video not found")
         return Path(asset.source_uri)
 
+    def get(self, clip_id: str) -> Clip:
+        return self._get(clip_id)
+
     def _get(self, clip_id: str) -> Clip:
         clip = self._clips.get(clip_id)
         if clip is None:
@@ -1555,6 +1561,19 @@ def _keep_user_speed(clip: Clip, fx: list[dict[str, Any]]) -> list[dict[str, Any
         return any(abs(src - r) < 0.3 for r in removed)
 
     return [e for e in fx if not gone(e)] + placed
+
+
+def _out_lines(clip: Clip, lines: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Caption lines (and their word timings) moved onto the finished Short's timeline."""
+    out = []
+    for ln in lines:
+        o = {**ln, "start": round(clip.to_output_time(ln["start"]), 2),
+             "end": round(clip.to_output_time(ln["end"]), 2)}  # fmt: skip
+        if ln.get("words"):
+            o["words"] = [[w, round(clip.to_output_time(a), 2), round(clip.to_output_time(b), 2)]
+                          for w, a, b in ln["words"]]  # fmt: skip
+        out.append(o)
+    return out
 
 
 def _teaser_len(clip: Clip) -> float:

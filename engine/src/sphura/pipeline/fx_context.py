@@ -48,6 +48,17 @@ TOGGLES = {
 }
 
 
+def teaser_safe(judgement: Any) -> bool:
+    """A payoff shown first must still make sense to a cold viewer and must not give the
+    ending away: it needs a standalone moment with little context, and no dialogue,
+    story or punchline that the teaser would spoil."""
+    if judgement is None or not judgement.standalone or judgement.dialogue_matters:
+        return False
+    if (judgement.context_needed or 0) >= 2:
+        return False
+    return classify(judgement) not in ("story", "funny")
+
+
 def classify(judgement: Any) -> str:
     if judgement is None:
         return "action"

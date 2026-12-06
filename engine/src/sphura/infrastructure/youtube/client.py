@@ -36,6 +36,12 @@ UPLOAD = os.environ.get(
 # force-ssl covers upload, thumbnails, playlists and reading the channel. SPHURA never
 # calls videos.update or videos.delete, so an existing video is never changed.
 SCOPES = ["https://www.googleapis.com/auth/youtube.force-ssl"]
+# Optional, asked only after the user turns analytics on: read-only reports for the user's
+# own videos (views, watch time, retention). Never changes or deletes anything.
+ANALYTICS_SCOPE = "https://www.googleapis.com/auth/yt-analytics.readonly"
+ANALYTICS_API = os.environ.get(
+    "SPHURA_YT_ANALYTICS_BASE", "https://youtubeanalytics.googleapis.com/v2/"
+)
 BLOCK = 256 * 1024
 # Quota units (developers.google.com/youtube/v3/determine_quota_cost, Nov 2026):
 # videos.insert has its own bucket of 100 calls a day; the rest share 10,000 units.
@@ -111,10 +117,11 @@ def pkce() -> tuple[str, str]:
     return verifier, challenge.rstrip(b"=").decode()
 
 
-def auth_url(client_id: str, redirect: str, state: str, challenge: str) -> str:
+def auth_url(client_id: str, redirect: str, state: str, challenge: str,
+             scopes: list[str] | None = None) -> str:  # fmt: skip
     q = {
         "client_id": client_id, "redirect_uri": redirect, "response_type": "code",
-        "scope": " ".join(SCOPES), "state": state, "access_type": "offline",
+        "scope": " ".join(scopes or SCOPES), "state": state, "access_type": "offline",
         "prompt": "consent", "code_challenge": challenge, "code_challenge_method": "S256",
         "include_granted_scopes": "true",
     }  # fmt: skip
@@ -215,6 +222,11 @@ class YouTubeClient:
 
     def _get(self, path: str, params: dict[str, str], cost: int = 1) -> dict[str, Any]:
         return self._call("GET", f"{API}{path}?{urllib.parse.urlencode(params)}", cost=cost)
+
+    def report(self, params: dict[str, str]) -> dict[str, Any]:
+        """One YouTube Analytics report for the signed-in channel."""
+        q = {"ids": "channel==MINE", **params}
+        return self._call("GET", f"{ANALYTICS_API}reports?{urllib.parse.urlencode(q)}")
 
     def channel(self) -> dict[str, Any]:
         items = self._get("channels", {"part": "snippet,status", "mine": "true"}).get("items", [])

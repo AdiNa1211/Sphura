@@ -38,9 +38,9 @@ from sphura.domain.models import (
 )
 from sphura.infrastructure.persistence.sqlite.reels import SqliteReelRepository
 from sphura.pipeline import reframe
-from sphura.pipeline.clips import remove_dead_time
+from sphura.pipeline.clips import cut_dead_time
 from sphura.pipeline.effects import plan_effects
-from sphura.pipeline.fx_context import classify, filter_off, key_time
+from sphura.pipeline.fx_context import classify, filter_off, key_time, teaser_safe
 from sphura.pipeline.reel import (
     Moment,
     Pick,
@@ -791,7 +791,7 @@ class ReelService:
         tl = self._optional(self._queries.signals, m.project_id)
         transcript = self._optional(self._queries.transcript, m.project_id)
         span = TimeRange(p.start_s, max(p.end_s, p.start_s + 0.5))
-        segs = remove_dead_time(span, tl, transcript) if tl else [span]
+        segs = cut_dead_time(span, tl, transcript, judgement)
         clip = Clip(
             project_id=m.project_id,
             asset_id=m.asset_id,
@@ -803,7 +803,10 @@ class ReelService:
         )
         if st["effects"]:
             wav = self._clips.wav_for(m.project_id, m.asset_id)
-            fx = filter_off(plan_effects(clip, m.peak_s, tl, wav, classify(judgement)), REEL_FX_OFF)
+            planned = plan_effects(
+                clip, m.peak_s, tl, wav, classify(judgement), teaser_safe(judgement)
+            )
+            fx = filter_off(planned, REEL_FX_OFF)
             for e in fx:
                 if e["type"] == "punch":  # gentler zooms than a single Short
                     e["zoom"] = round(1 + (e["zoom"] - 1) * 0.6, 3)

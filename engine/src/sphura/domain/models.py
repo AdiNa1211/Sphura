@@ -329,6 +329,7 @@ class TextOverlay:
     size: float = 1.0  # multiplier on the style's font size
     color: str = ""  # "#RRGGBB"; "" = the style's own colours
     owner: str = "ai"  # ai (planned, may be re-planned) | user (made or edited by hand)
+    words: tuple[tuple[str, float, float], ...] = ()  # (word, start, end): lights up as spoken
 
 
 @dataclass(slots=True)

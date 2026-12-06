@@ -83,14 +83,19 @@ def key_moment(clip: Clip, peak_s: float, tl: SignalTimeline | None, wav: WavFil
 
 def plan_effects(
     clip: Clip, peak_s: float, tl: SignalTimeline | None, wav: WavFile | None,
-    kind: str = "action",
+    kind: str = "action", teaser: bool = True,
 ) -> list[dict[str, Any]]:  # fmt: skip
-    """Base plan for the style, reshaped for what the moment is (fx_context)."""
+    """Base plan for the style, reshaped for what the moment is (fx_context). `teaser`
+    False keeps the payoff in place (no cold open) for a moment that wouldn't make sense
+    out of order."""
     if clip.style == "meme":
         return _plan_meme(clip, peak_s, tl, wav)
-    fx = (_plan_cinematic if clip.style == "cinematic" else _plan_hype)(clip, peak_s, tl, wav)
-    teaser = next((e["end_s"] - e["start_s"] for e in fx if e["type"] == "cold_open"), 0.0)
-    return apply_context(fx, kind, clip.style, teaser + clip.duration_s)
+    if clip.style == "cinematic":
+        fx = _plan_cinematic(clip, peak_s, tl, wav)
+    else:
+        fx = _plan_hype(clip, peak_s, tl, wav, teaser)
+    lead = next((e["end_s"] - e["start_s"] for e in fx if e["type"] == "cold_open"), 0.0)
+    return apply_context(fx, kind, clip.style, lead + clip.duration_s)
 
 
 def _plan_meme(
@@ -106,8 +111,9 @@ def _plan_meme(
 
 
 def _plan_hype(
-    clip: Clip, peak_s: float, tl: SignalTimeline | None, wav: WavFile | None
-) -> list[dict[str, Any]]:
+    clip: Clip, peak_s: float, tl: SignalTimeline | None, wav: WavFile | None,
+    teaser: bool = True,
+) -> list[dict[str, Any]]:  # fmt: skip
     impacts = _impacts(clip, tl, wav)  # source times, strongest first
     key = min(impacts[:3], key=lambda t: abs(t - peak_s)) if impacts else _refine(peak_s, wav)
     if not any(s.start_s <= key <= s.end_s for s in clip.segments):
@@ -116,7 +122,7 @@ def _plan_hype(
     fx: list[dict[str, Any]] = [{"type": "style", "version": STYLE_VERSION}, dict(GRADE)]
     sfx: list[dict[str, Any]] = []
     lead = 0.0
-    if _to_clip(clip, key) >= COLD_OPEN_MIN_LEAD_S:
+    if teaser and _to_clip(clip, key) >= COLD_OPEN_MIN_LEAD_S:
         a, b = key - COLD_OPEN_BEFORE_S, key + COLD_OPEN_AFTER_S
         lead = b - a
         fx.append({"type": "cold_open", "start_s": _r(a), "end_s": _r(b)})

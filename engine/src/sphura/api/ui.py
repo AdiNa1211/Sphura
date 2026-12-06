@@ -1314,6 +1314,18 @@ def build_router(dependencies: list[Any]) -> APIRouter:
             raise HTTPException(404, "no preview yet")
         return FileResponse(path, media_type="video/mp4", headers={"Cache-Control": "no-store"})
 
+    @r.get("/v1/clips/{clip_id}/assessment", dependencies=dependencies)
+    def assessment(clip_id: str, engine: Engine) -> dict[str, Any]:
+        return engine.shortcheck.assess(clip_id)
+
+    @r.get("/v1/clips/{clip_id}/cover.jpg", dependencies=dependencies)
+    def cover_frame(clip_id: str, engine: Engine) -> Response:
+        return Response(
+            engine.shortcheck.cover(clip_id),
+            media_type="image/jpeg",
+            headers={"Cache-Control": "no-store"},
+        )
+
     strip_locks: dict[str, threading.Lock] = {}
     strip_guard = threading.Lock()
     # clip -> when its parts' tiles were last made; a miss a minute later (new parts) re-runs
@@ -1765,6 +1777,19 @@ def build_router(dependencies: list[Any]) -> APIRouter:
     @r.post("/v1/publish/stats", dependencies=dependencies)
     def publish_stats(engine: Engine) -> list[dict[str, Any]]:
         return engine.publish.refresh_stats()
+
+    @r.get("/v1/analytics", dependencies=dependencies)
+    def analytics_report(engine: Engine) -> dict[str, Any]:
+        return engine.analytics.report()
+
+    @r.post("/v1/analytics/enable", dependencies=dependencies)
+    def analytics_enable(body: dict[str, Any], engine: Engine) -> dict[str, Any]:
+        engine.publish.set_analytics(bool(body.get("enabled")))
+        return engine.analytics.status()
+
+    @r.post("/v1/analytics/refresh", dependencies=dependencies)
+    def analytics_refresh(engine: Engine) -> dict[str, int]:
+        return engine.analytics.poll(force=True)
 
     @r.post("/v1/publish/{pid}/cancel", dependencies=dependencies)
     def publish_cancel(pid: str, engine: Engine) -> dict[str, Any]:

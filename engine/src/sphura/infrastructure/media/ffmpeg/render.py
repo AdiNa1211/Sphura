@@ -619,7 +619,8 @@ def _dialogue_captions(clip: Clip) -> list[TextOverlay]:
     return [
         TextOverlay(
             (f"{ln['speaker']}|" if ln.get("speaker") else "") + str(ln["text"]),
-            ln["start"], ln["end"], "sub", y=0.755,
+            ln["start"], ln["end"], "sub", y=float(subs.get("y") or 0.755),
+            words=tuple((str(w), float(a), float(b)) for w, a, b in ln.get("words") or []),
         )
         for ln in subs.get("lines", [])
         if ln["end"] > ln["start"]

@@ -43,13 +43,37 @@ def protected_range(j: AIJudgement | None) -> TimeRange | None:
     return TimeRange(max(0.0, start), end)
 
 
+def dead_air_ok(j: AIJudgement | None, style: str = "") -> bool:
+    """Dead air is only trimmed from plain gameplay: story scenes, cutscenes, strong
+    emotion, dialogue that matters and the cinematic style keep every quiet beat."""
+    if style == "cinematic":
+        return False
+    if j is None:
+        return True
+    cinematic = j.category is not None and j.category.value == "cinematic"
+    return not (cinematic or "cutscene" in j.tags or j.emotion >= 6 or j.dialogue_matters)
+
+
+def cut_dead_time(
+    span: TimeRange,
+    tl: SignalTimeline | None,
+    transcript: Transcript | None,
+    j: AIJudgement | None,
+    style: str = "",
+) -> list[TimeRange]:
+    """`remove_dead_time` where it is safe, always keeping hook to payoff + reaction."""
+    if tl is None or not dead_air_ok(j, style):
+        return [span]
+    return remove_dead_time(span, tl, transcript, protected_range(j))
+
+
 def build_clip(
     r: RankedHighlight, tl: SignalTimeline | None, transcript: Transcript | None
 ) -> Clip:
     c = r.candidate
     span = c.clip_range
     j = c.judgement
-    segments = remove_dead_time(span, tl, transcript, protected_range(j)) if tl else [span]
+    segments = cut_dead_time(span, tl, transcript, j)
     title = (j.title if j and j.title else "") or f"Moment at {_hms(c.peak_s)}"
     overlays = []
     if j and j.hook:

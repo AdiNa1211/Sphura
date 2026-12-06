@@ -56,6 +56,11 @@ SCHEMA: dict[str, Any] = {
         "emoji": {"type": "string", "description": "one or two emoji fitting the mood"},
         "description": {"type": "string", "description": "2-3 short sentences describing "
                         "what happens, ending with a question to the viewer"},
+        "titles": {"type": "array", "items": {"type": "string"}, "description": "3-5 other "
+                   "titles, <=60 chars each, different angles (a question, a tease, a plain "
+                   "fact), no game name, no hashtags"},
+        "why": {"type": "string", "description": "<=16 words: why a viewer may care about "
+                "this moment, from what is on screen"},
         "tags": {"type": "array", "items": {"type": "string"}, "description": "4-6 topic "
                  "hashtags without '#', lowercase, no spaces"},
     },
@@ -99,7 +104,7 @@ def write_copy(
                         prompt=prompt,
                         images=frames or [],
                         json_schema=SCHEMA,
-                        max_tokens=400,
+                        max_tokens=600,
                     )
                 )
                 raw = json.loads(resp.text)
@@ -157,6 +162,27 @@ def _clean(raw: dict[str, Any]) -> dict[str, Any]:
         out["emoji"] = emoji[:4]
     tags = [re.sub(r"[^a-z0-9]", "", str(t).lower()) for t in raw.get("tags", [])]
     out["tags"] = [t for t in tags if 2 < len(t) <= 30][:6]
+    out.update(_options(raw))
+    return out
+
+
+def _options(raw: dict[str, Any]) -> dict[str, Any]:
+    """Alternative titles and the "why viewers may care" line, held to the same rules
+    as every other line; whatever fails is dropped rather than shipped."""
+    titles: list[str] = []
+    for t in raw.get("titles") or []:
+        text = " ".join(_EMOJI.sub("", re.sub(r"#\w+", "", str(t))).split()).strip('" ')
+        if (
+            text
+            and guard_claims(text)
+            and not is_generic(text)
+            and text.lower() not in (x.lower() for x in titles)
+        ):
+            titles.append(text[:60])
+    why = " ".join(str(raw.get("why", "")).split()).strip('" ')
+    out: dict[str, Any] = {"titles": titles[:5]}
+    if why and guard_claims(why) and not is_generic(why):
+        out["why"] = why
     return out
 
 
@@ -176,6 +202,8 @@ def _fallback(j: AIJudgement | None) -> dict[str, Any]:
         "emoji": "",
         "description": what + ("." if what else ""),
         "tags": ["gaming", "gameplay"],
+        "titles": [],
+        "why": "",
     }
 
 
@@ -207,6 +235,7 @@ def _finish(copy: dict[str, Any], game: str | None) -> dict[str, Any]:
     emoji = f" {copy['emoji']}" if copy.get("emoji") else ""
     copy["hype"] = copy["hype"].upper().rstrip(".")
     copy["youtube_title"] = (f"{title}{emoji}" + (f" - {game}" if game else ""))[:100]
+    copy["titles"] = [t for t in copy.get("titles", []) if t.lower() != title.lower()]
     copy["hashtags"] = " ".join(f"#{t}" for t in tags[:8])
     copy["game"] = game or ""
     copy["version"] = COPY_VERSION
@@ -222,7 +251,10 @@ def on_screen_text(publish: dict[str, Any], style: str) -> str:
 
 def render_txt(copy: dict[str, Any], credit: str = "") -> str:
     music = f"\n\nMusic: {credit}" if credit else ""
+    others = copy.get("titles") or []
+    alt = "ALTERNATIVE TITLES\n" + "\n".join(others) + "\n\n" if others else ""
+    why = f"WHY VIEWERS MAY CARE\n{copy['why']}\n\n" if copy.get("why") else ""
     return (
-        f"TITLE\n{copy.get('youtube_title', '')}\n\n"
+        f"TITLE\n{copy.get('youtube_title', '')}\n\n{alt}{why}"
         f"DESCRIPTION\n{copy.get('description', '')}{music}\n\n{copy.get('hashtags', '')}\n"
     )

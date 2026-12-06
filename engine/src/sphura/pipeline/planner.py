@@ -12,7 +12,7 @@ import numpy as np
 
 from sphura.domain.models import AIJudgement, HighlightCandidate, TimeRange
 from sphura.domain.transcript import Transcript, TranscriptSegment
-from sphura.pipeline.clips import remove_dead_time
+from sphura.pipeline.clips import cut_dead_time
 
 # Game priorities from the brief (GoW leans on story/dialogue, Phantom Blade on combat).
 # Shared with pipeline.ranking (plan 5.8); lives in pipeline.games so ranking can read
@@ -402,7 +402,7 @@ def _cut_one(
     span = c.clip_range
     if v.id == "A":
         span = TimeRange(_line_start(max(0.0, span.start_s - CONTEXT_S), lines), span.end_s)
-    segs = remove_dead_time(span, tl, transcript) if tl else [span]
+    segs = cut_dead_time(span, tl, transcript, c.judgement, v.style)
     key = _payoff(c)
     total = sum(s.duration_s for s in segs)
     if total > v.max_s:
@@ -496,10 +496,25 @@ def subtitle_lines(
             if s.end_s - s.start_s > LONG_LINE_S or s.confidence < 0.5:
                 continue  # a merged or unsure transcription: a wrong caption is worse than none
             speaker, text = _match(s.text, read)
-            out.append({"start": round(offset + a - seg.start_s, 2),
-                        "end": round(offset + b - seg.start_s, 2),
-                        "speaker": speaker, "text": text})  # fmt: skip
+            line = {"start": round(offset + a - seg.start_s, 2),
+                    "end": round(offset + b - seg.start_s, 2),
+                    "speaker": speaker, "text": text}  # fmt: skip
+            words = _words(s, seg, offset) if text == s.text.strip() else []
+            if words:  # only the transcript's own words: a game-subtitle text has no timings
+                line["words"] = words
+            out.append(line)
         offset += seg.duration_s
+    return out
+
+
+def _words(s: TranscriptSegment, seg: TimeRange, offset: float) -> list[list[Any]]:
+    """[word, start, end] of the spoken words inside the cut, on the cut's timeline."""
+    out = []
+    for w in s.words:
+        a, b = max(w.start_s, seg.start_s), min(w.end_s, seg.end_s)
+        if b > a and w.text.strip():
+            out.append([w.text.strip(), round(offset + a - seg.start_s, 2),
+                        round(offset + b - seg.start_s, 2)])  # fmt: skip
     return out
 
 

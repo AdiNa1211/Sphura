@@ -212,6 +212,31 @@ class PublishService:
             self._tokens = None
         return self.status()
 
+    def analytics_enabled(self) -> bool:
+        return (self._dir / "analytics.on").is_file()
+
+    def set_analytics(self, on: bool) -> None:
+        """Turning it on only adds the read-only analytics permission the next time the
+        channel is connected; nothing changes for an existing sign-in."""
+        flag = self._dir / "analytics.on"
+        if on:
+            self._dir.mkdir(parents=True, exist_ok=True)
+            flag.write_text("1", encoding="utf-8")
+        elif flag.is_file():
+            flag.unlink()
+
+    def analytics_granted(self) -> bool:
+        return yt.ANALYTICS_SCOPE in str((self._auth() or {}).get("scope", "")).split()
+
+    def finished(self) -> list[Publish]:
+        return [p for p in self._repo.all() if p.status == "done" and p.video_id]
+
+    def store_meta(self, p: Publish, meta: dict[str, Any]) -> None:
+        self._repo.update(p, meta=meta)
+
+    def client(self) -> yt.YouTubeClient:
+        return self._yt()
+
     def connect(self, redirect: str) -> str:
         cfg = self._client_cfg()
         if not cfg:
@@ -222,7 +247,8 @@ class PublishService:
             now = time.time()
             self._flows = {k: v for k, v in self._flows.items() if now - v[2] < 900}
             self._flows[state] = (verifier, redirect, now)
-        return yt.auth_url(cfg["client_id"], redirect, state, challenge)
+        scopes = [*yt.SCOPES, yt.ANALYTICS_SCOPE] if self.analytics_enabled() else yt.SCOPES
+        return yt.auth_url(cfg["client_id"], redirect, state, challenge, scopes)
 
     def callback(self, state: str, code: str | None, error: str | None) -> dict[str, Any]:
         with self._lock:

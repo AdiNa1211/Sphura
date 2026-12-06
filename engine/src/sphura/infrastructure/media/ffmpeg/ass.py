@@ -76,7 +76,7 @@ def overlays_ass(overlays: list[TextOverlay], width: int, height: int, bar_h: in
                 who = ""
             name = (r"{\c&H37AFD4&\fs" + str(round(size * 0.45)) + "}" + _esc(who).upper()
                     + r"{\r}\N") if who else ""  # fmt: skip
-            body = r"{\fad(60,100)}" + name + _esc(said)
+            body = r"{\fad(60,100)}" + name + (_sung(o) if o.words else _esc(said))
         else:
             # Pop in: start small, overshoot, settle; fade out at the end
             anim = (
@@ -136,6 +136,18 @@ def _place(o: TextOverlay, width: int, height: int, size: int, bar_size: int) ->
         r, g, b = o.color[1:3], o.color[3:5], o.color[5:7]
         tags += rf"\1c&H{b}{g}{r}&"
     return "{" + tags + "}" if tags else ""
+
+
+def _sung(o: TextOverlay) -> str:
+    """Karaoke timing: each word switches from dim to the caption colour as it is spoken."""
+    out, t = [r"{\2c&HB4B4B4&}"], o.start_s
+    for word, a, b in o.words:
+        a, b = max(a, t), max(b, a, t)
+        if a > t:  # a pause before the word
+            out.append(rf"{{\k{round((a - t) * 100)}}}")
+        out.append(rf"{{\kf{max(1, round((b - a) * 100))}}}{_esc(word)} ")
+        t = b
+    return "".join(out).rstrip()
 
 
 def _esc(text: str) -> str:

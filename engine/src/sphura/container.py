@@ -6,11 +6,13 @@ import logging
 from dataclasses import dataclass
 from pathlib import Path
 
+from sphura.application.analytics import AnalyticsService
 from sphura.application.analyze import AnalysisService, AnalyzeHandler
 from sphura.application.automake import AutoMakeService
 from sphura.application.clips import ClipService, RenderHandler
 from sphura.application.downloads import DownloadManager
 from sphura.application.feedback import FeedbackService
+from sphura.application.hud import HudService
 from sphura.application.ingest import ChecksumHandler, IngestService
 from sphura.application.lore import LoreIndexHandler, LoreService
 from sphura.application.lore_script import LoreScriptService
@@ -18,6 +20,7 @@ from sphura.application.publish import PublishService
 from sphura.application.queries import QueryService
 from sphura.application.reels import ReelService
 from sphura.application.research import ResearchService
+from sphura.application.shortcheck import ShortCheckService
 from sphura.application.storage import StorageService, build_references
 from sphura.application.trending import TrendingService
 from sphura.application.voice_bench import VoiceBenchService
@@ -41,6 +44,8 @@ from sphura.infrastructure.events.bus import InProcessEventBus
 from sphura.infrastructure.media.ffmpeg.audio import FFmpegAudioExtractor
 from sphura.infrastructure.media.ffmpeg.compile import FFmpegReelCompiler
 from sphura.infrastructure.media.ffmpeg.frames import FFmpegFrameDecoder
+from sphura.infrastructure.media.ffmpeg.gray import GrayFrameSampler
+from sphura.infrastructure.media.ffmpeg.measure import VideoMeter
 from sphura.infrastructure.media.ffmpeg.music import MusicLibrary
 from sphura.infrastructure.media.ffmpeg.probe import FfprobeMediaProbe
 from sphura.infrastructure.media.ffmpeg.render import FFmpegRenderer
@@ -98,6 +103,7 @@ class LocalEngine:
     ingest: IngestService
     analysis: AnalysisService
     clips: ClipService
+    shortcheck: ShortCheckService
     feedback: FeedbackService
     queries: QueryService
     sampler: FFmpegFrameSampler
@@ -116,6 +122,7 @@ class LocalEngine:
     voice_bench: VoiceBenchService
     storage_manager: StorageService
     publish: PublishService
+    analytics: AnalyticsService
     automake: AutoMakeService
     workflows: SqliteWorkflowRepository
     reviews: SqliteReviewRepository
@@ -126,6 +133,7 @@ class LocalEngine:
         self.downloads.start()
         self.reels.start()
         self.publish.start()
+        self.analytics.start()
         try:
             self.workflow.backfill()
         except Exception:
@@ -135,6 +143,7 @@ class LocalEngine:
     def stop(self) -> None:
         self.workflow.stop()
         self.publish.stop()
+        self.analytics.stop()
         self.reels.stop()
         self.downloads.stop()
         self.ai_music.stop()
@@ -213,6 +222,7 @@ def build_local_engine(settings: Settings) -> LocalEngine:
         ai_music,
         music.analyze,
         music.envelope,
+        HudService(assets, storage, GrayFrameSampler(toolchain)).caption_y,
     )
 
     research = ResearchService(SqliteResearchRepository(db), settings.data_dir)
@@ -352,6 +362,13 @@ def build_local_engine(settings: Settings) -> LocalEngine:
         ingest=ingest,
         analysis=analysis,
         clips=clips,
+        shortcheck=ShortCheckService(
+            clips,
+            queries,
+            VideoMeter(toolchain),
+            GrayFrameSampler(toolchain),
+            lambda uri, times: sampler.sample(uri, times, 720),
+        ),
         feedback=FeedbackService(clip_repo, candidates, feedback_repo),
         queries=queries,
         sampler=sampler,
@@ -361,6 +378,7 @@ def build_local_engine(settings: Settings) -> LocalEngine:
         downloads=downloads,
         reels=reels,
         publish=publish,
+        analytics=AnalyticsService(publish, clips),
         automake=automake,
         workflows=workflow_repo,
         reviews=review_repo,

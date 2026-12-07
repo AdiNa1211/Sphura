@@ -211,6 +211,7 @@ def build_local_engine(settings: Settings) -> LocalEngine:
     ai_music = AceStep(default_acestep_root())
     ingest = IngestService(projects, assets, reader, storage, MagicBytesSniffer(), probe, queue)
     analysis = AnalysisService(projects, assets, jobs, queue)
+    screen_events = EventService(assets, storage, FFmpegFrameDecoder(toolchain), queries.candidates)
     clips = ClipService(
         queries,
         clip_repo,
@@ -224,7 +225,8 @@ def build_local_engine(settings: Settings) -> LocalEngine:
         music.analyze,
         music.envelope,
         HudService(assets, storage, GrayFrameSampler(toolchain)).caption_y,
-        EventService(assets, storage, FFmpegFrameDecoder(toolchain), queries.candidates).ensure,
+        screen_events.ensure,
+        screen_events.cached,
     )
 
     research = ResearchService(SqliteResearchRepository(db), settings.data_dir)

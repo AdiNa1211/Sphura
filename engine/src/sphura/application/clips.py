@@ -156,7 +156,9 @@ class ClipService:
         envelope: Callable[[Path, float, float, float], list[float]] | None = None,
         caption_y: Callable[[Clip], float] | None = None,
         events: Callable[[str], Found] | None = None,
+        events_cached: Callable[[str], Found | None] | None = None,
     ) -> None:
+        self._events_cached = events_cached
         self._caption_y = caption_y
         self._events = events
         self._envelope = envelope
@@ -350,7 +352,13 @@ class ClipService:
         found = beat_plans(moments, transcript, tl, game)
         # A playbook is the more specific idea: it replaces a generic plan on the same beat
         deaths, kills, parries = self._events(project_id) if self._events else ({}, {}, {})
-        special = playbook_plans(moments, transcript, tl, game, deaths, kills, parries)
+        others = [
+            (p.id, f[2])
+            for p in self._queries.list_projects()
+            if p.id != project_id and self._events_cached and (f := self._events_cached(p.id))
+        ]  # only scans already done: other games' parries for the split-screen Short
+        special = playbook_plans(moments, transcript, tl, game, deaths, kills, parries,
+                                 others=[(i, d) for i, d in others])  # fmt: skip
         found = [p for p in found if not any(
             p.beat and q.beat and overlap(p.beat, q.beat) > 0.3 for q in special)]  # fmt: skip
         return found + special
@@ -370,13 +378,18 @@ class ClipService:
         transcript = self._optional(self._queries.transcript, project_id)
         c = cut_plan(plan, variant, moments, tl, transcript)
         key = f"{plan.key}:{variant}"
+        src = self._assets.get(first.candidate.asset_id)
+        v0 = src.media_info.primary_video if src and src.media_info else None
+        long_form = (
+            plan.format == "fullfight" and v0 is not None and (v0.display_width > v0.display_height)
+        )  # a landscape recording stays landscape
         old = self._clips.find_by_candidate(first.candidate.id, None, None, key)
         clip = Clip(
             project_id=project_id,
             asset_id=first.candidate.asset_id,
             title=plan.title,
             segments=c.segments,
-            aspect=AspectRatio.VERTICAL,
+            aspect=AspectRatio.LANDSCAPE if long_form else AspectRatio.VERTICAL,
             layout="crop",
             style=v.style,
             candidate_id=first.candidate.id,
@@ -405,6 +418,12 @@ class ClipService:
         else:
             clip.publish = write_copy(self._llm, judgement, game, self._frames(clip, c.key_s),
                                       _dialogue(transcript, clip), hint)  # fmt: skip
+        if plan.link and not (old is not None and old.publish.get("edited")):
+            desc = str(clip.publish.get("description") or "").strip()
+            clip.publish = {
+                **clip.publish,
+                "description": f"{desc}\n\nFull fight: {plan.link}".strip(),
+            }
         read = [x for m in moments.values() if m.judgement for x in m.judgement.dialogue]
         clip.publish = {
             **clip.publish,
@@ -414,6 +433,9 @@ class ClipService:
             "music": {"choice": "none"} if v.music == "none" else
             (old.publish.get("music") if old else None) or {"choice": "none"},
         }  # fmt: skip
+        if plan.split:
+            clip.publish = {**clip.publish, "split": self._split({**plan.split, "on": True,
+                                                                  "ratio": 0.5})}  # fmt: skip
         self._ctx = (judgement, transcript)
         wav = self._wav(clip)
         if variant == "C":

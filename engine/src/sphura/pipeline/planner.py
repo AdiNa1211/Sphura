@@ -56,6 +56,12 @@ FORMATS: dict[str, Format] = {
         Format("kill", "Boss kill finale", "the last seconds of a boss fight, ending as the "
                "boss falls", ("A", "C")),
         Format("parry", "Parry chain", "several clean parries in a row in one fight", ("A", "B")),
+        Format("combo", "30 s combo", "half a minute of non-stop action with no death, building "
+               "to the strongest hit", ("B", "A")),
+        Format("fullfight", "Full boss fight", "the whole fight from the boss's bar to its kill, "
+               "uncut", ("C",)),
+        Format("versus", "Two games, one parry each", "a clean parry from this game over a "
+               "clean parry from another, split screen", ("C", "A")),
         Format("crowd", "One against many", "opens on the fight, shows how many enemies "
                "close in, ends on the strongest hit", ("B", "C")),
         Format("lines", "Funniest lines", "a character's funny exchange from the line that "
@@ -106,6 +112,8 @@ class Plan:
     beat: TimeRange | None = None  # one continuous range: no stitching
     kind: str = ""  # dialogue | combat
     segments: list[TimeRange] = field(default_factory=list)  # a fixed set of cuts, in order
+    split: dict[str, Any] | None = None  # a second video under the Short: asset_id, start_s, end_s
+    link: str = ""  # the longer video this Short points to, named in its description
 
 
 @dataclass(slots=True)

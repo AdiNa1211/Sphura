@@ -168,6 +168,8 @@ class EditorSave(BaseModel):
     quiet: list[dict[str, Any]] | None = None  # narration-free: src_a, src_b (recording time)
     fx: list[dict[str, Any]] | None = None  # effect blocks: type, start_s, end_s, params, owner
     cover: dict[str, Any] | None = None  # face-camera cover: on, top, title, sub
+    canvas: dict[str, Any] | None = None  # re-layout: layers of crop (src) and placement (dst)
+    split: dict[str, Any] | None = None  # a second video stacked under the Short
     solo: str | None = None  # preview only: "game", "music" or "voice" alone
 
 
@@ -1282,7 +1284,7 @@ def build_router(dependencies: list[Any]) -> APIRouter:
             speed=body.speed, segment_audio=body.segment_audio, markers=body.markers,
             captions=body.captions, narration=body.narration, caption_style=body.caption_style,
             export_preset=body.export_preset, mix=body.mix, quiet=body.quiet, fx=body.fx,
-            cover=body.cover,
+            cover=body.cover, canvas=body.canvas, split=body.split,
         )  # fmt: skip
         if body.render == "none":
             return {"job_id": None, "version": clip.version}

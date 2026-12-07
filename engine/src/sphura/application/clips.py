@@ -496,6 +496,13 @@ class ClipService:
         """Where dialogue captions sit when the game's HUD is in the usual spot."""
         return {"y": self._caption_y(clip)} if self._caption_y else {}
 
+    def _keep_subs_y(self, clip: Clip) -> None:
+        """Captions saved by an older editor lost their height and fell onto the banner."""
+        e = next((e for e in clip.effects if e["type"] == "subs"), None)
+        if e is not None and e.get("edited") and "y" not in e:
+            with contextlib.suppress(ToolchainError, OSError):  # unreadable now: next save
+                e.update(self._subs_y(clip))
+
     def _resub(self, clip: Clip, old: dict[str, Any]) -> dict[str, Any]:
         who = {ln["text"]: ln.get("speaker", "") for ln in old.get("lines") or []}
         lines = subtitle_lines(clip.render_segments(), self._ctx[1], [])
@@ -893,6 +900,8 @@ class ClipService:
             "export_preset": str(clip.publish.get("export_preset") or "1080p60"),
             "mix": _mix(clip.publish.get("mix")),
             "cover": _cover(clip.publish.get("cam_cover")),
+            "canvas": _canvas(clip.publish.get("canvas")),
+            "split": _split_view(clip.publish.get("split")),
             "quiet": list(clip.publish.get("quiet") or []),
             "replan_note": clip.publish.get("replan_note") or "",
             "voice": _voice_view(clip),
@@ -1004,6 +1013,22 @@ class ClipService:
             "env": [round((v / peak) ** 0.5, 3) for v in env], "beats": beats,
         }  # fmt: skip
 
+    def _split(self, c: dict[str, Any]) -> dict[str, Any]:
+        """A second video shown under the Short: which recording, from where. The file's path
+        is kept with it so the renderer needs no lookup. Off, or an unknown video, is off."""
+        asset = self._assets.get(str(c.get("asset_id") or ""))
+        if not c.get("on") or asset is None or asset.media_info is None:
+            return {"on": False}
+        total = asset.media_info.duration_s
+        try:
+            a, b = float(c.get("start_s") or 0), float(c.get("end_s") or 0)
+        except (TypeError, ValueError):
+            return {"on": False}
+        a = min(max(a, 0.0), max(total - 1.0, 0.0))
+        b = min(max(b, a + 1.0), total)
+        return {**_split_view({**c, "start_s": a, "end_s": b}), "on": b > a,
+                "name": asset.original_name, "path": asset.source_uri}  # fmt: skip
+
     def apply_edit(
         self, clip_id: str, segments: list[list[float]] | None,
         overlays: list[dict[str, Any]] | None, fx_off: list[str] | None,
@@ -1019,6 +1044,8 @@ class ClipService:
         quiet: list[dict[str, Any]] | None = None,
         fx: list[dict[str, Any]] | None = None,
         cover: dict[str, Any] | None = None,
+        canvas: dict[str, Any] | None = None,
+        split: dict[str, Any] | None = None,
     ) -> Clip:  # fmt: skip
         """Save a timeline edit. New cuts or effect switches re-plan the effects and
         re-sync the music; text placed by hand is kept from then on. plan=False (editor
@@ -1109,8 +1136,13 @@ class ClipService:
             clip.publish = {**clip.publish, "export_preset": export_preset}
         if cover is not None:
             clip.publish = {**clip.publish, "cam_cover": _cover(cover)}
+        if canvas is not None:
+            clip.publish = {**clip.publish, "canvas": _canvas(canvas)}
+        if split is not None:
+            clip.publish = {**clip.publish, "split": self._split(split)}
         if captions is not None or narration is not None or caption_style is not None:
             _set_captions(clip, captions, narration, caption_style)
+        self._keep_subs_y(clip)
         clip.version += 1
         self._clips.save(clip)
         return clip
@@ -1764,7 +1796,7 @@ def final_key(clip: Clip) -> str:
         d.pop(k, None)
     pub = {
         k: clip.publish.get(k)
-        for k in ("caption_bar", "fx_off", "mix", "export_preset", "cam_cover")
+        for k in ("caption_bar", "fx_off", "mix", "export_preset", "cam_cover", "canvas", "split")
     }
     return hashlib.sha1(json.dumps([d, pub], sort_keys=True, default=str).encode()).hexdigest()[:16]
 
@@ -1785,6 +1817,9 @@ def final_fresh(clip: Clip, out: Path) -> bool | None:
 _SOUND_ONLY = ("music", "sfx", "voiceover")
 
 
+_LAYOUT_KEYS = ("canvas", "split")  # re-layouts change the picture, so a draft must redo it
+
+
 def draft_video_key(clip: Clip) -> str:
     """The picture part of draft_key: when only sound changed (mix, part volume, music,
     voice, SFX), the last preview's video is reused and only its audio is rendered."""
@@ -1793,6 +1828,7 @@ def draft_video_key(clip: Clip) -> str:
     sel: dict[str, Any] = {k: d.get(k) for k in keep}
     sel["effects"] = [e for e in _no_captions(clip.effects) if e["type"] not in _SOUND_ONLY]
     sel["pub"] = {k: clip.publish.get(k) for k in ("caption_bar", "fx_off", "replan_pending")}
+    sel["pub"].update({k: clip.publish[k] for k in _LAYOUT_KEYS if clip.publish.get(k)})
     blob = json.dumps(sel, sort_keys=True, default=str)
     return hashlib.sha1(blob.encode()).hexdigest()[:16]
 
@@ -1805,6 +1841,7 @@ def draft_key(clip: Clip) -> str:
     pub = {k: clip.publish.get(k) for k in ("caption_bar", "fx_off", "replan_pending")}
     if clip.publish.get("mix"):
         pub["mix"] = clip.publish["mix"]
+    pub.update({k: clip.publish[k] for k in _LAYOUT_KEYS if clip.publish.get(k)})
     # The banner is drawn live in the editor and only baked into exports
     sel = {k: d.get(k) for k in keep}
     sel["effects"] = _no_captions(clip.effects)  # captions are drawn live too
@@ -1870,8 +1907,10 @@ def _set_captions(clip: Clip, captions: list[dict[str, Any]] | None,
         lines = sorted((ln for ln in lines if float(ln["end"]) - float(ln["start"]) >= 0.2),
                        key=lambda ln: float(ln["start"]))  # fmt: skip
         if lines != _subs(clip):
+            old = next((e for e in clip.effects if e["type"] == "subs"), {})
+            keep = {"y": old["y"]} if "y" in old else {}
             clip.effects = [e for e in clip.effects if e["type"] != "subs"]
-            clip.effects.append({"type": "subs", "lines": lines, "edited": True})
+            clip.effects.append({"type": "subs", "lines": lines, "edited": True, **keep})
     if narration:
         vo = next((e for e in clip.effects if e["type"] == "voiceover"), None)
         if vo:
@@ -1880,6 +1919,46 @@ def _set_captions(clip: Clip, captions: list[dict[str, Any]] | None,
             for i, ln in enumerate(vo["lines"]):
                 if shown.get(i):
                     ln["caption"] = shown[i]
+
+
+SPLIT_RATIO = (0.3, 0.7)  # the main footage's share of the height
+
+
+def _split_view(c: Any) -> dict[str, Any]:
+    c = c if isinstance(c, dict) else {}
+    return {"on": bool(c.get("on")), "asset_id": str(c.get("asset_id") or ""),
+            "name": str(c.get("name") or ""), "start_s": float(c.get("start_s") or 0.0),
+            "end_s": float(c.get("end_s") or 0.0),
+            "ratio": min(max(float(c.get("ratio") or 0.5), SPLIT_RATIO[0]), SPLIT_RATIO[1]),
+            }  # fmt: skip
+
+
+CANVAS_MAX_LAYERS = 6
+CANVAS_MIN = 0.04  # smallest crop or placement, as a share of the frame
+
+
+def _canvas(c: dict[str, Any] | None) -> dict[str, Any]:
+    """A re-layout of the source frame: each layer crops a rectangle of the recording (src)
+    and places it on the Short (dst), later layers on top. All numbers are shares 0-1 of
+    the source frame and of the Short's footage area. A bad layer is dropped."""
+    c = c or {}
+
+    def rect(v: Any) -> list[float] | None:
+        try:
+            x, y, w, h = (float(n) for n in v)
+        except (TypeError, ValueError):
+            return None
+        w, h = min(max(w, CANVAS_MIN), 1.0), min(max(h, CANVAS_MIN), 1.0)
+        return [round(min(max(x, 0.0), 1.0 - w), 4), round(min(max(y, 0.0), 1.0 - h), 4),
+                round(w, 4), round(h, 4)]  # fmt: skip
+
+    layers = []
+    for ly in (c.get("layers") or [])[:CANVAS_MAX_LAYERS]:
+        src = rect(ly.get("src")) if isinstance(ly, dict) else None
+        dst = rect(ly.get("dst")) if isinstance(ly, dict) else None
+        if src and dst:
+            layers.append({"src": src, "dst": dst})
+    return {"on": bool(c.get("on")) and bool(layers), "layers": layers}
 
 
 def _cover(c: dict[str, Any] | None) -> dict[str, Any]:

@@ -22,13 +22,13 @@ window.addEventListener("beforeunload", e => {
 // ---------- History (undo/redo) and autosave ----------
 // Every change is detected by comparing the editable state after a pointer release, a field
 // change or a typing pause, so no edit can skip the history. Sites only name the step.
-const ED_KEYS = ["segments", "overlays", "fx_off", "caption_bar", "speed", "fx", "seg_audio", "markers", "captions", "narration", "caption_style", "export_preset", "mix", "quiet", "cover"];
+const ED_KEYS = ["segments", "overlays", "fx_off", "caption_bar", "speed", "fx", "seg_audio", "markers", "captions", "narration", "caption_style", "export_preset", "mix", "quiet", "cover", "canvas", "split"];
 function edSnap() {
   const s = ed.st;
   return JSON.stringify({ segments: s.segments, overlays: s.overlays, fx_off: s.fx_off, caption_bar: !!s.caption_bar,
-    speed: s.speed, fx: s.fx, seg_audio: s.seg_audio, markers: s.markers, captions: s.captions, narration: s.narration, caption_style: s.caption_style, export_preset: s.export_preset, mix: s.mix, quiet: s.quiet, cover: s.cover });
+    speed: s.speed, fx: s.fx, seg_audio: s.seg_audio, markers: s.markers, captions: s.captions, narration: s.narration, caption_style: s.caption_style, export_preset: s.export_preset, mix: s.mix, quiet: s.quiet, cover: s.cover, canvas: s.canvas, split: s.split });
 }
-function edDefaults(st) { st.cover ??= { on: false, mode: "live", top: 0.66, blur: 30, dim: 35, brand: true, live: true, name: "NODZZONE", tag: "FOLLOW THE JOURNEY" }; st.quiet ??= []; st.mix ??= { game_db: 0, music_db: 0, voice_db: 0, music_shift_s: 0 }; st.export_preset ??= "1080p60"; st.captions ??= []; st.narration ??= []; st.caption_style ??= "classic"; st.speed ??= []; st.fx ??= []; st.fx_spec ??= {}; st.seg_audio ??= st.segments.map(() => ({ gain_db: 0, mute: false })); st.markers ??= []; st.teaser_s ??= st.teaser_out; return st; }
+function edDefaults(st) { st.split ??= { on: false, asset_id: "", start_s: 0, end_s: 0, ratio: 0.5 }; st.canvas ??= { on: false, layers: [] }; st.cover ??= { on: false, mode: "live", top: 0.66, blur: 30, dim: 35, brand: true, live: true, name: "NODZZONE", tag: "FOLLOW THE JOURNEY" }; st.quiet ??= []; st.mix ??= { game_db: 0, music_db: 0, voice_db: 0, music_shift_s: 0 }; st.export_preset ??= "1080p60"; st.captions ??= []; st.narration ??= []; st.caption_style ??= "classic"; st.speed ??= []; st.fx ??= []; st.fx_spec ??= {}; st.seg_audio ??= st.segments.map(() => ({ gain_db: 0, mute: false })); st.markers ??= []; st.teaser_s ??= st.teaser_out; return st; }
 function edKeys() { for (const o of [...ed.st.overlays, ...ed.st.speed, ...ed.st.fx, ...ed.st.markers, ...ed.st.captions]) if (o._k == null) o._k = ++ed.k; }
 function edFlags() {
   // What the preview shows vs what's edited: unrendered cuts play live from the recording
@@ -38,6 +38,7 @@ function edFlags() {
   const blocks = l => (l || []).map(b => [b.type, b.start_s, b.end_s, b.params]);
   ed.dirtyFx = !!r && (!same([...r.fx_off].sort(), [...s.fx_off].sort()) || !same(blocks(r.fx), blocks(s.fx)));
   ed.dirtyBar = !!r && r.caption_bar !== !!s.caption_bar;
+  ed.dirtyCanvas = !!r && (!same(r.canvas, s.canvas) || !same(r.split, s.split));
   ed.dirtySpeed = !!r && !same(bare(r.speed), bare(s.speed));
   ed.dirtyAudio = !!r && !same(r.seg_audio, s.seg_audio);
   ed.dirtyMix = !!r && !same(r.mix, s.mix);
@@ -92,7 +93,7 @@ function edBody(v) {
   return { segments: v.segments, overlays: v.overlays, fx_off: v.fx_off, caption_bar: v.caption_bar,
     speed: v.speed, fx: v.fx, segment_audio: v.seg_audio, markers: v.markers,
     captions: v.captions.map(({ start, end, speaker, text }) => ({ start, end, speaker, text })),
-    narration: v.narration.map(({ i, text }) => ({ i, text })), caption_style: v.caption_style, export_preset: v.export_preset, mix: v.mix, quiet: v.quiet, cover: v.cover };
+    narration: v.narration.map(({ i, text }) => ({ i, text })), caption_style: v.caption_style, export_preset: v.export_preset, mix: v.mix, quiet: v.quiet, cover: v.cover, canvas: v.canvas, split: v.split };
 }
 async function edSave(leaving) {
   // Stores the edit list only (no render); the effects re-plan at the next preview or export
@@ -375,7 +376,7 @@ function edPrevUI(cls, text, act = "") {
   box.className = "edprev " + cls; st.innerHTML = text; st.title = st.textContent; $("#edprevact").innerHTML = act;
 }
 function edStale() {
-  return [ed.dirtyCuts && "cuts", ed.dirtyFx && "effects", ed.dirtyBar && "layout", ed.dirtySpeed && "speed", (ed.dirtyAudio || ed.dirtyMix) && "sound",
+  return [ed.dirtyCuts && "cuts", ed.dirtyFx && "effects", (ed.dirtyBar || ed.dirtyCanvas) && "layout", ed.dirtySpeed && "speed", (ed.dirtyAudio || ed.dirtyMix) && "sound",
     (ed.solo || null) !== (ed.prevSolo || null) && (ed.solo ? "solo" : "all tracks")].filter(Boolean);
 }
 function edNote() {
@@ -1999,7 +2000,7 @@ function edInspector() {
       <div class="edrow"><label>Look</label><select aria-label="Caption look" onchange="edCapStyle(this.value)">${Object.entries(s.caption_styles || { classic: "Classic" }).map(([k, l]) => `<option value="${k}" ${k === s.caption_style ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></div>
       <div class="edhint">${s.captions.length} dialogue caption${s.captions.length === 1 ? "" : "s"}${s.narration.length ? `, ${s.narration.length} narration` : ""}. Click one on the Captions track to edit it.</div>
       <div class="row" style="margin-top:8px"><button onclick="edAddCaption()">${ic("plus")} Caption at playhead</button><button onclick="edFixNames()">${ic("text")} Fix a name everywhere</button></div></div>`,
-    style: `${edCoverBox()}${s.style !== "meme" ? `<div class="sect"><h2>Layout</h2>
+    style: `${edCanvasBox()}${edSplitBox()}${edCoverBox()}${s.style !== "meme" ? `<div class="sect"><h2>Layout</h2>
       <label class="small" style="display:block"><input type="checkbox" ${s.caption_bar ? "checked" : ""} onchange="ed.st.caption_bar=this.checked;ed.dirtyBar=true;ed.pending=this.checked?'Turn on caption bar':'Turn off caption bar';edInspector()"> White caption bar on top (meme-style)</label></div>` : ""}
       <div class="sect"><h2>Effects</h2><div class="edhint" style="margin:0 0 6px">${esc(s.fx_label || "")}</div>
       ${s.toggles.map(k => `<label class="small" style="display:block;margin:3px 0"><input type="checkbox" ${s.fx_off.includes(k) ? "" : "checked"} onchange="edFx('${k}',this.checked)"> ${FX_NAMES[k] || k}</label>`).join("")}</div>`,
@@ -2340,3 +2341,146 @@ document.addEventListener("keydown", e => {
   if (!act || (ed.orig && "sdm".includes(k.toLowerCase()) && k.length === 1)) return;
   e.preventDefault(); act();
 });
+
+
+// ---------- Layout canvas: crop parts of the recording and place them on the Short ----------
+// Each layer is a crop of the recording (src) placed on the Short (dst), later layers on top.
+// Exports and the preview render bake it with FFmpeg; here the two sides are edited on a still.
+const CV_COLORS = ["#4da3ff", "#ff7a59", "#7bd88f", "#d28bff", "#ffd24d", "#5ee0e0"], CV_MIN = 0.04, CV_MAX_LAYERS = 6;
+function edCvAspects() { const s = ed.st; return { src: s.src_aspect || 16 / 9, out: s.out_w / (s.video_h || s.out_h) }; }
+function edCvPresets() {
+  const { src, out } = edCvAspects(), w = Math.min(1, out / src), cx = (1 - w) / 2;
+  return [
+    ["Game fills the Short", [{ src: [cx, 0, w, 1], dst: [0, 0, 1, 1] }]],
+    ["Game on top, camera below", [{ src: [Math.min(Math.max(0.5 - w * 0.62 / 2, 0), 1 - w * 0.62), 0, w * 0.62, 1], dst: [0, 0, 1, 0.62] },
+      { src: [0.7, 0.58, 0.3, 0.42], dst: [0.04, 0.66, 0.92, 0.3] }]],
+    ["Two halves stacked", [{ src: [0, 0, 0.5, 1], dst: [0, 0, 1, 0.5] }, { src: [0.5, 0, 0.5, 1], dst: [0, 0.5, 1, 0.5] }]],
+  ];
+}
+function edCanvasBox() {
+  const s = ed.st, c = s.canvas; if (s.out_w > s.out_h) return "";
+  const n = c.layers.length;
+  return `<div class="sect"><h2>Layout canvas</h2>
+    <label class="small" style="display:block"><input type="checkbox" ${c.on ? "checked" : ""} ${n ? "" : "disabled"} onchange="edCvSet({on:this.checked},'Custom layout')"> Use my own layout</label>
+    <div class="row" style="margin-top:6px">${edCvPresets().map(([l], i) => `<button onclick="edCvPreset(${i})">${esc(l)}</button>`).join("")}</div>
+    <div class="row" style="margin-top:6px"><button onclick="edCvOpen()">${n ? "Edit the layout" : "Build a layout"}</button></div>
+    <div class="edhint">${c.on ? `${n} layer${n === 1 ? "" : "s"}: crop parts of the recording and place them on the Short. The preview re-renders after you change it.` : "Crop parts of the recording and drag them where you want on the Short, like the game on top and your camera below."}</div></div>`;
+}
+function edCvSet(ch, name) {
+  ed.st.canvas = { ...ed.st.canvas, ...ch }; ed.pending = name || "Edit layout"; edFlags(); edCommit(name || "Edit layout"); edNote();
+  if ($("#edcvx")) edCvDraw(); else edInspector();
+}
+function edCvPreset(i) {
+  edCvSet({ on: true, layers: edCvPresets()[i][1].map(l => ({ src: [...l.src], dst: [...l.dst] })) }, "Layout preset"); ed.cvSel = 0;
+}
+function edCvOpen() {
+  if ($("#edcvx")) return; $("#edvid")?.pause();
+  const s = ed.st, t = Math.min(Math.max(edPreToSrc(edNow()), s.segments[0][0]), s.segments.at(-1)[1] - 0.1);
+  ed.cvImg = `/v1/clips/${s.id}/frame.jpg?t=${t.toFixed(1)}&w=960`; ed.cvSel = ed.cvSel ?? 0;
+  if (!s.canvas.layers.length) edCvSet({ layers: edCvPresets()[1][1].map(l => ({ src: [...l.src], dst: [...l.dst] })), on: true }, "Build layout");
+  const box = document.createElement("div"); box.id = "edcvx"; box.className = "edcvx"; box.setAttribute("role", "dialog"); box.setAttribute("aria-label", "Layout canvas");
+  box.onkeydown = e => { if (e.key === "Escape") { e.stopPropagation(); edCvClose(); } };
+  document.body.appendChild(box); edCvDraw(); box.querySelector("button")?.focus();
+}
+function edCvClose() { $("#edcvx")?.remove(); edInspector(); }
+function edCvRectHtml(l, i, side) {
+  const { src, out } = edCvAspects(), r = l[side], sel = ed.cvSel === i, col = CV_COLORS[i % CV_COLORS.length];
+  let inner = "";
+  if (side === "dst") {
+    // The crop shown as the Short will show it: cover-fit inside the placement box
+    const [sx, sy, sw, sh] = l.src, da = (r[2] * out) / r[3], ca = (sw * src) / sh;
+    const vw = ca > da ? sh * da / src : sw, vh = ca > da ? sh : sw * src / da, vx = sx + (sw - vw) / 2, vy = sy + (sh - vh) / 2;
+    inner = `<img src="${ed.cvImg}" alt="" draggable="false" style="width:${100 / vw}%;height:${100 / vh}%;left:${-vx / vw * 100}%;top:${-vy / vh * 100}%">`;
+  }
+  return `<div class="cvrect ${sel ? "sel" : ""} ${side}" data-i="${i}" data-side="${side}" tabindex="0" style="left:${r[0] * 100}%;top:${r[1] * 100}%;width:${r[2] * 100}%;height:${r[3] * 100}%;--c:${col}"
+    role="group" aria-label="Layer ${i + 1} ${side === "src" ? "crop" : "placement"}">${inner}<b>${i + 1}</b><i class="cvh" data-i="${i}" data-side="${side}"></i></div>`;
+}
+function edCvDraw() {
+  const box = $("#edcvx"); if (!box) return;
+  const c = ed.st.canvas, A = edCvAspects();
+  box.innerHTML = `<div class="edcvhd"><b>Layout canvas</b>
+      <span class="row">${edCvPresets().map(([l], i) => `<button class="small" onclick="edCvPreset(${i})">${esc(l)}</button>`).join("")}</span>
+      <span class="grow"></span><button class="primary" onclick="edCvClose()">Done</button></div>
+    <div class="edcvbody">
+      <div class="edcvpane"><div class="edcvlab">The recording: drag a box over what to keep</div>
+        <div class="edcvfr" id="edcvsrc" style="--ar:${A.src}"><img src="${ed.cvImg}" alt="The recording" draggable="false">${c.layers.map((l, i) => edCvRectHtml(l, i, "src")).join("")}</div></div>
+      <div class="edcvpane narrow"><div class="edcvlab">The Short: drag each piece where it goes</div>
+        <div class="edcvfr" id="edcvdst" style="--ar:${A.out}"><div class="edcvbg"><img src="${ed.cvImg}" alt="" draggable="false"></div>${c.layers.map((l, i) => edCvRectHtml(l, i, "dst")).join("")}</div></div>
+      <div class="edcvlist"><div class="edcvlab">Layers (the last one is on top)</div>
+        ${c.layers.map((l, i) => `<div class="cvrow ${ed.cvSel === i ? "sel" : ""}"><button class="cvsel" style="--c:${CV_COLORS[i % CV_COLORS.length]}" onclick="ed.cvSel=${i};edCvDraw()">Layer ${i + 1}</button>
+          <button class="small ghost" aria-label="Move layer ${i + 1} down" ${i ? "" : "disabled"} onclick="edCvMove(${i},-1)">↓</button>
+          <button class="small ghost" aria-label="Move layer ${i + 1} up" ${i < c.layers.length - 1 ? "" : "disabled"} onclick="edCvMove(${i},1)">↑</button>
+          <button class="small ghost" aria-label="Remove layer ${i + 1}" onclick="edCvRemove(${i})">Remove</button></div>`).join("")}
+        <button class="small" ${c.layers.length >= CV_MAX_LAYERS ? "disabled" : ""} onclick="edCvAdd()">Add a layer</button>
+        <div class="edhint">Arrow keys nudge the selected box; hold Shift to resize it.</div></div></div>`;
+  for (const el of box.querySelectorAll(".cvrect")) {
+    el.onpointerdown = e => edCvDrag(e, +el.dataset.i, el.dataset.side, e.target.classList.contains("cvh"));
+    el.onkeydown = e => edCvKey(e, +el.dataset.i, el.dataset.side);
+  }
+}
+function edCvDrag(e, i, side, resize) {
+  e.preventDefault(); e.stopPropagation(); ed.cvSel = i;
+  const pane = $(side === "src" ? "#edcvsrc" : "#edcvdst"), r = pane.getBoundingClientRect(), l = ed.st.canvas.layers[i], o = [...l[side]];
+  const x0 = e.clientX, y0 = e.clientY; let moved = false;
+  const move = m => {
+    const dx = (m.clientX - x0) / r.width, dy = (m.clientY - y0) / r.height; moved = true;
+    const n = resize ? [o[0], o[1], Math.min(Math.max(o[2] + dx, CV_MIN), 1 - o[0]), Math.min(Math.max(o[3] + dy, CV_MIN), 1 - o[1])]
+      : [Math.min(Math.max(o[0] + dx, 0), 1 - o[2]), Math.min(Math.max(o[1] + dy, 0), 1 - o[3]), o[2], o[3]];
+    l[side] = n.map(v => +v.toFixed(4));
+    edCvDraw(); pane.querySelector(`.cvrect[data-i="${i}"]`)?.focus?.({ preventScroll: true });
+  };
+  const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); ed.pending = "Edit layout"; edFlags(); edCommit(`Edit layout layer ${i + 1}`); edNote(); if (!moved) edCvDraw(); };
+  window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
+  edCvDraw();
+}
+function edCvKey(e, i, side) {
+  const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key]; if (!d) return;
+  e.preventDefault(); e.stopPropagation(); ed.cvSel = i;
+  const l = ed.st.canvas.layers[i], r = [...l[side]], st = 0.01;
+  if (e.shiftKey) { r[2] = Math.min(Math.max(r[2] + d[0] * st, CV_MIN), 1 - r[0]); r[3] = Math.min(Math.max(r[3] + d[1] * st, CV_MIN), 1 - r[1]); }
+  else { r[0] = Math.min(Math.max(r[0] + d[0] * st, 0), 1 - r[2]); r[1] = Math.min(Math.max(r[1] + d[1] * st, 0), 1 - r[3]); }
+  l[side] = r.map(v => +v.toFixed(4)); ed.pending = "Edit layout"; edFlags(); edCommit(`Edit layout layer ${i + 1}`); edNote(); edCvDraw();
+  $("#edcvx")?.querySelector(`.cvrect.${side}[data-i="${i}"]`)?.focus({ preventScroll: true });
+}
+function edCvAdd() {
+  const c = ed.st.canvas; if (c.layers.length >= CV_MAX_LAYERS) return;
+  edCvSet({ on: true, layers: [...c.layers, { src: [0.25, 0.25, 0.5, 0.5], dst: [0.1, 0.35, 0.8, 0.3] }] }, "Add layer"); ed.cvSel = ed.st.canvas.layers.length - 1; edCvDraw();
+}
+function edCvRemove(i) {
+  const layers = ed.st.canvas.layers.filter((_, k) => k !== i);
+  edCvSet({ layers, on: ed.st.canvas.on && layers.length > 0 }, "Remove layer"); ed.cvSel = Math.min(ed.cvSel ?? 0, Math.max(layers.length - 1, 0)); edCvDraw();
+}
+function edCvMove(i, d) {
+  const layers = [...ed.st.canvas.layers], j = i + d; if (j < 0 || j >= layers.length) return;
+  [layers[i], layers[j]] = [layers[j], layers[i]]; ed.cvSel = j; edCvSet({ layers }, "Reorder layers"); edCvDraw();
+}
+
+// ---------- Split screen: a second recording (say another game) stacked under the Short ----------
+async function edSplitVideos() {
+  if (ed.vids) return ed.vids;
+  try {
+    const ps = await api("/v1/projects"), all = await Promise.all(ps.map(p => api(`/v1/projects/${p.id}/assets`).catch(() => [])));
+    ed.vids = all.flat().filter(a => a.media_info && a.media_info.duration_s > 1).map(a => ({ id: a.id, name: a.original_name, dur: a.media_info.duration_s }));
+  } catch { ed.vids = []; }
+  return ed.vids;
+}
+function edSplitBox() {
+  const s = ed.st, c = s.split; if (s.out_w > s.out_h) return "";
+  if (!ed.vids) edSplitVideos().then(() => { if (ed.st === s) edInspector(); });
+  const v = (ed.vids || []).find(x => x.id === c.asset_id), mm = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
+  const opts = (ed.vids || []).map(x => `<option value="${x.id}" ${x.id === c.asset_id ? "selected" : ""}>${esc(x.name)}</option>`).join("");
+  return `<div class="sect"><h2>Split screen</h2>
+    <label class="small" style="display:block"><input type="checkbox" ${c.on ? "checked" : ""} ${c.asset_id ? "" : "disabled"} onchange="edSplitSet({on:this.checked},'Split screen')"> Show a second video under the Short</label>
+    <select style="width:100%;margin-top:6px" onchange="edSplitPick(this.value)"><option value="">${ed.vids ? "Pick a video…" : "Loading…"}</option>${opts}</select>
+    ${v ? `<div class="row" style="margin-top:6px"><label class="small">From (s) <input type="number" min="0" max="${Math.floor(v.dur)}" step="1" value="${Math.round(c.start_s)}" style="width:80px" onchange="edSplitSet({start_s:+this.value,end_s:Math.min(+this.value+60,${Math.floor(v.dur)})},'Split start')"></label>
+      <span class="small">${mm(c.start_s)} of ${mm(v.dur)}</span></div>
+    <label class="small" style="display:block;margin-top:6px">Your footage's share <input type="range" min="30" max="70" value="${Math.round(c.ratio * 100)}" onchange="edSplitSet({ratio:this.value/100},'Split size')"> ${Math.round(c.ratio * 100)}%</label>` : ""}
+    <div class="edhint">${c.on ? "The second video plays muted below your footage. The preview re-renders after you change it." : "Stack another recording under this one, like a second game to compare."}</div></div>`;
+}
+function edSplitSet(ch, name) {
+  ed.st.split = { ...ed.st.split, ...ch }; ed.pending = name; edFlags(); edCommit(name); edNote(); edInspector();
+}
+function edSplitPick(id) {
+  const v = (ed.vids || []).find(x => x.id === id);
+  edSplitSet(v ? { asset_id: id, name: v.name, start_s: 0, end_s: Math.min(60, Math.floor(v.dur)), on: true } : { asset_id: "", on: false }, "Pick split video");
+}

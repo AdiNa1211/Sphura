@@ -76,6 +76,72 @@ def cover_of(clip: Clip) -> dict[str, Any] | None:
     return {"top": 0.66, "mode": "live", "blur": 30, "dim": 35, "brand": True, "live": True, **c}
 
 
+def canvas_of(clip: Clip) -> list[dict[str, Any]]:
+    """The re-layout layers when they apply: on, with layers, and a vertical or square Short."""
+    c = clip.publish.get("canvas")
+    if not isinstance(c, dict) or not c.get("on") or clip.aspect == AspectRatio.LANDSCAPE:
+        return []
+    return [ly for ly in c.get("layers") or [] if isinstance(ly, dict)]
+
+
+def split_of(clip: Clip) -> dict[str, Any] | None:
+    """The second video under the Short when it applies: on, its file there, and a vertical or
+    square Short."""
+    c = clip.publish.get("split")
+    if not isinstance(c, dict) or not c.get("on") or clip.aspect == AspectRatio.LANDSCAPE:
+        return None
+    if not Path(str(c.get("path") or "")).is_file() or float(c.get("end_s", 0)) <= float(
+        c.get("start_s", 0)
+    ):
+        return None
+    return c
+
+
+def _split_chain(c: dict[str, Any], src: int, out_w: int, out_h: int) -> list[str]:
+    """[vsm] (the Short's footage) over a second video: the main part on top, the other video
+    cover-fitted underneath, held on its last frame if it runs out first."""
+    top = max(2, round(out_h * float(c.get("ratio", 0.5))) // 2 * 2)
+    bot = out_h - top
+    return [
+        f"[vsm]crop={out_w}:{top}:0:(ih-{top})/2,setsar=1,format=yuv420p[vst]",
+        f"[{src}:v:0]setpts=PTS-STARTPTS,scale={out_w}:{bot}:force_original_aspect_ratio=increase:"
+        f"flags=lanczos,crop={out_w}:{bot},setsar=1,format=yuv420p,"
+        "tpad=stop_mode=clone:stop_duration=600[vsb]",
+        "[vst][vsb]vstack=inputs=2:shortest=1,setsar=1,format=yuv420p[vf]",
+    ]
+
+
+def _canvas_chain(layers: list[dict[str, Any]], out_w: int, out_h: int,
+                  frame_w: int, frame_h: int) -> list[str]:  # fmt: skip
+    """[vc] -> [vf]: the whole frame blurred as a background, then each layer cropped from
+    the recording and placed on it, later layers on top."""
+
+    def ev(v: float) -> int:
+        return max(2, round(v) // 2 * 2)
+
+    n = len(layers)
+    outs = "".join(f"[cv{i}]" for i in range(n))
+    parts = [
+        f"[vc]split={n + 1}[cbg]{outs}",
+        f"[cbg]scale={out_w}:{out_h}:force_original_aspect_ratio=increase,"
+        f"crop={out_w}:{out_h},gblur=sigma=24,eq=brightness=-0.08[cb0]",
+    ]
+    for i, ly in enumerate(layers):
+        sx, sy, sw, sh = ly["src"]
+        dx, dy, dw, dh = ly["dst"]
+        w, h = ev(dw * out_w), ev(dh * out_h)
+        parts.append(
+            f"[cv{i}]crop={ev(sw * frame_w)}:{ev(sh * frame_h)}:{round(sx * frame_w)}:"
+            f"{round(sy * frame_h)},scale={w}:{h}:force_original_aspect_ratio=increase:"
+            f"flags=lanczos,crop={w}:{h}[cl{i}]"
+        )
+        parts.append(
+            f"[cb{i}][cl{i}]overlay={round(dx * out_w)}:{round(dy * out_h)}:format=auto[cb{i + 1}]"
+        )
+    parts.append(f"[cb{n}]setsar=1,format=yuv420p[vf]")
+    return parts
+
+
 def _geo(clip: Clip, frame_w: int, frame_h: int, draft: bool) -> Geometry:
     g = geometry(clip, frame_w, frame_h)
     scale = _export(clip, draft)[0]
@@ -228,8 +294,12 @@ class FFmpegRenderer:
         for s in segments:
             cmd += [*flags, "-ss", f"{s.start_s:.3f}", "-t", f"{s.duration_s:.3f}", "-i",
                     source_uri]  # fmt: skip
-        _, sfx_in, music_in, voice_in, music = self._extra_inputs(cmd, clip, len(segments),
-                                                                 sfx_file)  # fmt: skip
+        nxt, sfx_in, music_in, voice_in, music = self._extra_inputs(cmd, clip, len(segments),
+                                                                   sfx_file)  # fmt: skip
+        sp = split_of(clip)
+        if sp:
+            sa, sb = float(sp["start_s"]), float(sp["end_s"])
+            cmd += ["-an", "-ss", f"{sa:.3f}", "-t", f"{sb - sa:.3f}", "-i", str(sp["path"])]
         landscape = clip.aspect == AspectRatio.LANDSCAPE
         # Vertical/square crop a slice of the frame, so keep source detail until the crop
         height = min(MAX_HEIGHT if landscape else MAX_SOURCE_HEIGHT, v.display_height) // 2 * 2
@@ -262,6 +332,9 @@ class FFmpegRenderer:
         frame_w = round(frame_h * v.display_width / v.display_height) // 2 * 2
         parts += self._frame_chain(clip, frame_w, frame_h, draft, prescaled)
         g = _geo(clip, frame_w, frame_h, draft)
+        if sp and parts[-1].endswith("[vf]"):
+            parts[-1] = parts[-1][: -len("[vf]")] + "[vsm]"
+            parts += _split_chain(sp, nxt, g.out_w, g.video_h)
         if (cv := None if draft else cover_of(clip)) and parts[-1].endswith("[vf]"):
             # Exports only: the editor preview draws the banner live from the playing video
             parts[-1] = parts[-1][: -len("[vf]")] + "[vcv]"
@@ -293,6 +366,8 @@ class FFmpegRenderer:
             return ["[vc]format=yuv420p[vf]"]
         g = _geo(clip, frame_w, frame_h, draft)
         out_w, out_h = g.out_w, g.video_h  # footage area; a caption bar is added later
+        if layers := canvas_of(clip):
+            return _canvas_chain(layers, out_w, out_h, frame_w, frame_h)
         if clip.layout == "fit":
             # Whole frame centred over a blurred, zoomed copy: nothing important cut off
             return [

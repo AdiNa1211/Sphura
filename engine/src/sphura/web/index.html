@@ -659,6 +659,26 @@
   .edfrwin.auto { border-style: dashed; }
   .edfrwin:focus-visible { outline: 3px solid var(--accent); }
   .edfrtip { text-align: center; font-size: var(--fs-sm); color: #fff; }
+  .edcvx { position: fixed; inset: 0; z-index: 60; background: rgba(8,10,16,.96); display: flex; flex-direction: column; gap: 10px; padding: 14px; color: #fff; }
+  .edcvhd { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .edcvbody { flex: 1; min-height: 0; display: flex; gap: 14px; align-items: flex-start; justify-content: center; overflow: auto; }
+  .edcvpane { flex: 1 1 50%; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+  .edcvpane.narrow { flex: 1 1 28%; }
+  .edcvlab { font-size: var(--fs-sm); color: #c9d2e2; }
+  .edcvfr { --ar: 1.78; position: relative; width: min(100%, calc((100vh - 130px) * var(--ar))); aspect-ratio: var(--ar); margin: 0 auto; background: #000; overflow: hidden; border-radius: 6px; user-select: none; }
+  .edcvfr > img, .edcvbg img { width: 100%; height: 100%; display: block; object-fit: cover; }
+  .edcvbg { position: absolute; inset: 0; filter: blur(14px) brightness(.8); transform: scale(1.1); }
+  .cvrect { position: absolute; border: 2px solid var(--c); box-sizing: border-box; cursor: grab; touch-action: none; overflow: hidden; }
+  .cvrect.src { background: color-mix(in srgb, var(--c) 14%, transparent); }
+  .cvrect.sel { box-shadow: 0 0 0 2px #fff; z-index: 2; }
+  .cvrect.dst img { position: absolute; max-width: none; pointer-events: none; }
+  .cvrect b { position: absolute; left: 4px; top: 2px; font-size: 12px; background: var(--c); color: #000; padding: 0 5px; border-radius: 3px; z-index: 1; }
+  .cvrect .cvh { position: absolute; right: 0; bottom: 0; width: 16px; height: 16px; background: var(--c); cursor: nwse-resize; z-index: 1; }
+  .cvrect:focus-visible { outline: 3px solid #fff; }
+  .edcvlist { flex: 0 0 210px; display: flex; flex-direction: column; gap: 6px; }
+  .edcvlist .cvrow { display: flex; gap: 4px; align-items: center; }
+  .edcvlist .cvsel { border-left: 6px solid var(--c); flex: 1; text-align: left; }
+  .edcvlist .cvrow.sel .cvsel { outline: 2px solid #fff; }
 
   /* Menus and dialogs */
   .edtools button:focus-visible, .edbar button:focus-visible, .edspd:focus-visible, .edhd .edcol:focus-visible, .edtabs button:focus-visible, .edmenu button:focus { outline: 2px solid var(--accent); outline-offset: -2px; }

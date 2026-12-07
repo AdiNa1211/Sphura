@@ -8,6 +8,8 @@ import re
 from sphura.domain.models import TextOverlay
 from sphura.pipeline.captions import CAPTION_PRESETS, caption_preset
 
+# Dialogue lines flash a warm gold as they appear and settle to white, a quick shimmer
+SHIMMER = r"{\1c&H8CE6FF&\t(0,450,\1c&HFFFFFF&)}"
 FONT = "Arial Black"  # ships with Windows and macOS; libass falls back elsewhere
 BAR_FONT = "Arial"
 SUB_BAND = (0.645, 0.86)  # where a 16:9 game's subtitles land in a full-height 9:16 crop
@@ -30,7 +32,7 @@ def overlays_ass(overlays: list[TextOverlay], width: int, height: int, bar_h: in
     bar (black reaction line centred in the white caption bar); sub and narr are the
     dialogue and narration captions in the chosen caption look."""
     preset = caption_preset(captions)
-    show_who, use_band = CAPTION_PRESETS[preset][6], CAPTION_PRESETS[preset][7]
+    show_who = CAPTION_PRESETS[preset][6]
     size = round(min(width, height) * 0.085)
     margin_v = round(height * (0.2 if height > width * 1.5 else 0.1))  # clear of platform UI
     bar_size = round(width * 0.064)
@@ -76,7 +78,7 @@ def overlays_ass(overlays: list[TextOverlay], width: int, height: int, bar_h: in
                 who = ""
             name = (r"{\c&H37AFD4&\fs" + str(round(size * 0.45)) + "}" + _esc(who).upper()
                     + r"{\r}\N") if who else ""  # fmt: skip
-            body = r"{\fad(60,100)}" + name + (_sung(o) if o.words else _esc(said))
+            body = r"{\fad(60,100)}" + name + SHIMMER + (_sung(o) if o.words else _esc(said))
         else:
             # Pop in: start small, overshoot, settle; fade out at the end
             anim = (
@@ -85,14 +87,6 @@ def overlays_ass(overlays: list[TextOverlay], width: int, height: int, bar_h: in
             )
             # A chosen colour applies to the whole line instead of the yellow key word
             body = anim + (_esc(o.text).upper() if o.color else _styled(o.text))
-        if o.style == "sub" and use_band:
-            # A dark strip under our line hides the game's own (cropped) subtitle there
-            y0, y1 = round(height * SUB_BAND[0]), round(height * SUB_BAND[1])
-            band = (
-                r"{\an7\pos(0," + str(y0) + r")\p1\bord0\shad0\1c&H000000&\1a&H24&"
-                r"\fad(60,100)}" + f"m 0 0 l {width} 0 {width} {y1 - y0} 0 {y1 - y0}"
-            )
-            lines.append(f"Dialogue: 0,{_ts(o.start_s)},{_ts(o.end_s)},sub,,0,0,0,,{band}")
         lines.append(f"Dialogue: 1,{_ts(o.start_s)},{_ts(o.end_s)},{o.style},,0,0,0,,"
                      f"{_place(o, width, height, size, bar_size)}{body}")  # fmt: skip
     return "\n".join(lines) + "\n"

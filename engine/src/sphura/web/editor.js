@@ -23,6 +23,9 @@ window.addEventListener("beforeunload", e => {
 // Every change is detected by comparing the editable state after a pointer release, a field
 // change or a typing pause, so no edit can skip the history. Sites only name the step.
 const ED_KEYS = ["segments", "overlays", "fx_off", "caption_bar", "speed", "fx", "seg_audio", "markers", "captions", "narration", "caption_style", "export_preset", "mix", "quiet", "cover", "canvas", "split", "stickers"];
+// What a preview render shows (on-screen text, stickers and markers are drawn live, so they don't count)
+const ED_RENDER_KEYS = ["segments", "fx_off", "caption_bar", "speed", "fx", "seg_audio", "narration", "mix", "canvas", "split"];
+function edRenderKey() { const s = ed.st; return JSON.stringify(ED_RENDER_KEYS.map(k => s[k])); }
 function edSnap() {
   const s = ed.st;
   return JSON.stringify({ segments: s.segments, overlays: s.overlays, fx_off: s.fx_off, caption_bar: !!s.caption_bar,
@@ -41,7 +44,7 @@ function edFlags() {
   ed.dirtyCanvas = !!r && (!same(r.canvas, s.canvas) || !same(r.split, s.split));
   ed.dirtySpeed = !!r && !same(bare(r.speed), bare(s.speed));
   ed.dirtyAudio = !!r && !same(r.seg_audio, s.seg_audio);
-  ed.dirtyMix = !!r && !same(r.mix, s.mix);
+  ed.dirtyMix = !!r && (!same(r.mix, s.mix) || !same(r.narration, s.narration));
 }
 function edCommit(name) {
   if (!ed || ed.restoring) return;
@@ -55,7 +58,7 @@ function edCommit(name) {
   now = edSnap();
   ed.undo.push({ name: name || ed.pending || "Edit", state: ed.base });
   if (ed.undo.length > 100) ed.undo.shift();
-  ed.redo = []; ed.base = now; ed.pending = null;
+  ed.redo = []; ed.base = now; ed.pending = null; ed.editAt = Date.now();
   edFlags(); edHistUI(); edQueueSave(); edNote();
 }
 function edRestore(state) {
@@ -247,7 +250,7 @@ function renderEditor() {
           <select id="edpq" aria-label="Preview quality" title="Fast: half size, 30 fps, quick to make. Full: exactly like the export." onchange="localStorage.setItem('sphura_preview', this.value);edAutoQueue(true)">
             <option value="fast">Fast preview</option><option value="full" ${localStorage.getItem("sphura_preview") === "full" ? "selected" : ""}>Full-quality preview</option></select></div>
         <div class="edstagebox"><div id="edframe" class="edframe" style="--ar:${s.out_w / s.out_h}">
-          <video id="edvid" playsinline preload="auto"></video><div id="edcover" class="edcover"></div><div id="edtext" class="edtext"></div><div id="edlive" class="edlive" hidden>Live from the recording</div>
+          <video id="edvid" playsinline preload="auto"></video><div id="edcover" class="edcover"></div><div id="edtext" class="edtext"></div><div id="edlive" class="edlive" hidden>Live from the recording</div><div id="edwait" class="edwait" hidden role="status"><span class="spin"></span> Updating preview…</div>
           <video id="edtrimv" class="edtrimv" muted playsinline preload="auto" hidden></video><div id="edtrimlab" class="edtrimlab" hidden></div><div id="edfr" class="edfr" hidden></div></div></div>
         <div class="edbar" id="edbar" role="toolbar" aria-label="Playback"></div>
       </section>
@@ -374,6 +377,8 @@ function edToolbar() {
 function edPrevUI(cls, text, act = "") {
   const box = $("#edprevst"), st = $("#edstatus"); if (!box || !st) return;
   box.className = "edprev " + cls; st.innerHTML = text; st.title = st.textContent; $("#edprevact").innerHTML = act;
+  // A veil over the preview (only) while it is out of date or being re-made; the rest stays usable
+  const w = $("#edwait"); if (w) w.hidden = !(cls === "busy" ? ed.kind === "draft" : cls === "stale" && !ed.live && !ed.orig && !ed.st.source_missing);
 }
 function edStale() {
   return [ed.dirtyCuts && "cuts", ed.dirtyFx && "effects", (ed.dirtyBar || ed.dirtyCanvas) && "layout", ed.dirtySpeed && "speed", (ed.dirtyAudio || ed.dirtyMix) && "sound",
@@ -399,7 +404,7 @@ function edAutoQueue(now) {
     const v = $("#edvid"), typing = ["INPUT", "TEXTAREA"].includes(document.activeElement?.tagName);
     if ((v && !v.paused) || document.body.classList.contains("edscrub") || ed.drag || typing || ed.orig) return edAutoQueue();
     edRender("draft");
-  }, now ? 300 : ed.dirtyCuts ? 4000 : edStale().every(x => x === "effects") ? 1200 : 2500);
+  }, now ? 300 : edStale().every(x => x === "effects") ? 2000 : 2500);
 }
 function edFit() { return Math.max(0.02, (($("#edtl")?.clientWidth || 1000) - 40) / ed.st.source_duration); }
 function edFitShort() { return Math.max(2, (($("#edtl")?.clientWidth || 1000) - 40) / Math.max(1, edTotal())); }
@@ -2331,7 +2336,8 @@ function edDelete() {
 async function edRender(kind, quiet) {
   if (ed.busy) return;
   clearTimeout(ed.autoT); edCommit(); clearTimeout(ed.saveT); ed.busy = true; ed.job = null; ed.kind = kind;
-  const startSnap = edSnap(), label = kind === "draft" ? "Updating preview" : "Exporting";
+  const startSnap = edSnap(), startKey = edRenderKey(); ed.superseded = false;
+  const label = kind === "draft" ? "Updating preview" : "Exporting";
   const stop = () => `<button class="small ghost" onclick="edCancelRender()">Cancel</button>`;
   edPrevUI("busy", `<span class="spin"></span> ${label}…`, stop());
   try {
@@ -2352,10 +2358,13 @@ async function edRender(kind, quiet) {
       if (!$("#edstatus")) return;
       edPrevUI("busy", `<span class="spin"></span> ${j.stage === "reframe" ? "Framing the camera for the new cut"
         : `${label} ${Math.round((j.progress || 0) * 100)}%${j.stage === "render" ? eta(j.progress) : ""}`}`, stop());
+      // Newer edits make this render outdated: stop it early once they pause, else drop its result
+      if (kind === "draft" && !ed.superseded && edRenderKey() !== startKey && Date.now() - (ed.editAt || 0) > 1500 && (j.progress || 0) < 0.85) { ed.superseded = true; edCancelRender(); }
       if (j.status === "succeeded") break;
       if (j.status === "cancelled") throw Object.assign(new Error("Cancelled"), { cancelled: true });
       if (j.status === "failed") throw new Error(j.error || "the render failed");
     }
+    if (kind === "draft" && edRenderKey() !== startKey) throw Object.assign(new Error("Outdated"), { cancelled: true, outdated: true });
     const keepSel = ed.sel, t = edNow(), sl = $("#edtl")?.scrollLeft || 0;
     edCommit(); // edits made while it rendered stay on top of the saved state
     const local = edSnap() !== startSnap ? JSON.parse(edSnap()) : null;
@@ -2375,9 +2384,10 @@ async function edRender(kind, quiet) {
   } catch (e) {
     ed.busy = false;
     // A cancelled render still saved the edits, so take the new version or the next save conflicts
-    if (e.cancelled && ed.job) try { ed.st.version = (await api(`/v1/clips/${ed.st.id}/editor`)).version; ed.saved = startSnap; if (edSnap() !== startSnap) edQueueSave(); } catch { /* next save reports it */ }
+    if (e.cancelled && (ed.job || e.outdated)) try { ed.st.version = (await api(`/v1/clips/${ed.st.id}/editor`)).version; ed.saved = startSnap; if (edSnap() !== startSnap) edQueueSave(); } catch { /* next save reports it */ }
     if (/another tab/.test(e.message)) { ed.conflict = true; edSaveUI(`<span class="err">Changed in another tab or window.</span> <button class="small" onclick="openEditor('${ed.st.id}')">Reload</button>`); }
-    if (e.cancelled) edPrevUI("stale", kind === "final" ? "Export cancelled" : "Cancelled: the preview is out of date", `<button class="small ghost" onclick="edRender('${kind}')">${kind === "final" ? "Export again" : "Update now"}</button>`);
+    if (e.cancelled && kind === "draft" && (ed.superseded || e.outdated)) { ed.superseded = false; edPrevUI("stale", "Updating preview…"); setTimeout(() => { edNote(); edAutoQueue(true); }, 0); }
+    else if (e.cancelled) edPrevUI("stale", kind === "final" ? "Export cancelled" : "Cancelled: the preview is out of date", `<button class="small ghost" onclick="edRender('${kind}')">${kind === "final" ? "Export again" : "Update now"}</button>`);
     else edPrevUI("err", `Couldn't ${kind === "final" ? "export" : "update the preview"}: ${esc(e.message)}`, `<button class="small ghost" onclick="edRender('${kind}')">Try again</button>`);
   } finally {
     if (ed) { ed.busy = false; ed.job = null; ed.kind = null; }

@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import logging
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import numpy as np
@@ -35,6 +36,7 @@ from sphura.ports.storage import StorageProvider
 
 log = logging.getLogger(__name__)
 EVENTS_VERSION = 5  # bump when the detector changes, so saved results are redone
+SCAN_WORKERS = 3  # stretches decoded at once
 PAD_S = 20.0  # look this far around a moment: a death can come after the window ends
 VERTICAL, LANDSCAPE = (180, 320), (320, 180)  # tall enough to see the thin boss bar
 
@@ -53,6 +55,7 @@ class EventService:
         self._assets, self._storage, self._decoder = assets, storage, decoder
         self._candidates = candidates  # project_id -> list[HighlightCandidate]
         self._running: set[str] = set()
+        self._memo: dict[str, tuple[int, Found]] = {}
         self._lock = threading.Lock()
 
     def _file(self, project_id: str) -> Any:
@@ -61,14 +64,20 @@ class EventService:
     def cached(self, project_id: str) -> Found | None:
         """Deaths and kills per asset id, or None when the scan has not run (or is old)."""
         try:
-            d = json.loads(self._file(project_id).read_text(encoding="utf-8"))
+            path = self._file(project_id)
+            stamp = path.stat().st_mtime_ns
+            if (hit := self._memo.get(project_id)) and hit[0] == stamp:
+                return hit[1]  # unchanged since last read
+            d = json.loads(path.read_text(encoding="utf-8"))
             if d.get("version") != EVENTS_VERSION:
                 return None
-            return (
+            found: Found = (
                 {a: [Death.from_dict(x) for x in xs] for a, xs in d["deaths"].items()},
                 {a: [Kill.from_dict(x) for x in xs] for a, xs in d["kills"].items()},
                 {a: [Parry.from_dict(x) for x in xs] for a, xs in d["parries"].items()},
             )
+            self._memo[project_id] = (stamp, found)
+            return found
         except (OSError, ValueError, KeyError):
             return None
 
@@ -135,10 +144,9 @@ class EventService:
                 spans[-1][2] = spans[-1][2] or dies
             else:
                 spans.append([a, b, dies])
-        deaths: list[Death] = []
-        kills: list[Kill] = []
-        parries: list[Parry] = []
-        for a, b, dies in spans:
+
+        def scan(span: list[Any]) -> tuple[list[Death], list[Kill], list[Parry]]:
+            a, b, dies = span
             luma: list[np.ndarray[Any, Any]] = []
             red: list[np.ndarray[Any, Any]] = []
             bar: list[np.ndarray[Any, Any]] = []
@@ -150,14 +158,24 @@ class EventService:
                 red.append(rd)
                 bar.append(bar_level(rgb, vertical))
                 burst.append(burst_level(rgb, vertical))
-            if luma:
-                found = detect_deaths(a, np.concatenate(luma), np.concatenate(red), dies)
+            if not luma:
+                return [], [], []
+            found = detect_deaths(a, np.concatenate(luma), np.concatenate(red), dies)
+            kills = detect_kills(a, np.concatenate(bar), found)
+            if not vertical:
+                kills += detect_kills(a, self._strip(asset.source_uri, a, b), found,
+                                      STRIP_MIN_PEAK)  # fmt: skip
+            return found, kills, detect_parries(a, np.concatenate(burst))
+
+        deaths: list[Death] = []
+        kills: list[Kill] = []
+        parries: list[Parry] = []
+        # Stretches are independent ffmpeg decodes: a few at once, results kept in order
+        with ThreadPoolExecutor(max(1, min(SCAN_WORKERS, len(spans)))) as pool:
+            for found, k, p in pool.map(scan, spans):
                 deaths += found
-                kills += detect_kills(a, np.concatenate(bar), found)
-                parries += detect_parries(a, np.concatenate(burst))
-                if not vertical:
-                    kills += detect_kills(a, self._strip(asset.source_uri, a, b), found,
-                                          STRIP_MIN_PEAK)  # fmt: skip
+                kills += k
+                parries += p
         return merge(deaths), kills, _once(parries)
 
 

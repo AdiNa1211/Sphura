@@ -28,10 +28,12 @@ from sphura.domain.errors import (
 from sphura.domain.models import (
     AspectRatio,
     Clip,
+    CropKeyframe,
     EditingMode,
     HighlightTier,
     Job,
     JobType,
+    MediaAsset,
     TextOverlay,
     TimeRange,
 )
@@ -1528,6 +1530,48 @@ class RenderHandler:
         path = side.with_name(str(info.get("file") or ""))
         return path if info.get("file") and path.is_file() else None
 
+    def _reframe_plan(
+        self, clip: Clip, asset: MediaAsset, display_aspect: float, target_aspect: float
+    ) -> reframe.ReframePlan:
+        """The camera path for these footage stretches, planned once: the same stretches (a
+        re-render, another version of the Short) reuse it instead of decoding and detecting
+        people again."""
+        key = hashlib.sha1(
+            json.dumps(
+                [asset.id, asset.source_uri, reframe.VERSION, round(display_aspect, 4),
+                 round(target_aspect, 4), [(x.start_s, x.end_s) for x in clip.render_segments()]]
+            ).encode()
+        ).hexdigest()  # fmt: skip
+        file = self._storage.artifact_path(clip.project_id, "analysis", "reframe_cache.json")
+        try:
+            cache: dict[str, Any] = json.loads(file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            cache = {}
+        if (hit := cache.get(key)) is not None:
+            try:
+                return reframe.ReframePlan(
+                    [CropKeyframe(*k) for k in hit["kf"]],
+                    hit["layout"],
+                    hit["coverage"],
+                    hit["jitter"],
+                )
+            except (TypeError, KeyError, ValueError):
+                pass
+        plan = plan_reframe(
+            clip, asset.source_uri, self._decoder, display_aspect, target_aspect, self._people
+        )
+        cache[key] = {
+            "kf": [[k.t_s, k.cx, k.cy, k.zoom] for k in plan.keyframes],
+            "layout": plan.layout, "coverage": plan.coverage, "jitter": plan.jitter,
+        }  # fmt: skip
+        if len(cache) > 400:  # old entries first
+            cache = dict(list(cache.items())[-300:])
+        with contextlib.suppress(OSError):
+            tmp = file.with_suffix(".tmp")
+            tmp.write_text(json.dumps(cache), encoding="utf-8")
+            tmp.replace(file)
+        return plan
+
     def _render(self, ctx: JobContext) -> dict[str, Any]:
         clip = self._clips.get(ctx.job.payload["clip_id"])
         if clip is None:
@@ -1557,13 +1601,8 @@ class RenderHandler:
             ctx.report("reframe", 0.0, clip.title)
             v = asset.media_info.primary_video
             g = geometry(clip, v.display_width, v.display_height)
-            plan = plan_reframe(
-                clip,
-                asset.source_uri,
-                self._decoder,
-                v.display_width / v.display_height,
-                g.video_aspect,
-                self._people,
+            plan = self._reframe_plan(
+                clip, asset, v.display_width / v.display_height, g.video_aspect
             )
             clip.crop_path = plan.keyframes
             clip.crop_version = reframe.VERSION

@@ -5,6 +5,7 @@ the AI judge already stored; nothing here calls an AI model."""
 from __future__ import annotations
 
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import numpy as np
@@ -48,8 +49,12 @@ class ShortCheckService:
         return out
 
     def _measure(self, clip: Clip, path: str) -> dict[str, Any]:
-        pcm = self._meter.audio(path)
-        frames = self._meter.frames(path)
+        # Three separate reads of the file: run them side by side
+        with ThreadPoolExecutor(3) as pool:
+            f_pcm = pool.submit(self._meter.audio, path)
+            f_frames = pool.submit(self._meter.frames, path)
+            f_loud = pool.submit(self._meter.loudness, path)
+            pcm, frames = f_pcm.result(), f_frames.result()
         db = assess.levels_db(pcm, AUDIO_SR)
         f = frames.astype(np.float32)
         motion = np.abs(np.diff(f, axis=0)).mean(axis=(1, 2)).astype(np.float32)
@@ -59,7 +64,7 @@ class ShortCheckService:
             a for a in (assess.first_audio_accent(db), self._fx_accent(clip)) if a is not None
         ]
         try:
-            lufs, peak = self._meter.loudness(path)
+            lufs, peak = f_loud.result()
         except Exception:
             log.exception("could not measure loudness for %s", clip.id)
             lufs = peak = None

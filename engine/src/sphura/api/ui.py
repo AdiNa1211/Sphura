@@ -166,6 +166,8 @@ class EditorSave(BaseModel):
     export_preset: str | None = None  # 1080p60 | 1080p30 | 720p
     mix: dict[str, Any] | None = None  # game_db, music_db, voice_db, music_shift_s
     quiet: list[dict[str, Any]] | None = None  # narration-free: src_a, src_b (recording time)
+    fx: list[dict[str, Any]] | None = None  # effect blocks: type, start_s, end_s, params, owner
+    cover: dict[str, Any] | None = None  # face-camera cover: on, top, title, sub
     solo: str | None = None  # preview only: "game", "music" or "voice" alone
 
 
@@ -494,6 +496,15 @@ def build_router(dependencies: list[Any]) -> APIRouter:
         return FileResponse(
             path, media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"}
         )
+
+    @r.get("/v1/projects/{project_id}/source", dependencies=dependencies)
+    def project_source(project_id: str, engine: Engine) -> FileResponse:
+        """The recording itself, so a moment can play in place (the browser seeks by range)."""
+        assets = engine.queries.assets(project_id)
+        path = Path(assets[0].source_uri) if assets else None
+        if path is None or not path.is_file():
+            raise HTTPException(404, "the original recording was moved or deleted")
+        return FileResponse(path, media_type="video/mp4")
 
     @r.post("/v1/projects/{project_id}/moments/{candidate_id}/rate", dependencies=dependencies)
     def rate(
@@ -1270,7 +1281,8 @@ def build_router(dependencies: list[Any]) -> APIRouter:
             plan=body.render != "none", base_version=body.base_version,
             speed=body.speed, segment_audio=body.segment_audio, markers=body.markers,
             captions=body.captions, narration=body.narration, caption_style=body.caption_style,
-            export_preset=body.export_preset, mix=body.mix, quiet=body.quiet,
+            export_preset=body.export_preset, mix=body.mix, quiet=body.quiet, fx=body.fx,
+            cover=body.cover,
         )  # fmt: skip
         if body.render == "none":
             return {"job_id": None, "version": clip.version}

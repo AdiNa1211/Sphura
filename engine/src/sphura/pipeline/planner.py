@@ -30,6 +30,8 @@ class Format:
     variants: tuple[str, ...]  # best first
 
 
+# The formats the judge can vote for; playbook formats are chosen by their own rules
+JUDGED_FORMATS = ("story", "combat", "boss", "unexpected", "lore", "discovery")
 FORMATS: dict[str, Format] = {
     f.id: f
     for f in (
@@ -45,6 +47,19 @@ FORMATS: dict[str, Format] = {
                "the context that adds value, ends on the implication", ("A", "C")),
         Format("discovery", "Gameplay discovery", "shows the result or problem, then how it "
                "works, ends on the useful takeaway", ("C", "A")),
+        Format("reaction", "Funny or rage moment", "the streamer's own reaction, from the "
+               "setup to the shout, with the game's and the mic's sound", ("C", "B")),
+        Format("death", "Boss entrance, then first death", "the boss appears, the fight "
+               "turns, the player falls: ends on the death screen's start", ("C", "B")),
+        Format("comeback", "Deaths, then the win", "the boss beats you, then you beat the boss",
+               ("A", "C")),
+        Format("kill", "Boss kill finale", "the last seconds of a boss fight, ending as the "
+               "boss falls", ("A", "C")),
+        Format("parry", "Parry chain", "several clean parries in a row in one fight", ("A", "B")),
+        Format("crowd", "One against many", "opens on the fight, shows how many enemies "
+               "close in, ends on the strongest hit", ("B", "C")),
+        Format("lines", "Funniest lines", "a character's funny exchange from the line that "
+               "opens it to the punchline", ("C", "A")),
     )
 }  # fmt: skip
 
@@ -90,6 +105,7 @@ class Plan:
     names: list[str] = field(default_factory=list)
     beat: TimeRange | None = None  # one continuous range: no stitching
     kind: str = ""  # dialogue | combat
+    segments: list[TimeRange] = field(default_factory=list)  # a fixed set of cuts, in order
 
 
 @dataclass(slots=True)
@@ -322,7 +338,7 @@ def _diverse(ps: list[Plan]) -> list[Plan]:
 
 
 def pick_format(votes: list[str], game: str, js: list[AIJudgement]) -> str:
-    score = dict.fromkeys(FORMATS, 0.0)
+    score = dict.fromkeys(JUDGED_FORMATS, 0.0)
     for v in votes:
         if v in score:
             score[v] += 1.0
@@ -358,6 +374,12 @@ def cut(
     v = VARIANTS[variant]
     ms = [moments[m] for m in plan.moments if m in moments]
     lines = transcript.segments if transcript else []
+    if plan.segments:
+        last = plan.segments[-1]
+        why = f"{len(plan.segments)} cuts in story order: {plan.title}"
+        return Cut(list(plan.segments), last.end_s - 2.0,
+                   [{"role": plan.kind, "start_s": round(x.start_s, 2),
+                     "end_s": round(x.end_s, 2), "why": why} for x in plan.segments])  # fmt: skip
     if plan.beat is not None:
         b = plan.beat
         if variant == "B" and b.duration_s > v.max_s:

@@ -14,6 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from sphura.application.events import Found
 from sphura.application.queries import QueryService
 from sphura.config import selection_v2
 from sphura.domain.clip_codec import clip_to_dict
@@ -34,7 +35,7 @@ from sphura.domain.models import (
     TextOverlay,
     TimeRange,
 )
-from sphura.pipeline import reframe
+from sphura.pipeline import fxspec, reframe
 from sphura.pipeline.candidates import FINALE
 from sphura.pipeline.captions import CAPTION_PRESETS, apply_known, caption_preset
 from sphura.pipeline.clips import build_clip, snap_to_sentences
@@ -66,6 +67,7 @@ from sphura.pipeline.planner import (
     tune_music,
 )
 from sphura.pipeline.planner import cut as cut_plan
+from sphura.pipeline.playbooks import TITLE_STYLE, overlap, playbook_plans
 from sphura.pipeline.preferences import TasteModel
 from sphura.pipeline.ranking import RankedHighlight, shortlist, shortlist_explained, tier_reason
 from sphura.pipeline.reframe import plan_reframe
@@ -153,8 +155,10 @@ class ClipService:
         analyze: Callable[..., MusicTrack] | None = None,
         envelope: Callable[[Path, float, float, float], list[float]] | None = None,
         caption_y: Callable[[Clip], float] | None = None,
+        events: Callable[[str], Found] | None = None,
     ) -> None:
         self._caption_y = caption_y
+        self._events = events
         self._envelope = envelope
         self._queries = queries
         self._clips = clips
@@ -343,7 +347,13 @@ class ClipService:
         moments = [r.candidate for r in self._queries.highlights(project_id)]
         tl = self._optional(self._queries.signals, project_id)
         transcript = self._optional(self._queries.transcript, project_id)
-        return beat_plans(moments, transcript, tl, game)
+        found = beat_plans(moments, transcript, tl, game)
+        # A playbook is the more specific idea: it replaces a generic plan on the same beat
+        deaths, kills, parries = self._events(project_id) if self._events else ({}, {}, {})
+        special = playbook_plans(moments, transcript, tl, game, deaths, kills, parries)
+        found = [p for p in found if not any(
+            p.beat and q.beat and overlap(p.beat, q.beat) > 0.3 for q in special)]  # fmt: skip
+        return found + special
 
     def make_plan(
         self, project_id: str, plan: Plan, variant: str, game: str | None, titles: str = ""
@@ -382,7 +392,13 @@ class ClipService:
             f"This Short is one {plan.kind or fmt.label} beat. The title is a take on the "
             "moment, the way the most-viewed Shorts of this game title theirs, not a "
             "description of it. Name who is on screen when known. Never say 'the player'. "
-            "Don't give away the payoff in the hook." + (f"\n{titles}" if titles else "")
+            "Don't give away the payoff in the hook."
+            + (
+                f"\nTitle style for this idea: {TITLE_STYLE[plan.format]}"
+                if plan.format in TITLE_STYLE
+                else ""
+            )
+            + (f"\n{titles}" if titles else "")
         )
         if old is not None and old.publish.get("edited"):
             clip.publish = dict(old.publish)
@@ -498,7 +514,7 @@ class ClipService:
             [] if "detail" in off else _follow_cut(clip, [e for e in clip.effects if e.get("lore")])
         )
         fx = filter_off(fx, off)
-        clip.effects = _keep_user_speed(clip, fx) + lore + voice
+        clip.effects = _keep_user_fx(clip, _keep_user_speed(clip, fx)) + lore + voice
         if subs is not None:  # captions you edited stay; planned ones follow the new cut
             clip.effects.append(subs if subs.get("edited") else self._resub(clip, subs))
         clip.crop_path = []  # the teaser adds footage the camera must cover
@@ -861,6 +877,9 @@ class ClipService:
                        "src_s": _src_at(clip, e["start_s"])}
                       for e in sorted(clip.effects, key=lambda e: e.get("start_s", 0.0))
                       if e["type"] in SPEED_TYPES],
+            "fx": sorted((b for e in clip.effects if (b := fxspec.to_block(e))),
+                         key=lambda b: (b["start_s"], b["type"])),
+            "fx_spec": fxspec.spec(),
             "seg_audio": [_part_audio(clip, i) for i in range(len(clip.segments))],
             "markers": list(clip.publish.get("markers") or []),
             "captions": [{"start": ln["start"], "end": ln["end"], "speaker": ln.get("speaker", ""),
@@ -873,6 +892,7 @@ class ClipService:
             "layout": clip.layout,
             "export_preset": str(clip.publish.get("export_preset") or "1080p60"),
             "mix": _mix(clip.publish.get("mix")),
+            "cover": _cover(clip.publish.get("cam_cover")),
             "quiet": list(clip.publish.get("quiet") or []),
             "replan_note": clip.publish.get("replan_note") or "",
             "voice": _voice_view(clip),
@@ -997,6 +1017,8 @@ class ClipService:
         export_preset: str | None = None,
         mix: dict[str, Any] | None = None,
         quiet: list[dict[str, Any]] | None = None,
+        fx: list[dict[str, Any]] | None = None,
+        cover: dict[str, Any] | None = None,
     ) -> Clip:  # fmt: skip
         """Save a timeline edit. New cuts or effect switches re-plan the effects and
         re-sync the music; text placed by hand is kept from then on. plan=False (editor
@@ -1008,6 +1030,8 @@ class ClipService:
         src_len = asset.media_info.duration_s if asset and asset.media_info else 1e9
         # Speed times refer to the cut the effects were planned for, so they go first
         replan = speed is not None and self._set_speed(clip, speed)
+        if fx is not None:  # effect blocks: stored as they are, no re-plan needed
+            self._set_fx(clip, fx)
         if segments is not None:
             segs = [TimeRange(max(0.0, float(a)), min(src_len, float(b))) for a, b in segments]
             segs = [s for s in segs if s.end_s - s.start_s >= 0.3]
@@ -1083,6 +1107,8 @@ class ClipService:
             clip.publish = {**clip.publish, "mix": _mix(mix)}
         if export_preset in ("1080p60", "1080p30", "720p"):
             clip.publish = {**clip.publish, "export_preset": export_preset}
+        if cover is not None:
+            clip.publish = {**clip.publish, "cam_cover": _cover(cover)}
         if captions is not None or narration is not None or caption_style is not None:
             _set_captions(clip, captions, narration, caption_style)
         clip.version += 1
@@ -1169,6 +1195,49 @@ class ClipService:
         back = [_src_at(clip, e["start_s"]) for e in new if "owner" not in e]  # e.g. an undo
         removed = [r for r in removed if all(b is None or abs(b - r) >= 0.3 for b in back)]
         clip.publish = {**clip.publish, "speed_removed": removed[-50:]}
+        return True
+
+    @staticmethod
+    def _set_fx(clip: Clip, blocks: list[dict[str, Any]]) -> bool:
+        """Store the effect blocks from the editor; True when they differ from what's stored.
+        Planned effects you removed or changed are remembered, so a re-plan doesn't bring
+        them back; yours follow their moment of the recording."""
+        total = _teaser_len(clip) + clip.duration_s
+        old_ai = [e for e in clip.effects if fxspec.to_block(e) and e.get("owner") != "user"]
+        taken: set[int] = set()
+        new: list[dict[str, Any]] = []
+        for b in blocks[:300]:
+            e = fxspec.from_block(b, total)
+            if e is None:
+                continue
+            blk = fxspec.to_block(e)
+            if blk is None:
+                continue
+            if e.get("owner") == "user":
+                whole = fxspec.KINDS[e["type"]].shape == fxspec.WHOLE
+                e["src_s"] = None if whole else _src_at(clip, blk["start_s"])
+            else:  # an untouched planned effect keeps everything the planner stored with it
+                at = next((i for i, o in enumerate(old_ai) if i not in taken
+                           and _same_fx(o, e)), None)  # fmt: skip
+                if at is not None:
+                    taken.add(at)
+                    e = old_ai[at]
+            new.append(e)
+
+        def sig(es: list[dict[str, Any]]) -> list[str]:
+            return sorted(json.dumps(fxspec.to_block(e), sort_keys=True) for e in es)
+
+        old = [e for e in clip.effects if fxspec.to_block(e)]
+        if sig(old) == sig(new):
+            return False
+        removed = list(clip.publish.get("fx_removed") or [])
+        for i, o in enumerate(old_ai):
+            if i not in taken:
+                removed.append(_fx_mark(clip, o))
+        back = [_fx_mark(clip, e) for e in new if "owner" not in e]  # e.g. an undo
+        removed = [r for r in removed if not any(_fx_near(r, b) for b in back)]
+        clip.effects = [e for e in clip.effects if not fxspec.to_block(e)] + new
+        clip.publish = {**clip.publish, "fx_removed": removed[-100:]}
         return True
 
     def flush_plan(self, clip_id: str) -> None:
@@ -1563,6 +1632,86 @@ def _keep_user_speed(clip: Clip, fx: list[dict[str, Any]]) -> list[dict[str, Any
     return [e for e in fx if not gone(e)] + placed
 
 
+def _same_fx(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    return json.dumps(fxspec.to_block(a), sort_keys=True) == json.dumps(
+        fxspec.to_block(b), sort_keys=True
+    )
+
+
+def _fx_mark(clip: Clip, e: dict[str, Any]) -> dict[str, Any]:
+    """Where a planned effect sat, in recording time (or on the Short's own timeline inside
+    the cold open), so the next re-plan can leave it out."""
+    blk = fxspec.to_block(e) or {"type": e["type"], "start_s": 0.0}
+    if fxspec.KINDS[e["type"]].shape == fxspec.WHOLE:
+        return {"type": e["type"]}
+    return {"type": e["type"], "src_s": _src_at(clip, blk["start_s"]), "pre_s": blk["start_s"]}
+
+
+def _fx_near(r: dict[str, Any], m: dict[str, Any]) -> bool:
+    if r["type"] != m["type"]:
+        return False
+    if "pre_s" not in r or "pre_s" not in m:
+        return True  # whole-Short effects (the colour grade) match by type
+    if r.get("src_s") is not None and m.get("src_s") is not None:
+        return bool(abs(r["src_s"] - m["src_s"]) < 0.3)
+    both_cold = r.get("src_s") is None and m.get("src_s") is None
+    return bool(both_cold and abs(r["pre_s"] - m["pre_s"]) < 0.3)
+
+
+def _keep_user_fx(clip: Clip, fx: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Re-planned effects with yours kept: each follows the moment of the recording it
+    starts on (dropped if that moment was cut out); planned ones you removed or changed
+    stay out. Your colour grade replaces the planned one."""
+    mine = [e for e in clip.effects if e.get("owner") == "user" and fxspec.to_block(e)]
+    removed = list(clip.publish.get("fx_removed") or [])
+    if not mine and not removed:
+        return fx
+    lead = next((e["end_s"] - e["start_s"] for e in fx if e["type"] == "cold_open"), 0.0)
+    placed: list[dict[str, Any]] = []
+    for e in mine:
+        blk = fxspec.to_block(e)
+        if blk is None:
+            continue
+        if fxspec.KINDS[e["type"]].shape == fxspec.WHOLE:
+            placed.append(e)
+            continue
+        src, length = e.get("src_s"), blk["end_s"] - blk["start_s"]
+        if src is None:  # inside the cold open
+            a = blk["start_s"] if blk["end_s"] <= lead + 1e-6 else None
+        else:
+            inside = any(s.start_s <= src <= s.end_s for s in clip.segments)
+            a = lead + effects_to_clip(clip, src) if inside else None
+        if a is None:
+            continue
+        moved = {**e}
+        if fxspec.KINDS[e["type"]].shape == fxspec.POINT:
+            moved["t_s"] = round(a, 3)
+        else:
+            moved["start_s"], moved["end_s"] = round(a, 3), round(a + length, 3)
+        placed.append(moved)
+    own_whole = {e["type"] for e in placed if fxspec.KINDS[e["type"]].shape == fxspec.WHOLE}
+
+    def gone(e: dict[str, Any]) -> bool:
+        blk = fxspec.to_block(e)
+        if blk is None:
+            return False
+        if e["type"] in own_whole:
+            return True
+        mark = {
+            "type": e["type"],
+            **(
+                {"src_s": None, "pre_s": blk["start_s"]}
+                if fxspec.KINDS[e["type"]].shape != fxspec.WHOLE
+                else {}
+            ),
+        }
+        if "pre_s" in mark and blk["start_s"] >= lead - 1e-6:
+            mark["src_s"] = round(clip.to_source_time(blk["start_s"] - lead), 3)
+        return any(_fx_near(r, mark) for r in removed)
+
+    return [e for e in fx if not gone(e)] + placed
+
+
 def _out_lines(clip: Clip, lines: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Caption lines (and their word timings) moved onto the finished Short's timeline."""
     out = []
@@ -1613,7 +1762,10 @@ def final_key(clip: Clip) -> str:
     d = clip_to_dict(clip)
     for k in ("publish", "version", "id", "rank", "candidate_id"):
         d.pop(k, None)
-    pub = {k: clip.publish.get(k) for k in ("caption_bar", "fx_off", "mix", "export_preset")}
+    pub = {
+        k: clip.publish.get(k)
+        for k in ("caption_bar", "fx_off", "mix", "export_preset", "cam_cover")
+    }
     return hashlib.sha1(json.dumps([d, pub], sort_keys=True, default=str).encode()).hexdigest()[:16]
 
 
@@ -1653,6 +1805,7 @@ def draft_key(clip: Clip) -> str:
     pub = {k: clip.publish.get(k) for k in ("caption_bar", "fx_off", "replan_pending")}
     if clip.publish.get("mix"):
         pub["mix"] = clip.publish["mix"]
+    # The banner is drawn live in the editor and only baked into exports
     sel = {k: d.get(k) for k in keep}
     sel["effects"] = _no_captions(clip.effects)  # captions are drawn live too
     sel["v"] = 2  # drafts before this burned the captions in
@@ -1727,6 +1880,36 @@ def _set_captions(clip: Clip, captions: list[dict[str, Any]] | None,
             for i, ln in enumerate(vo["lines"]):
                 if shown.get(i):
                     ln["caption"] = shown[i]
+
+
+def _cover(c: dict[str, Any] | None) -> dict[str, Any]:
+    """The banner over a stream's face camera. top: where it starts (share of the height from
+    the top; a 9:16 stream keeps its camera below about 66%). mode: live | cinematic |
+    static. blur and dim: 0-100. brand: show the logo, LIVE badge and tagline."""
+    c = c or {}
+
+    def num(k: str, lo: float, hi: float, d: float) -> float:
+        try:
+            raw = c.get(k)
+            v = float(d if raw is None else raw)
+        except (TypeError, ValueError):
+            v = d
+        return round(min(max(v, lo), hi), 3)
+
+    def text(k: str, d: str = "") -> str:
+        return str(c[k] if c.get(k) is not None else d).strip()[:60]
+
+    return {
+        "on": bool(c.get("on")),
+        "mode": c.get("mode") if c.get("mode") in ("live", "cinematic", "static") else "live",
+        "top": num("top", 0.4, 0.92, 0.66),
+        "blur": int(num("blur", 0, 100, 30)),
+        "dim": int(num("dim", 0, 100, 35)),
+        "brand": bool(c.get("brand", True)),
+        "name": text("name", "NODZZONE"),
+        "live": bool(c.get("live", True)),
+        "tag": text("tag", "FOLLOW THE JOURNEY") if "tag" in c else "FOLLOW THE JOURNEY",
+    }
 
 
 def _mix(m: dict[str, Any] | None) -> dict[str, float]:

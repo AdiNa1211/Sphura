@@ -1,0 +1,94 @@
+"""The banner that replaces a stream's face camera: the game's own frames, blurred, darkened and
+graded blue/purple, fading in from the game above with a soft glow. The frames come from the
+stream already being decoded (no second decoder). The editor preview draws the same banner live
+(editor.js edCoverDraw / edCoverHtml); keep the numbers in step."""
+
+from __future__ import annotations
+
+from typing import Any
+
+GAME_TOP = 0.12  # the game area starts below a stream's header strip (share of the height)
+TINT, STATIC_TINT = 0.32, 0.45  # opacity of the blue-purple grade
+STATIC_DARK = 0.25
+FADE = 0.28  # the fade-in's height, as a share of the banner's own height
+BLUE, PURPLE = "0x1b2a8f", "0x7a2fb0"
+MODES = ("live", "cinematic", "static")
+
+
+def banner_params(cv: dict[str, Any]) -> tuple[str, float, float]:
+    """(mode, blur sigma in output pixels, darkness 0..1) from the saved settings."""
+    mode = cv.get("mode") if cv.get("mode") in MODES else "live"
+    sigma = float(cv.get("blur", 30)) / 100 * 44
+    dark = float(cv.get("dim", 35)) / 100 * 0.7
+    if mode == "cinematic":
+        sigma, dark = sigma * 1.5, min(0.92, dark + 0.1)
+    return str(mode), sigma, dark
+
+
+def _glow(n: int) -> str:
+    """A small colour map (blue left, violet bottom right) that is scaled up and screened on."""
+    blue, violet = (0.05, 0.119, 0.22), (0.105, 0.053, 0.155)
+    g1 = "exp(-((X/W-0.18)*1.65*(X/W-0.18)*1.65+(Y/H-0.5)*(Y/H-0.5))/0.12)"
+    g2 = "exp(-((X/W-0.85)*1.65*(X/W-0.85)*1.65+(Y/H-0.95)*(Y/H-0.95))/0.18)"
+
+    def ch(i: int) -> str:
+        return f"255*({blue[i]}*{g1}+{violet[i]}*{g2})"
+
+    return f"nullsrc=s=64x{n}:r=30,format=gbrp,geq=r='{ch(0)}':g='{ch(1)}':b='{ch(2)}'"
+
+
+def banner_chain(
+    cv: dict[str, Any], w: int, h: int, ass_name: str | None, gradients: bool
+) -> list[str]:
+    """[vcv] (footage w x h) -> [vf] with the banner over its bottom part."""
+    mode, sigma, dark = banner_params(cv)
+    y0 = min(max(round(h * float(cv["top"])) // 2 * 2, 2), h - 2)
+    hb = (h - y0) // 2 * 2
+    game_end = y0 = h - hb
+    # The fade reaches up over the game's last rows, so the camera below never shows through it
+    fh = round(hb * FADE)
+    hb = (hb + fh) // 2 * 2
+    y0 = h - hb
+    grad = (
+        f"gradients=s={w}x{hb}:c0={BLUE}:c1={PURPLE}:x0=0:y0=0:x1={w}:y1={hb}:nb_colors=2:rate=30"
+        if gradients
+        else f"color=c={PURPLE}:s={w}x{hb}:r=30"
+    )
+    static = mode == "static"
+    # blend weighs the first input by all_opacity, so the video keeps 1 - tint
+    keep = 1 - (STATIC_TINT if static else TINT)
+    k = 1 - (STATIC_DARK if static else dark)
+    shade = f"lutrgb=r='val*{k:.3f}':g='val*{k:.3f}':b='val*{k:.3f}'"
+    n = max(hb // 8, 8)
+    ramp = max(round(n * fh / hb), 1)
+    if static:
+        base = f"color=c=0x090b1c:s={w}x{hb}:r=30,format=gbrp[bb]"
+        src: list[str] = []
+    else:
+        gy = round(h * GAME_TOP) // 2 * 2
+        gh = max(game_end - gy, 64) // 2 * 2
+        bw, bh = max(w // 4, 2) // 2 * 2, max(hb // 4, 2) // 2 * 2
+        zoom = 1.18 if mode == "cinematic" else 1.0
+        zw, zh = round(bw * zoom) // 2 * 2, round(bh * zoom) // 2 * 2
+        mix = "tmix=frames=8" if mode == "cinematic" else "tmix=frames=3"
+        src = ["[vcv]split=2[vm][vb]"]
+        base = (
+            f"[vb]crop={w}:{gh}:0:{gy},scale={zw}:{zh}:force_original_aspect_ratio=increase,"
+            f"crop={bw}:{bh},gblur=sigma={max(sigma / 4, 0.1):.2f},{mix},"
+            f"scale={w}:{hb}:flags=bilinear,eq=saturation=1.1,format=gbrp[bb]"
+        )
+    parts = [
+        *src,
+        base,
+        f"{grad},format=gbrp[bg]",
+        f"[bb][bg]blend=all_mode=normal:all_opacity={keep:.2f}:shortest=1,{shade}[gr]",
+        f"{_glow(n)},scale={w}:{hb}:flags=bilinear[gl]",
+        "[gr][gl]blend=all_mode=screen:all_opacity=1:shortest=1[lit]",
+        f"nullsrc=s=4x{n}:r=30,format=gray,geq=lum='min(255,255*Y/{ramp})',"
+        f"scale={w}:{hb}:flags=bilinear[mk]",
+        "[lit][mk]alphamerge[bn]",
+        f"{'[vcv]' if static else '[vm]'}[bn]overlay=0:{y0}:shortest=1:format=auto[vcv2]",
+    ]
+    out = "[vcv2]"
+    parts.append(f"{out}ass={ass_name}[vf]" if ass_name else f"{out}null[vf]")
+    return parts

@@ -150,6 +150,87 @@ def _sung(o: TextOverlay) -> str:
     return "".join(out).rstrip()
 
 
+def cover_ass(width: int, height: int, top: float, name: str, tag: str, live: bool) -> str:
+    """Branding on the banner over the face camera: a small logo on the left, a LIVE badge and
+    a tagline on the right, all on the banner's middle line. The editor preview draws the same
+    layout (editor.js edCoverHtml), so keep the proportions in step."""
+    w, y = width, round(height * top)
+    cy = y + (height - y) / 2
+
+    def k(f: float) -> int:
+        return round(w * f)
+
+    lines = [
+        "[Script Info]", "ScriptType: v4.00+", f"PlayResX: {w}", f"PlayResY: {height}",
+        "WrapStyle: 2", "ScaledBorderAndShadow: yes", "",
+        "[V4+ Styles]",
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, "
+        "BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, "
+        "BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
+        f"Style: cover,{BAR_FONT},{k(0.03)},&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,"
+        "-1,0,0,0,100,100,0,0,1,0,0,5,0,0,0,1",
+        "", "[Events]",
+        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+    ]  # fmt: skip
+
+    def put(text: str, layer: int = 1) -> None:
+        lines.append(f"Dialogue: {layer},0:00:00.00,9:59:59.00,cover,,0,0,0,,{text}")
+
+    def shape(path: str, colour: str, alpha: str = "00") -> str:
+        return rf"{{\an7\pos(0,0)\bord0\shad0\p1\1c{colour}\1a&H{alpha}&}}{path}{{\p0}}"
+
+    x = k(0.06)
+    if name:
+        mh, bw, sk, gap = k(0.05), k(0.011), k(0.012), k(0.009)
+        t0, t1 = round(cy - mh / 2), round(cy + mh / 2)
+        for i, col in enumerate(("&HFF8A3A&", "&HF755A8&")):
+            x0 = x + i * (bw + gap)
+            put(shape(f"m {x0 + sk} {t0} l {x0 + sk + bw} {t0} {x0 + bw} {t1} {x0} {t1}", col))
+        tx = x + sk + 2 * bw + gap + k(0.018)
+        put(
+            rf"{{\an4\pos({tx},{round(cy)})\fs{k(0.034)}\fsp{k(0.003)}\bord0\shad0\b1}}"
+            + _esc(name.upper())
+        )
+    right, ty = w - k(0.06), 0.0
+    rows = [("live", 0.0)] * live + [("tag", 0.0)] * bool(tag)
+    if not rows:
+        return "\n".join(lines) + "\n"
+    pitch = k(0.034)
+    ty = cy - pitch * (len(rows) - 1) / 2
+    fs_t, sp_t, fs_l, sp_l = k(0.022), k(0.0035), k(0.024), k(0.004)
+    est_t = len(tag) * (0.62 * fs_t + sp_t) if tag else 0
+    est_l = k(0.03) + 4 * (0.66 * fs_l + sp_l) if live else 0
+    lx = round(right - max(est_t, est_l))
+    for kind, _ in rows:
+        if kind == "live":
+            r, dx = k(0.0075), lx + k(0.0075)
+            kk = round(r * 0.5523)
+
+            def circle(rad: int, kc: int, dx: int = dx, cy: float = ty) -> str:
+                return (
+                    f"m {dx - rad} {round(cy)} b {dx - rad} {round(cy) - kc} {dx - kc} "
+                    f"{round(cy) - rad} {dx} {round(cy) - rad} {dx + kc} {round(cy) - rad} "
+                    f"{dx + rad} {round(cy) - kc} {dx + rad} {round(cy)} {dx + rad} "
+                    f"{round(cy) + kc} {dx + kc} {round(cy) + rad} {dx} {round(cy) + rad} "
+                    f"{dx - kc} {round(cy) + rad} {dx - rad} {round(cy) + kc} {dx - rad} "
+                    f"{round(cy)}"
+                )
+
+            put(shape(circle(r * 2, kk * 2), "&H4B4BFF&", "C8"), 0)
+            put(shape(circle(r, kk), "&H4B4BFF&"))
+            put(
+                rf"{{\an4\pos({lx + k(0.03)},{round(ty)})\fs{fs_l}\fsp{sp_l}\bord0\shad0\b1"
+                r"\alpha&H1A&}LIVE"
+            )
+        else:
+            put(
+                rf"{{\an4\pos({lx},{round(ty)})\fs{fs_t}\fsp{sp_t}\bord0\shad0\b1"
+                rf"\1c&HE6CDB9&\alpha&H40&}}{_esc(tag.upper())}"
+            )
+        ty += pitch
+    return "\n".join(lines) + "\n"
+
+
 def _esc(text: str) -> str:
     return text.replace("\\", "").replace("{", "(").replace("}", ")").replace("\n", r"\N")
 

@@ -11,6 +11,7 @@ from sphura.application.analyze import AnalysisService, AnalyzeHandler
 from sphura.application.automake import AutoMakeService
 from sphura.application.clips import ClipService, RenderHandler
 from sphura.application.downloads import DownloadManager
+from sphura.application.events import EventService
 from sphura.application.feedback import FeedbackService
 from sphura.application.hud import HudService
 from sphura.application.ingest import ChecksumHandler, IngestService
@@ -223,6 +224,7 @@ def build_local_engine(settings: Settings) -> LocalEngine:
         music.analyze,
         music.envelope,
         HudService(assets, storage, GrayFrameSampler(toolchain)).caption_y,
+        EventService(assets, storage, FFmpegFrameDecoder(toolchain), queries.candidates).ensure,
     )
 
     research = ResearchService(SqliteResearchRepository(db), settings.data_dir)

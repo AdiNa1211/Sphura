@@ -180,6 +180,13 @@
   .moment.flash { border-color: var(--accent); }
   .thumb { aspect-ratio: 16/9; background: #000 center/cover no-repeat; position: relative; }
   .thumb .rank { position: absolute; top: 6px; left: 6px; background: rgba(0,0,0,.7); padding: 0 6px; border-radius: 4px; font-weight: 600; font-size: var(--fs-sm); }
+  .thumb .playbtn { position: absolute; inset: 0; margin: auto; width: 48px; height: 48px; border-radius: 50%; border: 0; background: rgba(0,0,0,.62); color: #fff; display: grid; place-items: center; cursor: pointer; opacity: .9; transition: transform .12s, background .12s; }
+  .thumb .playbtn:hover { background: var(--accent, #ffb43a); color: #000; transform: scale(1.08); }
+  .thumb .playbtn svg { width: 22px; height: 22px; }
+  .thumb.playing { background: #000; max-height: 560px; }
+  .thumb.playing video { width: 100%; height: 100%; object-fit: contain; display: block; background: #000; }
+  .thumb .playbtn.close { inset: 6px 6px auto auto; margin: 0; width: 28px; height: 28px; }
+  .thumb .playerr { position: absolute; inset: auto 0 0 0; padding: 6px 8px; background: rgba(0,0,0,.8); font-size: var(--fs-xs); }
   .thumb .when { position: absolute; bottom: 6px; right: 6px; background: rgba(0,0,0,.7); padding: 0 6px; border-radius: 4px; font-size: var(--fs-xs); }
   .moment .body { padding: 10px var(--s3) var(--s3); display: flex; flex-direction: column; gap: 6px; flex: 1; }
   .moment .title { font-weight: 600; }
@@ -553,6 +560,16 @@
   .edblk.cap { height: 24px; background: var(--c-cap); border: 1px solid var(--c-cap-e); }
   .edblk.cap b { color: var(--accent); font-weight: 600; }
   .edblk.nar { height: 24px; background: var(--c-nar); border: 1px solid var(--c-nar-e); cursor: pointer; }
+  /* Effect blocks: colour by kind of effect, dashed = planned by SPHURA, solid = yours */
+  .edblk.fx { border: 1px dashed; cursor: grab; font-size: var(--fs-xs); }
+  .edblk.fx.mine { border-style: solid; box-shadow: inset 0 0 0 1px rgba(255,255,255,.22); }
+  .edblk.fx.g-motion { background: #243a52; border-color: #4a78a6; }
+  .edblk.fx.g-hit { background: #5a2626; border-color: #a65050; }
+  .edblk.fx.g-look { background: #2d4a2b; border-color: #58905a; }
+  .edblk.fx.g-sound { background: #4d3a1b; border-color: #9a7636; }
+  .edblk.fx.t-grade, .edblk.fx.t-letterbox { opacity: .9; }
+  .edblk.fx span { padding: 0 6px; }
+  .edblk.fx .h { width: 5px; background-image: none; }
   .edblk.mom { height: 22px; background: var(--c-mom); border: 1px solid var(--c-mom-e); color: #f3dc8c; cursor: pointer; }
   .edblk.mom.in { opacity: .45; }
   .edblk.seg.src { background: rgba(var(--acc-rgb),.28); border-color: var(--accent); }
@@ -599,6 +616,25 @@
   .edbox { position: absolute; border: 1px dashed var(--accent); background: rgba(var(--acc-rgb),.1); z-index: 5; pointer-events: none; }
 
   /* Preview overlays: these draw the burned-in Short text, not UI */
+  .edcover { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+  .cvb { position: absolute; left: 0; right: 0; overflow: hidden; background: #090b1c;
+         -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 var(--fade, 22%)); mask-image: linear-gradient(to bottom, transparent 0, #000 var(--fade, 22%)); }
+  .cvb.in { animation: cvin .5s ease; }
+  @keyframes cvin { from { opacity: 0 } to { opacity: 1 } }
+  .cvbg, .cvbase, .cvtint, .cvdark, .cvglow { position: absolute; inset: 0; }
+  .cvbg canvas { width: 100%; height: 100%; display: block; transform: scale(1.12); }
+  .cvbase { background: #090b1c; }
+  .cvtint { background: linear-gradient(135deg, #1b2a8f, #7a2fb0); }
+  .cvglow { mix-blend-mode: screen; background: radial-gradient(ellipse 45% 70% at 18% 50%, rgba(58,138,255,.22), transparent), radial-gradient(ellipse 55% 70% at 85% 95%, rgba(168,85,247,.16), transparent); }
+  .cvl, .cvr { position: absolute; top: 50%; transform: translateY(-50%); display: flex; font-family: Arial, sans-serif; font-weight: 700; color: #fff; white-space: nowrap; }
+  .cvl { align-items: center; }
+  .cvr { flex-direction: column; align-items: flex-start; }
+  .cvmk { position: relative; display: block; }
+  .cvmk i { position: absolute; top: 0; bottom: 0; transform: skewX(-13.5deg); }
+  .cvl b { font-weight: 700; }
+  .cvrow { display: flex; align-items: center; }
+  .cvrow u { border-radius: 50%; background: #ff4b4b; box-shadow: 0 0 8px 2px rgba(255,75,75,.55); animation: cvpulse 2.2s ease-in-out infinite; }
+  @keyframes cvpulse { 50% { opacity: .55 } }
   .edtext { position: absolute; inset: 0; pointer-events: none; }
   .edov { position: absolute; left: 4%; right: 4%; transform: translateY(-50%); text-align: center; pointer-events: auto; cursor: ns-resize; line-height: 1.15;
     font-family: "Arial Black", Arial, sans-serif; font-weight: 900; -webkit-text-stroke: 0.04em #000; paint-order: stroke fill; }
@@ -1529,7 +1565,8 @@ function momentCard(h, rating) {
   const facts = momentFacts(h);
   return `<div class="moment ${rating === false ? "rejected" : ""}" id="m-${h.id}">
     <div class="thumb" style="background-image:url('/v1/projects/${state.project.id}/moments/${h.id}/thumb.jpg')">
-      <span class="rank">#${h.rank}</span><span class="when">${hms(h.start_s)} · ${Math.round(h.duration_s)}s</span></div>
+      <span class="rank">#${h.rank}</span><span class="when">${hms(h.start_s)} · ${Math.round(h.duration_s)}s</span>
+      <button class="playbtn" onclick="playMoment('${h.id}',${h.start_s},${h.end_s ?? h.start_s + h.duration_s})" aria-label="Play this moment" title="Play this moment">${ic("play")}</button></div>
     <div class="body">
       <div class="row" style="gap:6px">${tier}<span class="title grow">${esc(ai.title || "Moment at " + hms(h.peak_s))}</span></div>
       <div class="small muted clamp2" title="${esc(ai.what_happens || "")}">${esc(ai.what_happens || "")}</div>
@@ -1539,6 +1576,21 @@ function momentCard(h, rating) {
         <button class="${rating === false ? "on-bad" : ""}" onclick="rate('${h.id}', false)" title="Fewer like this">${ic("down")} Skip</button>
       </div>
     </div></div>`;
+}
+function playMoment(id, a, b) {
+  // The moment plays in its own card, straight from the recording (only that stretch)
+  const card = $("#m-" + id), box = card?.querySelector(".thumb"); if (!box) return;
+  document.querySelectorAll(".thumb.playing").forEach(t => stopMoment(t));
+  box.dataset.bg = box.style.backgroundImage; box.classList.add("playing");
+  box.innerHTML = `<video src="/v1/projects/${state.project.id}/source#t=${a.toFixed(2)},${b.toFixed(2)}" controls autoplay playsinline preload="auto"></video>
+    <button class="playbtn close" onclick="stopMoment(this.closest('.thumb'))" aria-label="Close the video" title="Close">${ic("x")}</button>`;
+  const v = box.querySelector("video");
+  v.onloadedmetadata = () => { if (v.videoWidth) box.style.aspectRatio = `${v.videoWidth} / ${v.videoHeight}`; };
+  v.onerror = () => { box.insertAdjacentHTML("beforeend", `<div class="playerr">Can't play this recording here. It may have been moved.</div>`); };
+}
+function stopMoment(box) {
+  box.querySelector("video")?.pause();
+  renderMoments(); // puts the card back exactly as it was
 }
 function momentFacts(h) {
   // Moment database v2: who is there, what is said, what it could become

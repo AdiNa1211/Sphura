@@ -455,18 +455,22 @@ def rank(
         if c.id not in rejected_ids
     }
     picked: list[tuple[HighlightCandidate, float]] = []
+    # Closest already-picked moment per candidate, updated once per pick (not recomputed)
+    near: dict[str, float] = dict.fromkeys(pool, 0.0)
+    story_seen = False
     while pool:
 
-        def adjusted(item: tuple[HighlightCandidate, float]) -> float:
-            c, s = item
-            near = max((similarity(c, p, common) for p, _ in picked), default=0.0)
-            first_story = _story_signal(c.judgement) and not any(
-                _story_signal(p.judgement) for p, _ in picked
-            )
-            return s - _DIVERSITY * near + (_STORY_BONUS if first_story else 0.0)
+        def adjusted(k: str, seen: bool = story_seen) -> float:
+            c, s = pool[k]
+            first_story = _story_signal(c.judgement) and not seen
+            return s - _DIVERSITY * near[k] + (_STORY_BONUS if first_story else 0.0)
 
-        best_id = max(pool, key=lambda k: adjusted(pool[k]))
-        picked.append(pool.pop(best_id))
+        best_id = max(pool, key=adjusted)
+        chosen = pool.pop(best_id)
+        picked.append(chosen)
+        story_seen = story_seen or _story_signal(chosen[0].judgement)
+        for k, (c, _) in pool.items():
+            near[k] = max(near[k], similarity(c, chosen[0], common))
     picked += sorted(
         ((c, short_score(c, mode, freq, taste, game)) for c in rejected), key=lambda cs: -cs[1]
     )

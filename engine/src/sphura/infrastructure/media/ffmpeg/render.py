@@ -17,7 +17,8 @@ from typing import Any
 
 from sphura.domain.errors import ToolchainError
 from sphura.domain.models import AspectRatio, Clip, CropKeyframe, MediaInfo, TextOverlay
-from sphura.infrastructure.media.ffmpeg.ass import overlays_ass
+from sphura.infrastructure.media.ffmpeg.ass import cover_ass, overlays_ass
+from sphura.infrastructure.media.ffmpeg.banner import banner_chain
 from sphura.infrastructure.media.ffmpeg.process import run_with_progress
 from sphura.infrastructure.media.ffmpeg.toolchain import FFmpegToolchain
 from sphura.pipeline import sfx
@@ -65,6 +66,14 @@ def _export(clip: Clip, draft: bool) -> tuple[float, int]:
     if draft:
         return DRAFT_SCALE, DRAFT_FPS
     return EXPORT_PRESETS.get(str(clip.publish.get("export_preset")), EXPORT_PRESETS["1080p60"])
+
+
+def cover_of(clip: Clip) -> dict[str, Any] | None:
+    """The face-camera banner when it applies: on, and a vertical or square Short."""
+    c = clip.publish.get("cam_cover")
+    if not isinstance(c, dict) or not c.get("on") or clip.aspect == AspectRatio.LANDSCAPE:
+        return None
+    return {"top": 0.66, "mode": "live", "blur": 30, "dim": 35, "brand": True, "live": True, **c}
 
 
 def _geo(clip: Clip, frame_w: int, frame_h: int, draft: bool) -> Geometry:
@@ -205,8 +214,9 @@ class FFmpegRenderer:
         sfx_file: str | None = None,
         draft: bool = False,
         hw: str = "auto",
+        cover_file: str | None = None,
     ) -> list[str]:
-        """text_file / sfx_file: names relative to the directory ffmpeg runs in.
+        """text_file / sfx_file / cover_file: names relative to the directory ffmpeg runs in.
         hw: "auto" (FFmpeg picks the decoder) or "gpu" (previews: see _gpu_draft)."""
         v = info.primary_video
         if hw == "gpu":
@@ -252,6 +262,12 @@ class FFmpegRenderer:
         frame_w = round(frame_h * v.display_width / v.display_height) // 2 * 2
         parts += self._frame_chain(clip, frame_w, frame_h, draft, prescaled)
         g = _geo(clip, frame_w, frame_h, draft)
+        if (cv := None if draft else cover_of(clip)) and parts[-1].endswith("[vf]"):
+            # Exports only: the editor preview draws the banner live from the playing video
+            parts[-1] = parts[-1][: -len("[vf]")] + "[vcv]"
+            parts += banner_chain(
+                cv, g.out_w, g.video_h, cover_file, self._tc.has_filter("gradients")
+            )
         parts += _effects_chain(clip, g.out_w, g.video_h, text_file, g.bar_h, post_fps)
         parts += _audio_mix(clip, sfx_in, music_in, music, voice_in, draft)
         cmd += [
@@ -325,10 +341,21 @@ class FFmpegRenderer:
                 text_name = text.name  # relative: avoids drive-letter escaping in filters
             else:
                 log.warning("this FFmpeg build has no libass; on-screen text is skipped")
+        cover = out_path.with_name(f"{out_path.stem}.{tag}.cover.ass")
+        cover_name: str | None = None
+        cv = None if draft else cover_of(clip)
+        if cv and cv.get("brand") and self._tc.has_filter("ass"):
+            g = geometry(clip, 1920, 1080)
+            cover.write_text(
+                cover_ass(g.out_w, g.video_h, float(cv["top"]), str(cv.get("name") or ""),
+                          str(cv.get("tag") or ""), bool(cv.get("live"))),
+                encoding="utf-8",
+            )  # fmt: skip
+            cover_name = cover.name
         sounds = out_path.with_name(f"{out_path.stem}.{tag}.sfx.wav")
         sfx_name = self._write_sfx(clip, sounds)
         cmd = self.build_command(clip, source_uri, info, audio_stream, part, encoder, text_name,
-                                 sfx_name, draft, hw)  # fmt: skip
+                                 sfx_name, draft, hw, cover_name)  # fmt: skip
         try:
             run_with_progress(
                 cmd, clip.output_duration_s, lambda frac, _t: on_progress(frac), out_path.parent
@@ -338,7 +365,7 @@ class FFmpegRenderer:
                 part.unlink()
             raise
         finally:
-            for tmp in (text, sounds):
+            for tmp in (text, sounds, cover):
                 with contextlib.suppress(OSError):
                     tmp.unlink()
         return _place(part, out_path)
@@ -447,27 +474,37 @@ def _effects_chain(
     for e in fx:
         a, b = e.get("t_s", 0.0) - e.get("dur_s", 0.0) / 2, e.get("t_s", 0.0) + e.get("dur_s", 0.0)
         if e["type"] == "flash":
-            chain += f",drawbox=c=white@0.6:t=fill:enable='between(t,{a:.3f},{b:.3f})'"
+            alpha = float(e.get("strength", 0.6))
+            chain += f",drawbox=c=white@{alpha:g}:t=fill:enable='between(t,{a:.3f},{b:.3f})'"
         elif e["type"] == "rgb":
-            chain += f",rgbashift=rh=-7:bh=7:enable='between(t,{e['t_s']:.3f},{b:.3f})'"
+            sh = round(float(e.get("shift", 7)))
+            chain += f",rgbashift=rh=-{sh}:bh={sh}:enable='between(t,{e['t_s']:.3f},{b:.3f})'"
         elif e["type"] == "glitch":
+            sh = round(float(e.get("shift", 16)))
+            win = f"enable='between(t,{a:.3f},{b:.3f})'"
             chain += (
-                f",rgbashift=rh=-16:bh=12:gv=4:enable='between(t,{a:.3f},{b:.3f})'"
-                f",noise=alls=28:allf=t:enable='between(t,{a:.3f},{b:.3f})'"
+                f",rgbashift=rh=-{sh}:bh={round(sh * 0.75)}:gv=4:{win}"
+                f",noise=alls={round(float(e.get('noise', 28)))}:allf=t"
+                f":{win}"
             )
         elif e["type"] == "pixel":
             # Datamosh-style smear: chunky blocks plus a colour split, for a few frames
             w = f"between(t,{a:.3f},{b:.3f})"
+            blk = round(float(e.get("block", 36)))
             chain += (
-                f",pixelize=width=36:height=36:enable='{w}',rgbashift=rh=-12:bh=12:enable='{w}'"
+                f",pixelize=width={blk}:height={blk}:enable='{w}'"
+                f",rgbashift=rh=-12:bh=12:enable='{w}'"
             )
         elif e["type"] == "ghost":
             w = f"between(t,{e['start_s']:.3f},{e['end_s']:.3f})"
             chain += f",tmix=frames=4:weights='1 1 2 4':enable='{w}'"
         elif e["type"] == "vignette":
-            chain += f",vignette=angle=0.75:enable='between(t,{e['start_s']:.3f},{e['end_s']:.3f})'"
+            ang = float(e.get("angle", 0.75))
+            chain += (
+                f",vignette=angle={ang:g}:enable='between(t,{e['start_s']:.3f},{e['end_s']:.3f})'"
+            )
         elif e["type"] == "letterbox":
-            bh = round(out_h * 0.1)
+            bh = round(out_h * float(e.get("bar", 0.1)))
             w = f"between(t,{e['start_s']:.3f},{e['end_s']:.3f})"
             chain += (
                 f",drawbox=x=0:y=0:w=iw:h={bh}:c=black:t=fill:enable='{w}'"

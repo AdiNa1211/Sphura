@@ -1,0 +1,211 @@
+"""Game events read from the picture: the player's death and a boss kill.
+
+A death screen is the same sort of thing in most games: the picture holds a strong red
+tint for a few seconds, then goes black on a retry menu, then the fight comes back. Works on
+numbers per frame, taken from the part of the picture that shows the game. A kill is read
+from the boss health bar (a gold strip near the top of the game picture, vertical streams
+only): it drains, then goes away with no death screen.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+import numpy as np
+import numpy.typing as npt
+
+FPS = 8.0  # frames per second the detector looks at (a parry's sparks last a fraction of a second)
+# The part of the frame that is the game: a vertical stream has a header above it and the
+# camera below it (same split the cover banner uses); a landscape video is all game.
+GAME_ROWS_VERTICAL = (0.14, 0.62)
+RED_MIN = 0.02  # red share of the picture that counts as the death tint
+RED_FRAC = 0.8  # ... while the picture is darker than usual
+DARK_MAX = 0.05  # black screen: mean luma
+DARK_FRAC = 0.35  # ... and well under the usual brightness
+MIN_RED_S, MIN_DARK_S = 1.5, 1.5
+BAR_ROWS = (0.125, 0.14)  # where the boss bar sits, as a share of a vertical frame's height
+BAR_ON = 0.02  # gold share of that strip that means a boss bar is showing
+BAR_MIN_S = 6.0  # a bar shorter than this is a flicker
+BAR_GAP_S = 1.5  # the bar may blink off this long mid-fight
+KILL_DRAIN = 0.6  # the bar's level at the end is under this share of its fullest
+DEATH_NEAR_S = (8.0, 15.0)  # a death this long before / after the bar goes means a loss
+PARRY_MIN = 0.009  # sparks + red burst share at the peak; an interrupted blow reads lower
+PARRY_ROWS = (0.1, 0.8)  # landscape: where in the frame the fight is
+PARRY_MERGE_S = 0.8  # one parry shows two bursts a moment apart
+LINK_S = 4.0  # the black screen starts within this long after the red one ends
+
+Curve = npt.NDArray[np.float32]
+
+
+@dataclass(frozen=True, slots=True)
+class Death:
+    start_s: float  # when the death effect begins: the last second of the fight is just before
+    end_s: float  # when the picture is back from the black screen
+    screen_s: float  # how long the red and black screens lasted
+    source: str = "screen"  # screen: red then black seen | dark: black screen only
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"start_s": round(self.start_s, 2), "end_s": round(self.end_s, 2),
+                "screen_s": round(self.screen_s, 2), "source": self.source}  # fmt: skip
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> Death:
+        return cls(float(d["start_s"]), float(d["end_s"]), float(d["screen_s"]),
+                   str(d.get("source", "screen")))  # fmt: skip
+
+
+@dataclass(frozen=True, slots=True)
+class Parry:
+    t_s: float  # the sparks of the parry
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"t_s": round(self.t_s, 2)}
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> Parry:
+        return cls(float(d["t_s"]))
+
+
+@dataclass(frozen=True, slots=True)
+class Kill:
+    start_s: float  # the boss bar first showed
+    end_s: float  # the bar went away with no death: the boss fell here
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"start_s": round(self.start_s, 2), "end_s": round(self.end_s, 2)}
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> Kill:
+        return cls(float(d["start_s"]), float(d["end_s"]))
+
+
+def bar_level(rgb: npt.NDArray[np.uint8], vertical: bool) -> Curve:
+    """Gold share of the boss-bar strip per frame; zeros when the layout has no known strip."""
+    n = rgb.shape[0]
+    if not vertical:
+        return np.zeros(n, np.float32)
+    h = rgb.shape[1]
+    strip = rgb[:, int(BAR_ROWS[0] * h) : int(BAR_ROWS[1] * h) + 1].astype(np.int16)
+    gold = (strip[..., 0] > 150) & (strip[..., 1] > 100) & (strip[..., 2] < 90)
+    return gold.mean(axis=(1, 2)).astype(np.float32)
+
+
+def frame_stats(rgb: npt.NDArray[np.uint8], vertical: bool) -> tuple[Curve, Curve]:
+    """(mean luma, red share) per frame, 0..1, over the game part of the picture."""
+    h = rgb.shape[1]
+    if vertical:
+        rgb = rgb[:, int(GAME_ROWS_VERTICAL[0] * h) : int(GAME_ROWS_VERTICAL[1] * h)]
+    f = rgb.astype(np.float32)
+    luma = (f @ np.array([0.299, 0.587, 0.114], np.float32)).mean(axis=(1, 2)) / 255
+    red = np.clip(f[..., 0] - (f[..., 1] + f[..., 2]) / 2, 0, None).mean(axis=(1, 2)) / 255
+    return luma.astype(np.float32), red.astype(np.float32)
+
+
+def _episodes(mask: npt.NDArray[np.bool_], min_s: float) -> list[tuple[int, int]]:
+    out: list[tuple[int, int]] = []
+    i, n = 0, len(mask)
+    while i < n:
+        if not mask[i]:
+            i += 1
+            continue
+        j = i
+        while j < n and mask[j]:
+            j += 1
+        if (j - i) / FPS >= min_s:
+            out.append((i, j))
+        i = j
+    return out
+
+
+def detect_deaths(t0: float, luma: Curve, red: Curve, dark_only: bool = False) -> list[Death]:
+    """Deaths in one stretch of footage starting at t0 seconds. A death is a red tint
+    followed by a black screen. With dark_only, a long black screen alone also counts (for
+    games whose death screen isn't red); the caller says when that is safe."""
+    if len(luma) < 4:
+        return []
+    base = float(np.median(luma))
+    if base < 0.04:  # the stretch is mostly dark: nothing to compare against
+        return []
+    red_eps = _episodes((red >= RED_MIN) & (luma <= RED_FRAC * base), MIN_RED_S)
+    dark_eps = _episodes(luma <= min(DARK_MAX, DARK_FRAC * base), MIN_DARK_S)
+    found: list[Death] = []
+    used: set[int] = set()
+    for a, b in red_eps:
+        for k, (c, d) in enumerate(dark_eps):
+            if k not in used and b - 1 <= c <= b + LINK_S * FPS:
+                used.add(k)
+                found.append(Death(t0 + a / FPS, t0 + d / FPS, (d - a) / FPS))
+                break
+    if dark_only:
+        for k, (c, d) in enumerate(dark_eps):
+            if k not in used and (d - c) / FPS >= 3.0:
+                found.append(Death(t0 + c / FPS, t0 + d / FPS, (d - c) / FPS, "dark"))
+    return sorted(found, key=lambda x: x.start_s)
+
+
+def merge(deaths: list[Death], gap_s: float = 3.0) -> list[Death]:
+    """The same death seen in two overlapping stretches: keep one."""
+    out: list[Death] = []
+    for d in sorted(deaths, key=lambda x: x.start_s):
+        if out and d.start_s - out[-1].start_s < gap_s:
+            if d.screen_s > out[-1].screen_s:
+                out[-1] = d
+            continue
+        out.append(d)
+    return out
+
+
+def detect_kills(t0: float, bar: Curve, deaths: list[Death]) -> list[Kill]:
+    """Boss kills in one stretch: the bar showed for a while, had drained by the time it went
+    away, and no death came near. Bars cut off by either end of the stretch are skipped."""
+    on = bar >= BAR_ON
+    gap = int(BAR_GAP_S * FPS)
+    i, n = 0, len(on)
+    runs: list[tuple[int, int]] = []
+    while i < n:
+        if not on[i]:
+            i += 1
+            continue
+        j = last = i
+        while j < n and (on[j] or j - last <= gap):
+            if on[j]:
+                last = j
+            j += 1
+        runs.append((i, last + 1))
+        i = j
+    out: list[Kill] = []
+    for a, b in runs:
+        if b >= n - 2 * int(FPS) or (b - a) / FPS < BAR_MIN_S:
+            continue
+        tail = float(np.mean(bar[max(a, b - int(10 * FPS)) : b]))
+        if tail > KILL_DRAIN * float(np.max(bar[a:b])):
+            continue
+        end = t0 + b / FPS
+        if any(end - DEATH_NEAR_S[0] <= d.start_s <= end + DEATH_NEAR_S[1] for d in deaths):
+            continue
+        out.append(Kill(t0 + a / FPS, end))
+    return out
+
+
+def burst_level(rgb: npt.NDArray[np.uint8], vertical: bool) -> Curve:
+    """Share of orange-spark and saturated-red pixels per frame, over the fight."""
+    h = rgb.shape[1]
+    lo, hi = GAME_ROWS_VERTICAL if vertical else PARRY_ROWS
+    f = rgb[:, int(lo * h) : int(hi * h)].astype(np.int16)
+    r, g, b = f[..., 0], f[..., 1], f[..., 2]
+    spark = (r > 200) & (g > 90) & (g < 200) & (b < 110)
+    red = (r > 170) & (g < 70) & (b < 70)
+    return (spark.mean(axis=(1, 2)) + red.mean(axis=(1, 2))).astype(np.float32)
+
+
+def detect_parries(t0: float, burst: Curve) -> list[Parry]:
+    """Parries in one stretch: a spark burst strong enough to be one (a plain block or an
+    interrupted blow sparks too, but less). Bursts under 0.8 s apart count once."""
+    out: list[Parry] = []
+    for i in np.flatnonzero(burst >= PARRY_MIN):
+        t = t0 + float(i) / FPS
+        if out and t - out[-1].t_s < PARRY_MERGE_S:
+            continue
+        out.append(Parry(t))
+    return out

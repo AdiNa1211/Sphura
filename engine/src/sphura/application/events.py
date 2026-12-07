@@ -1,0 +1,154 @@
+"""Finds the player's deaths in a video once and keeps them. Only the stretches around the
+judged moments are decoded (a few frames per second, tiny), so a long stream takes minutes,
+not hours. The scan runs in the background; until it is done, callers see no deaths."""
+
+from __future__ import annotations
+
+import json
+import logging
+import threading
+from typing import Any
+
+import numpy as np
+
+from sphura.domain.models import HighlightCandidate
+from sphura.pipeline.events import (
+    FPS,
+    Death,
+    Kill,
+    Parry,
+    bar_level,
+    burst_level,
+    detect_deaths,
+    detect_kills,
+    detect_parries,
+    frame_stats,
+    merge,
+)
+from sphura.ports.media import MediaDecoder
+from sphura.ports.repositories import MediaAssetRepository
+from sphura.ports.storage import StorageProvider
+
+log = logging.getLogger(__name__)
+EVENTS_VERSION = 3  # bump when the detector changes, so saved results are redone
+PAD_S = 20.0  # look this far around a moment: a death can come after the window ends
+VERTICAL, LANDSCAPE = (180, 320), (320, 180)  # tall enough to see the thin boss bar
+
+
+Found = tuple[dict[str, list[Death]], dict[str, list[Kill]], dict[str, list[Parry]]]
+
+
+class EventService:
+    def __init__(
+        self,
+        assets: MediaAssetRepository,
+        storage: StorageProvider,
+        decoder: MediaDecoder,
+        candidates: Any,
+    ) -> None:
+        self._assets, self._storage, self._decoder = assets, storage, decoder
+        self._candidates = candidates  # project_id -> list[HighlightCandidate]
+        self._running: set[str] = set()
+        self._lock = threading.Lock()
+
+    def _file(self, project_id: str) -> Any:
+        return self._storage.artifact_path(project_id, "analysis", "events.json")
+
+    def cached(self, project_id: str) -> Found | None:
+        """Deaths and kills per asset id, or None when the scan has not run (or is old)."""
+        try:
+            d = json.loads(self._file(project_id).read_text(encoding="utf-8"))
+            if d.get("version") != EVENTS_VERSION:
+                return None
+            return (
+                {a: [Death.from_dict(x) for x in xs] for a, xs in d["deaths"].items()},
+                {a: [Kill.from_dict(x) for x in xs] for a, xs in d["kills"].items()},
+                {a: [Parry.from_dict(x) for x in xs] for a, xs in d["parries"].items()},
+            )
+        except (OSError, ValueError, KeyError):
+            return None
+
+    def ensure(self, project_id: str) -> Found:
+        """What is known now; starts the background scan when there is nothing saved."""
+        found = self.cached(project_id)
+        if found is not None:
+            return found
+        with self._lock:
+            if project_id not in self._running:
+                self._running.add(project_id)
+                threading.Thread(target=self._scan, args=(project_id,), daemon=True,
+                                 name=f"events-{project_id[:8]}").start()  # fmt: skip
+        return {}, {}, {}
+
+    def _scan(self, project_id: str) -> None:
+        try:
+            cands: list[HighlightCandidate] = self._candidates(project_id)
+            deaths: dict[str, list[Death]] = {}
+            kills: dict[str, list[Kill]] = {}
+            parries: dict[str, list[Parry]] = {}
+            for asset_id in dict.fromkeys(c.asset_id for c in cands):
+                deaths[asset_id], kills[asset_id], parries[asset_id] = self._scan_asset(
+                    asset_id, [c for c in cands if c.asset_id == asset_id]
+                )
+            self._file(project_id).write_text(
+                json.dumps({"version": EVENTS_VERSION,
+                            "deaths": {a: [d.to_dict() for d in x] for a, x in deaths.items()},
+                            "kills": {a: [k.to_dict() for k in x] for a, x in kills.items()},
+                            "parries": {a: [p.to_dict() for p in x] for a, x in parries.items()}}),
+                encoding="utf-8",
+            )  # fmt: skip
+        except Exception:
+            log.exception("event scan for %s failed", project_id)
+        finally:
+            with self._lock:
+                self._running.discard(project_id)
+
+    def _scan_asset(
+        self, asset_id: str, cands: list[HighlightCandidate]
+    ) -> tuple[list[Death], list[Kill], list[Parry]]:
+        asset = self._assets.get(asset_id)
+        if asset is None or asset.media_info is None:
+            return [], [], []
+        v = asset.media_info.primary_video
+        vertical = v.height > v.width
+        w, h = VERTICAL if vertical else LANDSCAPE
+        dur = asset.media_info.duration_s
+        spans: list[list[Any]] = []  # [start, end, a judge saw the player die here]
+        for c in sorted(cands, key=lambda c: c.range.start_s):
+            a, b = max(0.0, c.range.start_s - PAD_S), min(dur, c.range.end_s + PAD_S)
+            dies = bool(c.judgement and "player dies" in c.judgement.tags)
+            if spans and a <= spans[-1][1]:
+                spans[-1][1] = max(spans[-1][1], b)
+                spans[-1][2] = spans[-1][2] or dies
+            else:
+                spans.append([a, b, dies])
+        deaths: list[Death] = []
+        kills: list[Kill] = []
+        parries: list[Parry] = []
+        for a, b, dies in spans:
+            luma: list[np.ndarray[Any, Any]] = []
+            red: list[np.ndarray[Any, Any]] = []
+            bar: list[np.ndarray[Any, Any]] = []
+            burst: list[np.ndarray[Any, Any]] = []
+            for batch in self._decoder.iter_proxy_frames(asset.source_uri, a, b - a, FPS, w, h, 32):
+                rgb = np.frombuffer(batch.rgb, np.uint8).reshape(-1, h, w, 3)
+                lu, rd = frame_stats(rgb, vertical)
+                luma.append(lu)
+                red.append(rd)
+                bar.append(bar_level(rgb, vertical))
+                burst.append(burst_level(rgb, vertical))
+            if luma:
+                found = detect_deaths(a, np.concatenate(luma), np.concatenate(red), dies)
+                deaths += found
+                kills += detect_kills(a, np.concatenate(bar), found)
+                parries += detect_parries(a, np.concatenate(burst))
+        return merge(deaths), kills, _once(parries)
+
+
+def _once(parries: list[Parry]) -> list[Parry]:
+    """The same parry seen in two overlapping stretches counts once."""
+    out: list[Parry] = []
+    for p in sorted(parries, key=lambda x: x.t_s):
+        if not out or p.t_s - out[-1].t_s >= 0.8:
+            out.append(p)
+    return out

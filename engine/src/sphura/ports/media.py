@@ -53,6 +53,20 @@ class MediaDecoder(Protocol):
         """Frames letterboxed to width x height. Closing the iterator stops decoding."""
         ...
 
+    def iter_crop_frames(
+        self,
+        uri: str,
+        start_s: float,
+        duration_s: float,
+        fps: float,
+        crop: tuple[float, float, float, float],
+        width: int,
+        height: int,
+        batch: int,
+    ) -> Iterator[FrameBatch]:
+        """Frames of one region (width, height, x, y as fractions of the picture)."""
+        ...
+
 
 class AudioExtractor(Protocol):
     def extract(

@@ -91,6 +91,24 @@ def bar_level(rgb: npt.NDArray[np.uint8], vertical: bool) -> Curve:
     return gold.mean(axis=(1, 2)).astype(np.float32)
 
 
+# Landscape boss bars (Phantom Blade Zero): the white health bar is too thin for the small
+# decode, so a strip around it is decoded on its own. Fractions of the frame, then the size.
+STRIP_CROP = (0.34, 0.05, 0.33, 0.065)  # width, height, x, y
+STRIP_SIZE = (272, 40)
+STRIP_ROWS, STRIP_X0, STRIP_FULL = (12, 16), 22, 232  # the bar's rows, left end, full length
+STRIP_MIN_PEAK = 0.3  # a boss bar starts (nearly) full
+
+
+def strip_level(rgb: npt.NDArray[np.uint8]) -> Curve:
+    """Health left on a landscape boss bar per frame: the white run from the bar's fixed left
+    end, as a share of a full bar."""
+    f = rgb[:, STRIP_ROWS[0] : STRIP_ROWS[1]].astype(np.int16)
+    r, g, b = f[..., 0], f[..., 1], f[..., 2]
+    white = ((r > 165) & (g > 165) & (b > 165) & (np.abs(r - b) < 45)).mean(axis=1) > 0.5
+    run = np.cumprod(white[:, STRIP_X0:].astype(np.uint8), axis=1).sum(axis=1)
+    return np.minimum(run / STRIP_FULL, 1.0).astype(np.float32)
+
+
 def frame_stats(rgb: npt.NDArray[np.uint8], vertical: bool) -> tuple[Curve, Curve]:
     """(mean luma, red share) per frame, 0..1, over the game part of the picture."""
     h = rgb.shape[1]
@@ -156,7 +174,7 @@ def merge(deaths: list[Death], gap_s: float = 3.0) -> list[Death]:
     return out
 
 
-def detect_kills(t0: float, bar: Curve, deaths: list[Death]) -> list[Kill]:
+def detect_kills(t0: float, bar: Curve, deaths: list[Death], min_peak: float = 0.0) -> list[Kill]:
     """Boss kills in one stretch: the bar showed for a while, had drained by the time it went
     away, and no death came near. Bars cut off by either end of the stretch are skipped."""
     on = bar >= BAR_ON
@@ -179,7 +197,8 @@ def detect_kills(t0: float, bar: Curve, deaths: list[Death]) -> list[Kill]:
         if b >= n - 2 * int(FPS) or (b - a) / FPS < BAR_MIN_S:
             continue
         tail = float(np.mean(bar[max(a, b - int(10 * FPS)) : b]))
-        if tail > KILL_DRAIN * float(np.max(bar[a:b])):
+        peak = float(np.max(bar[a:b]))
+        if peak < min_peak or tail > KILL_DRAIN * peak:
             continue
         end = t0 + b / FPS
         if any(end - DEATH_NEAR_S[0] <= d.start_s <= end + DEATH_NEAR_S[1] for d in deaths):

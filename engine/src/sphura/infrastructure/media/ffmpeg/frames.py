@@ -49,6 +49,31 @@ class FFmpegFrameDecoder:
         yield from self._run(self._cmd(uri, start_s, duration_s, fps, width, height),
                              start_s, fps, width, height, batch)  # fmt: skip
 
+    def iter_crop_frames(
+        self,
+        uri: str,
+        start_s: float,
+        duration_s: float,
+        fps: float,
+        crop: tuple[float, float, float, float],
+        width: int,
+        height: int,
+        batch: int,
+    ) -> Iterator[FrameBatch]:
+        """Frames of one region of the picture (crop: width, height, x, y as fractions of the
+        frame), for things too thin to survive the whole-frame shrink."""
+        cw, ch, cx, cy = crop
+        hw = ["-hwaccel", "auto"] if self._tc.profile().hwaccels else []
+        vf = (f"fps={fps},crop=iw*{cw}:ih*{ch}:iw*{cx}:ih*{cy},scale={width}:{height}:flags=area,"
+              "format=rgb24")  # fmt: skip
+        cmd = [
+            self._tc.ffmpeg, "-hide_banner", "-v", "error", "-nostdin", *hw,
+            "-ss", f"{start_s:.3f}", "-t", f"{duration_s:.3f}", "-i", uri,
+            "-map", "0:v:0", "-an", "-sn", "-vf", vf,
+            "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1",
+        ]  # fmt: skip
+        yield from self._run(cmd, start_s, fps, width, height, batch)
+
     def _cmd(self, uri: str, start_s: float, duration_s: float, fps: float, width: int,
              height: int) -> list[str]:  # fmt: skip
         hw = ["-hwaccel", "auto"] if self._tc.profile().hwaccels else []

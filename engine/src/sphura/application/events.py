@@ -14,6 +14,9 @@ import numpy as np
 from sphura.domain.models import HighlightCandidate
 from sphura.pipeline.events import (
     FPS,
+    STRIP_CROP,
+    STRIP_MIN_PEAK,
+    STRIP_SIZE,
     Death,
     Kill,
     Parry,
@@ -24,13 +27,14 @@ from sphura.pipeline.events import (
     detect_parries,
     frame_stats,
     merge,
+    strip_level,
 )
 from sphura.ports.media import MediaDecoder
 from sphura.ports.repositories import MediaAssetRepository
 from sphura.ports.storage import StorageProvider
 
 log = logging.getLogger(__name__)
-EVENTS_VERSION = 3  # bump when the detector changes, so saved results are redone
+EVENTS_VERSION = 4  # bump when the detector changes, so saved results are redone
 PAD_S = 20.0  # look this far around a moment: a death can come after the window ends
 VERTICAL, LANDSCAPE = (180, 320), (320, 180)  # tall enough to see the thin boss bar
 
@@ -103,6 +107,15 @@ class EventService:
             with self._lock:
                 self._running.discard(project_id)
 
+    def _strip(self, uri: str, a: float, b: float) -> Any:
+        """The landscape boss bar's health left, per frame, over one stretch."""
+        w, h = STRIP_SIZE
+        out = [
+            strip_level(np.frombuffer(x.rgb, np.uint8).reshape(-1, h, w, 3))
+            for x in self._decoder.iter_crop_frames(uri, a, b - a, FPS, STRIP_CROP, w, h, 32)
+        ]
+        return np.concatenate(out) if out else np.zeros(0, np.float32)
+
     def _scan_asset(
         self, asset_id: str, cands: list[HighlightCandidate]
     ) -> tuple[list[Death], list[Kill], list[Parry]]:
@@ -142,6 +155,9 @@ class EventService:
                 deaths += found
                 kills += detect_kills(a, np.concatenate(bar), found)
                 parries += detect_parries(a, np.concatenate(burst))
+                if not vertical:
+                    kills += detect_kills(a, self._strip(asset.source_uri, a, b), found,
+                                          STRIP_MIN_PEAK)  # fmt: skip
         return merge(deaths), kills, _once(parries)
 
 

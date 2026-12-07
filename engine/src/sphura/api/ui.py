@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field
 
 from sphura.application.clips import final_fresh, shorts_folder
 from sphura.application.library import recent_videos
+from sphura.application.stickers import sanitize as sanitize_stickers
 from sphura.container import LocalEngine
 from sphura.domain.errors import SphuraError
 from sphura.domain.models import (
@@ -109,6 +110,12 @@ class ReviewNote(BaseModel):
     note: str | None = Field(default=None, max_length=2000)
 
 
+class StickerImport(BaseModel):
+    url: str
+    name: str = "Sticker"
+    group: str = "emoji"
+
+
 class RateRequest(BaseModel):
     good: bool
 
@@ -170,6 +177,7 @@ class EditorSave(BaseModel):
     cover: dict[str, Any] | None = None  # face-camera cover: on, top, title, sub
     canvas: dict[str, Any] | None = None  # re-layout: layers of crop (src) and placement (dst)
     split: dict[str, Any] | None = None  # a second video stacked under the Short
+    stickers: list[dict[str, Any]] | None = None  # images placed on the Short
     solo: str | None = None  # preview only: "game", "music" or "voice" alone
 
 
@@ -422,6 +430,10 @@ def build_router(dependencies: list[Any]) -> APIRouter:
     @r.get("/storage.js", include_in_schema=False)
     def storage_js(request: Request) -> Response:
         return _web_file("storage.js", "text/javascript", request)
+
+    @r.get("/stickers.js", include_in_schema=False)
+    def stickers_js(request: Request) -> Response:
+        return _web_file("stickers.js", "text/javascript", request)
 
     @r.get("/lore_script.js", include_in_schema=False)
     def lore_script_js(request: Request) -> Response:
@@ -910,6 +922,7 @@ def build_router(dependencies: list[Any]) -> APIRouter:
                     "duration_s": round(clip.output_duration_s, 1),
                     "video_url": f"/v1/clips/{clip.id}/video",
                     "modified": Path(path).stat().st_mtime,
+                    "created": Path(path).stat().st_ctime,
                 }
             )
         items.sort(key=lambda c: (c["rank"] or 99, c["style"]))
@@ -1294,6 +1307,9 @@ def build_router(dependencies: list[Any]) -> APIRouter:
             captions=body.captions, narration=body.narration, caption_style=body.caption_style,
             export_preset=body.export_preset, mix=body.mix, quiet=body.quiet, fx=body.fx,
             cover=body.cover, canvas=body.canvas, split=body.split,
+            stickers=None
+            if body.stickers is None
+            else sanitize_stickers(body.stickers, engine.stickers),
         )  # fmt: skip
         if body.render == "none":
             return {"job_id": None, "version": clip.version}
@@ -1427,6 +1443,40 @@ def build_router(dependencies: list[Any]) -> APIRouter:
         if not path or not Path(path).is_file():
             raise HTTPException(404, "not rendered yet")
         return FileResponse(path, media_type="video/mp4")
+
+    @r.get("/v1/stickers/library", dependencies=dependencies)
+    def sticker_library(engine: Engine) -> dict[str, Any]:
+        return {"items": engine.stickers.library()}
+
+    @r.get("/v1/stickers/browse", dependencies=dependencies)
+    def sticker_browse(engine: Engine, source: str, q: str = "", page: int = 0) -> dict[str, Any]:
+        return engine.stickers.browse(source, q, page)
+
+    @r.post("/v1/stickers/import", dependencies=dependencies)
+    def sticker_import(body: StickerImport, engine: Engine) -> dict[str, Any]:
+        return engine.stickers.import_url(body.url, body.name, body.group)
+
+    @r.post("/v1/stickers/upload", dependencies=dependencies)
+    async def sticker_upload(
+        request: Request, engine: Engine, name: str = "sticker"
+    ) -> dict[str, Any]:
+        return engine.stickers.upload(name, await request.body())
+
+    @r.get("/v1/stickers/{sticker_id}/file", dependencies=dependencies)
+    def sticker_file(sticker_id: str, engine: Engine) -> FileResponse:
+        return FileResponse(
+            engine.stickers.path(sticker_id), headers={"cache-control": "max-age=86400"}
+        )
+
+    @r.delete("/v1/stickers/{sticker_id}", dependencies=dependencies)
+    def sticker_remove(sticker_id: str, engine: Engine) -> dict[str, bool]:
+        engine.stickers.remove(sticker_id)
+        return {"ok": True}
+
+    @r.delete("/v1/clips/{clip_id}", dependencies=dependencies)
+    def delete_clip(clip_id: str, engine: Engine) -> dict[str, bool]:
+        engine.clips.delete(clip_id)
+        return {"ok": True}
 
     @r.post("/v1/clips/{clip_id}/reveal", dependencies=dependencies)
     def reveal(clip_id: str, engine: Engine) -> dict[str, bool]:

@@ -472,6 +472,9 @@ class SqliteClipRepository:
             (path, _ts(utcnow()), clip_id),
         )
 
+    def delete(self, clip_id: str) -> None:
+        self._db.conn.execute("DELETE FROM clips WHERE id = ?", (clip_id,))
+
     def delete_except(self, project_id: str, candidate_ids: set[str]) -> int:
         rows = self._db.conn.execute(
             "SELECT id, candidate_id, version FROM clips WHERE project_id = ?", (project_id,)

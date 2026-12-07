@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import math
 import time
 import uuid
 from collections.abc import Callable
@@ -95,6 +96,40 @@ def split_of(clip: Clip) -> dict[str, Any] | None:
     ):
         return None
     return c
+
+
+def stickers_of(clip: Clip) -> list[dict[str, Any]]:
+    """The images placed on the Short whose files are still there."""
+    return [
+        s for s in clip.publish.get("stickers") or []
+        if isinstance(s, dict) and Path(str(s.get("path") or "")).is_file()
+        and float(s.get("end_s", 0)) > float(s.get("start_s", 0))
+    ]  # fmt: skip
+
+
+def _sticker_chain(stickers: list[dict[str, Any]], first: int, src: str, out_w: int,
+                   out_h: int, bar_h: int) -> tuple[list[str], str]:  # fmt: skip
+    """Each sticker scaled, turned and faded, laid over `src` while it is on; returns the
+    filters and the label of the result. Positions are shares of the whole frame, caption
+    bar included, as in the editor; `src` is the video without the bar."""
+    parts: list[str] = []
+    for k, st in enumerate(stickers):
+        w = max(2, round(float(st["w"]) * out_w) // 2 * 2)
+        rad = float(st.get("rot", 0)) * math.pi / 180
+        turn = f",rotate={rad:.4f}:c=none:ow=rotw({rad:.4f}):oh=roth({rad:.4f})" if rad else ""
+        op = float(st.get("opacity", 1))
+        fade = f",colorchannelmixer=aa={op:.2f}" if op < 1 else ""
+        parts.append(f"[{first + k}:v:0]format=rgba,scale={w}:-1{turn}{fade}[sk{k}]")
+        x = float(st["x"]) * out_w
+        y = float(st["y"]) * (out_h + bar_h) - bar_h
+        nxt = f"[so{k}]"
+        parts.append(
+            f"{src}[sk{k}]overlay=x={x:.1f}-w/2:y={y:.1f}-h/2"
+            f":enable='between(t,{float(st['start_s']):.3f},{float(st['end_s']):.3f})'"
+            f":format=auto{nxt}"
+        )
+        src = nxt
+    return parts, src
 
 
 def _split_chain(c: dict[str, Any], src: int, out_w: int, out_h: int) -> list[str]:
@@ -300,6 +335,9 @@ class FFmpegRenderer:
         if sp:
             sa, sb = float(sp["start_s"]), float(sp["end_s"])
             cmd += ["-an", "-ss", f"{sa:.3f}", "-t", f"{sb - sa:.3f}", "-i", str(sp["path"])]
+        stk = [] if draft else stickers_of(clip)  # the editor draws stickers live
+        for st in stk:
+            cmd += ["-loop", "1", "-t", f"{clip.output_duration_s + 1:.3f}", "-i", st["path"]]
         landscape = clip.aspect == AspectRatio.LANDSCAPE
         # Vertical/square crop a slice of the frame, so keep source detail until the crop
         height = min(MAX_HEIGHT if landscape else MAX_SOURCE_HEIGHT, v.display_height) // 2 * 2
@@ -341,7 +379,9 @@ class FFmpegRenderer:
             parts += banner_chain(
                 cv, g.out_w, g.video_h, cover_file, self._tc.has_filter("gradients")
             )
-        parts += _effects_chain(clip, g.out_w, g.video_h, text_file, g.bar_h, post_fps)
+        parts += _effects_chain(
+            clip, g.out_w, g.video_h, text_file, g.bar_h, post_fps, stk, nxt + (1 if sp else 0)
+        )
         parts += _audio_mix(clip, sfx_in, music_in, music, voice_in, draft)
         cmd += [
             "-filter_complex", ";".join(parts),
@@ -520,6 +560,8 @@ def _effects_chain(
     text_file: str | None,
     bar_h: int = 0,
     post_fps: int | None = None,
+    stickers: list[dict[str, Any]] | None = None,
+    stk_first: int = 0,
 ) -> list[str]:
     """[vf][ac] -> [vout][as]. Grade, zooms/shake, flashes and RGB splits run on the
     pre-speed timeline; speed ramps come next; text goes on the final timeline."""
@@ -614,7 +656,11 @@ def _effects_chain(
     bar = f",pad={out_w}:{out_h + bar_h}:0:{bar_h}:color=white" if bar_h else ""
     text = f",ass={text_file}" if text_file else ""
     cap = f",fps={post_fps}" if post_fps else ""
-    parts.append(f"[vt]setsar=1{cap}{bar}{text},format=yuv420p[vout]")
+    top = "[vt]"
+    if stickers:
+        more, top = _sticker_chain(stickers, stk_first, top, out_w, out_h, bar_h)
+        parts += more
+    parts.append(f"{top}setsar=1{cap}{bar}{text},format=yuv420p[vout]")
     return parts
 
 

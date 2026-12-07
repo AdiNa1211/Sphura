@@ -926,6 +926,11 @@ class ClipService:
             "cover": _cover(clip.publish.get("cam_cover")),
             "canvas": _canvas(clip.publish.get("canvas")),
             "split": _split_view(clip.publish.get("split")),
+            "stickers": [
+                {k: v for k, v in s.items() if k != "path"}
+                | {"url": f"/v1/stickers/{s.get('sticker_id')}/file"}
+                for s in clip.publish.get("stickers") or []
+            ],
             "quiet": list(clip.publish.get("quiet") or []),
             "replan_note": clip.publish.get("replan_note") or "",
             "voice": _voice_view(clip),
@@ -1070,6 +1075,7 @@ class ClipService:
         cover: dict[str, Any] | None = None,
         canvas: dict[str, Any] | None = None,
         split: dict[str, Any] | None = None,
+        stickers: list[dict[str, Any]] | None = None,
     ) -> Clip:  # fmt: skip
         """Save a timeline edit. New cuts or effect switches re-plan the effects and
         re-sync the music; text placed by hand is kept from then on. plan=False (editor
@@ -1164,6 +1170,8 @@ class ClipService:
             clip.publish = {**clip.publish, "canvas": _canvas(canvas)}
         if split is not None:
             clip.publish = {**clip.publish, "split": self._split(split)}
+        if stickers is not None:
+            clip.publish = {**clip.publish, "stickers": stickers}
         if captions is not None or narration is not None or caption_style is not None:
             _set_captions(clip, captions, narration, caption_style)
         self._keep_subs_y(clip)
@@ -1396,6 +1404,21 @@ class ClipService:
 
     def get(self, clip_id: str) -> Clip:
         return self._get(clip_id)
+
+    def delete(self, clip_id: str) -> None:
+        """Drops the Short and its files: the render, its exported copy and the editor drafts."""
+        clip = self._get(clip_id)
+        gone: list[Path] = []
+        if out := self._clips.output_of(clip_id):
+            render = Path(out)
+            copy = Path(self._export_dir(clip)).expanduser() / render.name
+            gone += [render, render.with_name(render.name + ".key"), copy, copy.with_suffix(".txt")]
+        draft = self._storage.artifact_path(clip.project_id, "drafts", f"{clip_id}.mp4")
+        gone += draft.parent.glob(f"{clip_id}*")
+        for f in gone:
+            with contextlib.suppress(OSError):  # missing, or still open in a player
+                f.unlink()
+        self._clips.delete(clip_id)
 
     def _get(self, clip_id: str) -> Clip:
         clip = self._clips.get(clip_id)
@@ -1834,7 +1857,16 @@ def final_key(clip: Clip) -> str:
         d.pop(k, None)
     pub = {
         k: clip.publish.get(k)
-        for k in ("caption_bar", "fx_off", "mix", "export_preset", "cam_cover", "canvas", "split")
+        for k in (
+            "caption_bar",
+            "fx_off",
+            "mix",
+            "export_preset",
+            "cam_cover",
+            "canvas",
+            "split",
+            "stickers",
+        )
     }
     return hashlib.sha1(json.dumps([d, pub], sort_keys=True, default=str).encode()).hexdigest()[:16]
 

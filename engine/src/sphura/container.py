@@ -22,6 +22,7 @@ from sphura.application.queries import QueryService
 from sphura.application.reels import ReelService
 from sphura.application.research import ResearchService
 from sphura.application.shortcheck import ShortCheckService
+from sphura.application.stickers import StickerService
 from sphura.application.storage import StorageService, build_references
 from sphura.application.trending import TrendingService
 from sphura.application.voice_bench import VoiceBenchService
@@ -114,6 +115,7 @@ class LocalEngine:
     ai_music: AceStep
     reels: ReelService
     research: ResearchService
+    stickers: StickerService
     trending: TrendingService
     voiceover: VoiceoverService
     lore: LoreService
@@ -388,6 +390,7 @@ def build_local_engine(settings: Settings) -> LocalEngine:
         reviews=review_repo,
         workflow=workflow,
         research=research,
+        stickers=StickerService(settings.data_dir),
         lore=lore,
         lore_scripts=LoreScriptService(
             lore_repo,

@@ -302,11 +302,12 @@ def combo_plans(
         if best is None:
             continue
         pay = j.payoff_s if j.payoff_s is not None else c.peak_s
-        start = (
-            min(max(pay + COMBO_AFTER_S - COMBO_S, lo), hi - COMBO_S)
-            if (best <= pay <= best + COMBO_S + COMBO_AFTER_S)
-            else best
-        )
+        start = best
+        if best <= pay <= best + COMBO_S + COMBO_AFTER_S:
+            # Slide toward the payoff, but never into a death screen.
+            moved = min(max(pay + COMBO_AFTER_S - COMBO_S, lo), hi - COMBO_S)
+            if not any(d.start_s < moved + COMBO_S and d.end_s > moved for d in ds):
+                start = moved
         out.append(Plan(f"combo:{c.id}", "combo", [c.id], j.title,
                         f"{j.what_happens} 30 s of non-stop action, no death.", ["B", "A"],
                         5.5 + 2.0 * best_s + 0.2 * j.intensity, list(j.names),

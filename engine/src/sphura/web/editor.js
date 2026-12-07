@@ -617,6 +617,15 @@ function edStyleBox(o) {
   if (o.style === "bar") y = (s.bar_h / 2) / h;
   return { size, y };
 }
+// Words light up as they are spoken, like the render's karaoke sweep (dim until their turn)
+function edCapWords(c, t) {
+  let w = c.words || [];
+  if (!w.length || w.map(x => x[0]).join(" ") !== c.text.trim()) { // edited text: words share the time by length
+    const ws = c.text.trim().split(/\s+/).filter(Boolean), tot = ws.reduce((n, x) => n + x.length + 1, 0); let at = c.start;
+    w = ws.map(x => { const a = at; at += (c.end - c.start) * (x.length + 1) / tot; return [x, a, at]; });
+  }
+  return w.map(([x, a]) => `<span style="color:${t >= a ? "inherit" : "#b4b4b4"}">${esc(x)}</span>`).join(" ");
+}
 function edDrawText(t) {
   const box = $("#edtext"); if (!box) return;
   if (ed.orig) { if (box._html !== "") { box.innerHTML = ""; box._html = ""; } return; }
@@ -635,9 +644,9 @@ function edDrawText(t) {
   const cs = ed.st.caption_style, land = ed.st.out_w > ed.st.out_h;
   const base = Math.min(ed.st.out_w, ed.st.out_h) * 0.085 * scale * ({ bold: 1.12, boxed: 0.95, minimal: 0.85 }[cs] || 1);
   const caps = (ed.st.captions.map((c, i) => t < c.start || t > c.end ? "" :
-    `<div class="edcap cs-${cs} ${edIsSel("cap", i) ? "on" : ""}" style="top:${land ? 86 : 75.5}%;font-size:${base * 0.64}px">${c.speaker && cs !== "minimal" ? `<b>${esc(c.speaker)}</b>` : ""}${esc(c.text)}</div>`).join("")
+    `<div class="edcap cs-${cs} ${edIsSel("cap", i) ? "on" : ""}" style="top:${land ? 86 : (ed.st.captions_y || 0.755) * 100}%;font-size:${base * 0.64 / 1.15}px">${c.speaker && cs !== "minimal" && cs !== "plain" ? `<b>${esc(c.speaker)}</b>` : ""}${edCapWords(c, t)}</div>`).join("")
     + ed.st.narration.map((n, k) => t < n.start || t > n.end ? "" :
-    `<div class="edcap cs-${cs} nar ${edIsSel("nar", k) ? "on" : ""}" style="top:${land ? 86 : 62}%;font-size:${base * 0.7}px">${esc(n.text)}</div>`).join(""));
+    `<div class="edcap cs-${cs} nar ${edIsSel("nar", k) ? "on" : ""}" style="top:${land ? 86 : 62}%;font-size:${base * 0.7 / 1.15}px">${esc(n.text)}</div>`).join(""));
   if (box._html === html + caps) return;
   box._html = html + caps;
   box.innerHTML = html + caps;
@@ -2001,12 +2010,12 @@ function edInspector() {
       <div class="edhint">${s.captions.length} dialogue caption${s.captions.length === 1 ? "" : "s"}${s.narration.length ? `, ${s.narration.length} narration` : ""}. Click one on the Captions track to edit it.</div>
       <div class="row" style="margin-top:8px"><button onclick="edAddCaption()">${ic("plus")} Caption at playhead</button><button onclick="edFixNames()">${ic("text")} Fix a name everywhere</button></div></div>`,
     style: `${edCanvasBox()}${edSplitBox()}${edCoverBox()}${s.style !== "meme" ? `<div class="sect"><h2>Layout</h2>
-      <label class="small" style="display:block"><input type="checkbox" ${s.caption_bar ? "checked" : ""} onchange="ed.st.caption_bar=this.checked;ed.dirtyBar=true;ed.pending=this.checked?'Turn on caption bar':'Turn off caption bar';edInspector()"> White caption bar on top (meme-style)</label></div>` : ""}
-      <div class="sect"><h2>Effects</h2><div class="edhint" style="margin:0 0 6px">${esc(s.fx_label || "")}</div>
+      <label class="small" style="display:block"><input type="checkbox" ${s.caption_bar ? "checked" : ""} onchange="ed.st.caption_bar=this.checked;ed.dirtyBar=true;ed.pending=this.checked?'Turn on caption bar':'Turn off caption bar';edInspector()"> White caption bar on top (meme-style)</label></div>` : ""}`,
+    effects: `<div class="sect"><h2>Effects</h2><div class="edhint" style="margin:0 0 6px">${esc(s.fx_label || "")}</div>
       ${s.toggles.map(k => `<label class="small" style="display:block;margin:3px 0"><input type="checkbox" ${s.fx_off.includes(k) ? "" : "checked"} onchange="edFx('${k}',this.checked)"> ${FX_NAMES[k] || k}</label>`).join("")}</div>`,
     assist: edAiBox(),
   };
-  const nSug = edSuggestions().length, names = { clip: ed.orig ? "Add footage" : "Clip", audio: "Audio", captions: "Captions", style: "Style", assist: "Assist" };
+  const nSug = edSuggestions().length, names = { clip: ed.orig ? "Add footage" : "Clip", audio: "Audio", captions: "Captions", style: "Style", effects: "Effects", assist: "Assist" };
   if (!tabs[ed.tab]) ed.tab = "clip";
   $("#edtabs").innerHTML = Object.keys(tabs).map(k => `<button role="tab" id="edtab-${k}" aria-selected="${k === ed.tab}" tabindex="${k === ed.tab ? 0 : -1}" onclick="edTab('${k}')" onkeydown="edTabKey(event)">${names[k]}${k === "assist" && nSug ? ` <span class="n" aria-label="${nSug} suggestions">${nSug}</span>` : ""}</button>`).join("");
   html = tabs[ed.tab];
@@ -2302,6 +2311,12 @@ async function edCancelRender() {
   if (!ed?.job) return;
   try { await api(`/v1/jobs/${ed.job}/cancel`, { method: "POST" }); } catch (e) { toast(e.message); }
 }
+async function edExportFolder() {
+  try {
+    const r = await api(`/v1/clips/${ed.st.id}/export-folder`, { method: "POST", body: {} });
+    if (r.folder) { ed.st.export_dir = r.folder; edExportPanel(true); }
+  } catch (e) { toast(e.message); }
+}
 function edExportPanel(open) {
   // Quality and destination sit next to Export; the panel closes on Esc or an outside click
   const p = $("#edexp"), b = $("#edexpbtn"); if (!p) return;
@@ -2309,7 +2324,7 @@ function edExportPanel(open) {
   if (!show) return;
   const s = ed.st, opts = [["1080p60", "1080p, up to 60 fps", "Best"], ["1080p30", "1080p, 30 fps", "Smaller file"], ["720p", "720p, 30 fps", "Fastest"]];
   p.innerHTML = `<h2>Export the Short</h2><div class="small muted">Full quality with effects, music and captions. The video and a .txt with its title, description and hashtags go to:</div>
-    <div class="edexpdir" title="${esc(s.export_dir || "")}"><span>${esc(s.export_dir || "your Shorts folder")}</span>${s.export_dir ? `<button class="small ghost" onclick="openFolder(ed.st.export_dir)">${ic("folder")} Open</button>` : ""}</div>
+    <div class="edexpdir" title="${esc(s.export_dir || "")}"><span>${esc(s.export_dir || "your Shorts folder")}</span><button class="small ghost" onclick="edExportFolder()">Change</button>${s.export_dir ? `<button class="small ghost" onclick="openFolder(ed.st.export_dir)">${ic("folder")} Open</button>` : ""}</div>
     <div class="edrow"><label for="edexpq">Quality</label><select id="edexpq" class="grow" onchange="ed.st.export_preset=this.value;ed.pending='Change export quality';edCommit()">
       ${opts.map(([k, l, n]) => `<option value="${k}" ${k === s.export_preset ? "selected" : ""}>${l} · ${n}</option>`).join("")}</select></div>
     ${ed.kind === "final" ? `<div class="edhint">Already exporting.</div>` : ed.busy ? `<div class="edhint">The preview update in progress stops so the export can start.</div>` : ""}

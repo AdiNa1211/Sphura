@@ -1251,6 +1251,15 @@ def build_router(dependencies: list[Any]) -> APIRouter:
         state["has_draft"] = engine.clips.draft_path(clip_id).is_file()
         return state
 
+    @r.post("/v1/clips/{clip_id}/export-folder", dependencies=dependencies)
+    def export_folder(clip_id: str, body: dict[str, Any], engine: Engine) -> dict[str, Any]:
+        """Pick (or take a typed) folder for this Short's exports."""
+        folder = str(body.get("folder") or "").strip() or _pick(
+            "askdirectory(initialdir=sys.argv[1], title='Choose where to export')",
+            engine.clips.editor_state(clip_id)["export_dir"],
+        )
+        return {"folder": engine.clips.set_export_dir(clip_id, folder) if folder else None}
+
     @r.post("/v1/clips/{clip_id}/editor/audio", dependencies=dependencies)
     def editor_audio(clip_id: str, body: EditorAudio, engine: Engine) -> dict[str, Any]:
         return engine.clips.editor_audio(clip_id, body.segments)

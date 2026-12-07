@@ -887,10 +887,12 @@ class ClipService:
             "fx": sorted((b for e in clip.effects if (b := fxspec.to_block(e))),
                          key=lambda b: (b["start_s"], b["type"])),
             "fx_spec": fxspec.spec(),
+            "captions_y": next((e.get("y") for e in clip.effects if e["type"] == "subs"), None),
             "seg_audio": [_part_audio(clip, i) for i in range(len(clip.segments))],
             "markers": list(clip.publish.get("markers") or []),
             "captions": [{"start": ln["start"], "end": ln["end"], "speaker": ln.get("speaker", ""),
-                          "text": ln["text"]} for ln in _subs(clip)],
+                          "text": ln["text"], "words": ln.get("words") or []}
+                         for ln in _subs(clip)],
             "narration": [{"i": i, "start": ln["start"], "end": ln["end"],
                            "text": str(ln.get("caption") or ln.get("text") or "")}
                           for i, ln in enumerate(_voice_lines(clip))
@@ -1384,6 +1386,20 @@ class ClipService:
         if not folder:  # made before export folders were remembered: use the usual one
             folder = str(shorts_folder(self._queries.project(clip.project_id).name) / clip.style)
         return str(folder)
+
+    def set_export_dir(self, clip_id: str, folder: str) -> str:
+        """Where this Short's exports go from now on."""
+        clip = self._clips.get(clip_id)
+        if clip is None:
+            raise NotFoundError("clip not found")
+        path = Path(folder).expanduser()
+        try:
+            path.mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            raise InvalidMediaError(f"can't use that folder: {e.strerror or e}") from e
+        clip.publish = {**clip.publish, "export_dir": str(path)}
+        self._clips.save(clip)
+        return str(path)
 
     def rerender(self, clip_id: str) -> Job:
         self.flush_plan(clip_id)
@@ -1891,6 +1907,19 @@ def _voice_lines(clip: Clip) -> list[dict[str, Any]]:
     return list(e["lines"]) if e else []
 
 
+def _even_words(ln: dict[str, Any]) -> list[list[Any]]:
+    """Word timing for a line whose text was edited: the words share the line's time by length."""
+    words = str(ln["text"]).split()
+    a, b = float(ln["start"]), float(ln["end"])
+    total = sum(len(w) + 1 for w in words)
+    out, t = [], a
+    for w in words:
+        t2 = t + (b - a) * (len(w) + 1) / total
+        out.append([w, round(t, 2), round(t2, 2)])
+        t = t2
+    return out
+
+
 def _set_captions(clip: Clip, captions: list[dict[str, Any]] | None,
                   narration: list[dict[str, Any]] | None, style: str | None) -> None:  # fmt: skip
     """Captions edited in the editor: dialogue lines replace the planned ones (and are kept
@@ -1906,7 +1935,14 @@ def _set_captions(clip: Clip, captions: list[dict[str, Any]] | None,
                  for c in captions[:300] if str(c.get("text") or "").strip()]  # fmt: skip
         lines = sorted((ln for ln in lines if float(ln["end"]) - float(ln["start"]) >= 0.2),
                        key=lambda ln: float(ln["start"]))  # fmt: skip
-        if lines != _subs(clip):
+        timed = {(ln["start"], ln["end"], ln["text"]): ln["words"] for ln in _subs(clip)
+                 if ln.get("words")}  # fmt: skip
+        for ln in lines:  # a line left as it was keeps its word timing (the shimmer)
+            ln["words"] = timed.get((ln["start"], ln["end"], ln["text"])) or _even_words(ln)
+
+        if [{k: v for k, v in ln.items() if k != "words"} for ln in lines] != [
+            {k: v for k, v in ln.items() if k != "words"} for ln in _subs(clip)
+        ]:
             old = next((e for e in clip.effects if e["type"] == "subs"), {})
             keep = {"y": old["y"]} if "y" in old else {}
             clip.effects = [e for e in clip.effects if e["type"] != "subs"]

@@ -13,6 +13,7 @@ CAPTION_PRESETS: dict[str, tuple[str, str, float, str, float, bool, bool, bool]]
     "classic": ("Classic", "Arial", 1.0, "FFFFFF", 1.0, False, True, True),
     "bold": ("Bold yellow", "Arial Black", 1.12, "00D7FF", 1.4, False, True, True),
     "boxed": ("Boxed", "Arial", 0.95, "FFFFFF", 0.0, True, True, False),
+    "plain": ("Plain, no names", "Arial", 1.0, "FFFFFF", 1.0, False, False, False),
     "minimal": ("Minimal", "Arial", 0.85, "FFFFFF", 0.8, False, False, True),
 }
 

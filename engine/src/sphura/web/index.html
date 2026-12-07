@@ -642,9 +642,11 @@
   .edov.ed-bar { -webkit-text-stroke: 0; font-family: Arial, sans-serif; font-weight: 700; }
   .edov.on { outline: 2px dashed var(--accent); outline-offset: 4px; }
   .edsz { position: absolute; right: -12px; bottom: -12px; width: 14px; height: 14px; background: var(--accent); border: 2px solid #fff; border-radius: 3px; cursor: nwse-resize; }
-  .edcap { position: absolute; left: 8%; right: 8%; transform: translateY(-50%); text-align: center; color: #fff; font-family: Arial, sans-serif; font-weight: 700; line-height: 1.2;
+  .edcap { position: absolute; left: 10%; right: 10%; transform: translateY(-50%); text-align: center; color: #fff; font-family: Arial, sans-serif; font-weight: 700; line-height: 1.2;
     text-shadow: 0 0 3px #000, 0 0 3px #000, 0 2px 4px #000; pointer-events: none; }
-  .edcap b { display: block; color: #d4af37; font-size: 70%; letter-spacing: .04em; text-transform: uppercase; }
+  @keyframes edshimmer { from { color: #ffe6a0; } to { color: #fff; } }
+  .edcap:not(.cs-bold) { animation: edshimmer .45s ease-out; }  /* matches the render's gold-to-white flash */
+  .edcap b { display: block; color: #d4af37; font-size: 66%; text-transform: uppercase; }
   .edcap.cs-bold { font-family: "Arial Black", Arial, sans-serif; color: #ffd700; text-shadow: 0 0 4px #000, 0 0 4px #000, 0 2px 5px #000; }
   .edcap.cs-boxed { text-shadow: none; background: rgba(0,0,0,.69); left: 12%; right: 12%; padding: .15em .4em; border-radius: 3px; }
   .edcap.cs-minimal { font-weight: 600; }

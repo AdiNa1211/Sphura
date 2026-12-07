@@ -2047,8 +2047,7 @@ function edInspector() {
       <div class="row" style="margin-top:8px"><button onclick="edAddCaption()">${ic("plus")} Caption at playhead</button><button onclick="edFixNames()">${ic("text")} Fix a name everywhere</button></div></div>`,
     style: `${edCanvasBox()}${edSplitBox()}${edCoverBox()}${s.style !== "meme" ? `<div class="sect"><h2>Layout</h2>
       <label class="small" style="display:block"><input type="checkbox" ${s.caption_bar ? "checked" : ""} onchange="ed.st.caption_bar=this.checked;ed.dirtyBar=true;ed.pending=this.checked?'Turn on caption bar':'Turn off caption bar';edInspector()"> White caption bar on top (meme-style)</label></div>` : ""}`,
-    effects: `${edFxGallery()}<div class="sect"><h2>Automatic effects</h2><div class="edhint" style="margin:0 0 6px">${esc(s.fx_label || "")}</div>
-      ${s.toggles.map(k => `<label class="small" style="display:block;margin:3px 0"><input type="checkbox" ${s.fx_off.includes(k) ? "" : "checked"} onchange="edFx('${k}',this.checked)"> ${FX_NAMES[k] || k}</label>`).join("")}</div>`,
+    effects: edFxGallery(),
     stickers: edStkTab(),
     assist: edAiBox(),
   };

@@ -29,6 +29,7 @@ BAR_ON = 0.02  # gold share of that strip that means a boss bar is showing
 BAR_MIN_S = 6.0  # a bar shorter than this is a flicker
 BAR_GAP_S = 1.5  # the bar may blink off this long mid-fight
 KILL_DRAIN = 0.6  # the bar's level at the end is under this share of its fullest
+PHASE_GAP_S = 30.0  # a bar back this soon after it went, with no death, is the boss's next phase
 DEATH_NEAR_S = (8.0, 15.0)  # a death this long before / after the bar goes means a loss
 PARRY_MIN = 0.009  # sparks + red burst share at the peak; an interrupted blow reads lower
 PARRY_ROWS = (0.1, 0.8)  # landscape: where in the frame the fight is
@@ -192,11 +193,22 @@ def detect_kills(t0: float, bar: Curve, deaths: list[Death], min_peak: float = 0
             j += 1
         runs.append((i, last + 1))
         i = j
-    out: list[Kill] = []
+    # A boss with phases: the bar goes (cutscene, transformation) and returns full. One fight,
+    # so the kill is the end of the last phase.
+    merged: list[tuple[int, int]] = []
     for a, b in runs:
+        if merged:
+            pa, pb = merged[-1]
+            lo, hi = t0 + pb / FPS, t0 + a / FPS
+            if hi - lo <= PHASE_GAP_S and not any(lo <= d.start_s <= hi for d in deaths):
+                merged[-1] = (pa, b)
+                continue
+        merged.append((a, b))
+    out: list[Kill] = []
+    for a, b in merged:
         if b >= n - 2 * int(FPS) or (b - a) / FPS < BAR_MIN_S:
             continue
-        tail = float(np.mean(bar[max(a, b - int(10 * FPS)) : b]))
+        tail = float(np.mean(bar[max(a, b - int(10 * FPS)) : b]))  # the last phase's end
         peak = float(np.max(bar[a:b]))
         if peak < min_peak or tail > KILL_DRAIN * peak:
             continue

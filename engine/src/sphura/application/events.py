@@ -34,7 +34,7 @@ from sphura.ports.repositories import MediaAssetRepository
 from sphura.ports.storage import StorageProvider
 
 log = logging.getLogger(__name__)
-EVENTS_VERSION = 4  # bump when the detector changes, so saved results are redone
+EVENTS_VERSION = 5  # bump when the detector changes, so saved results are redone
 PAD_S = 20.0  # look this far around a moment: a death can come after the window ends
 VERTICAL, LANDSCAPE = (180, 320), (320, 180)  # tall enough to see the thin boss bar
 

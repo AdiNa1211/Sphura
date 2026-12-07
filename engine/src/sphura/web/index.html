@@ -643,11 +643,11 @@
   .edov.on { outline: 2px dashed var(--accent); outline-offset: 4px; }
   .edsz { position: absolute; right: -12px; bottom: -12px; width: 14px; height: 14px; background: var(--accent); border: 2px solid #fff; border-radius: 3px; cursor: nwse-resize; }
   .fxgrp { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 10px 0 5px; }
-  .fxgrid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
-  .fxcard { display: flex; flex-direction: column; gap: 4px; align-items: stretch; text-align: left; padding: 6px; height: auto; font-weight: 400; }
-  .fxcard b { font-size: 12px; } .fxcard span { font-size: 11px; color: var(--muted); line-height: 1.3; }
+  .fxgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .fxcard { display: flex; flex-direction: column; gap: 3px; align-items: stretch; text-align: left; padding: 4px; height: auto; font-weight: 400; }
+  .fxcard b { font-size: 11px; } .fxcard span { font-size: 10px; color: var(--muted); line-height: 1.3; }
   .fxcard[aria-disabled="true"] { opacity: .5; }
-  .fxp { position: relative; height: 56px; border-radius: 6px; overflow: hidden; background: linear-gradient(135deg, #2b3550, #4a3b2a); }
+  .fxp { position: relative; height: 40px; border-radius: 6px; overflow: hidden; background: linear-gradient(135deg, #2b3550, #4a3b2a); }
   .fxp i { position: absolute; left: 38%; top: 28%; width: 24%; height: 44%; border-radius: 4px; background: #e8c468; }
   .fxp::before, .fxp::after { content: ""; position: absolute; pointer-events: none; }
   .fxp, .fxp i, .fxp::before, .fxp::after { animation: 1.6s ease-in-out infinite; }
@@ -784,7 +784,7 @@
   <aside>
     <div class="logo">SPHU<span>RA</span></div>
     <button class="primary" onclick="showNew()"><svg class="ic"><use href="#i-plus"/></svg> Import VOD</button>
-    <h3>Streams</h3>
+    <h3>Clips</h3>
     <div id="projects"><div class="muted small" style="padding:0 8px">Loading…</div></div>
     <h3>Tools</h3>
     <div class="nav" data-nav="review" tabindex="0" onclick="showReview()" title="Shorts waiting for your decision"><svg class="ic"><use href="#i-check"/></svg> Review Queue <span id="rvnav"></span></div>

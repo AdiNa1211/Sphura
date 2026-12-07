@@ -25,7 +25,7 @@ function edStkTab() {
   if (!edStk.items.length && !edStk.busy && !edStk.err && !edStk.started) { edStk.started = true; setTimeout(() => edStkLoad(), 0); }
   const srcs = [["emoji", "Emoji"], ["memes", "Memes"], ["mine", "My stickers"]];
   const cards = edStk.items.map((it, k) => `<button class="stkcard" onclick="edStkPick(${k})" title="${esc(it.name)}" aria-label="Add ${esc(it.name)}">
-      <img src="${esc(it.url)}" alt="" loading="lazy" draggable="false" onerror="this.parentNode.hidden=true"></button>`).join("");
+      <img src="${esc(it.url)}" alt="" loading="lazy" draggable="false" onerror="edStkFallback(${k}, this)"></button>`).join("");
   return `<div class="sect"><h2>Stickers</h2>
     <div class="edseg" role="group" aria-label="Sticker source" style="margin-bottom:8px">${srcs.map(([k, l]) => `<button class="${edStk.src === k ? "on" : ""}" aria-pressed="${edStk.src === k}" onclick="edStkSource('${k}')">${l}</button>`).join("")}</div>
     ${edStk.src === "mine" ? "" : `<input type="search" class="grow" style="width:100%" placeholder="${edStk.src === "emoji" ? "Search emoji: fire, skull, laughing…" : "Search meme templates…"}" aria-label="Search stickers" value="${esc(edStk.q)}" oninput="edStkSearch(this.value)">`}
@@ -35,6 +35,11 @@ function edStkTab() {
     ${edStk.busy ? `<div class="edhint"><span class="spin"></span> Loading…</div>` : edStk.items.length ? "" : edStk.err ? "" : `<div class="edhint">${edStk.src === "mine" ? "Stickers you add or use show up here." : "Nothing found."}</div>`}
     ${edStk.more && !edStk.busy ? `<div class="row" style="margin-top:8px"><button onclick="edStkPage()">Show more</button></div>` : ""}
     <div class="edhint">Click one to put it on the Short at the playhead, then drag it on the preview. Emoji: Google Noto (Apache 2.0). Meme templates: imgflip.</div></div>`;
+}
+// Tries the next image host for a card; hides it when none work.
+function edStkFallback(k, img) {
+  const it = edStk.items[k], next = it && it.alt && it.alt.shift();
+  if (next) { it.url = next; img.src = next; } else img.parentNode.hidden = true;
 }
 function edStkPage() { edStk.page++; edStkLoad(true); }
 

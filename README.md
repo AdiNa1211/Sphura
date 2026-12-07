@@ -24,6 +24,7 @@ Development history: [CHANGELOG.md](CHANGELOG.md) · Technical design: [docs/ARC
 | | |
 |---|---|
 | **Moment finding** | Audio, motion, scene-cut and speech signals over the whole video, local Whisper transcription, then an AI vision judge on the candidate moments. Long fights are detected so their finale is always kept. |
+| **Boss kill Shorts** | Boss kills are read from the boss health bar, including bosses with several phases (the kill is the end of the last phase). "Deaths, then the kill" Shorts show your losses and then the boss falling, with a tail long enough to see it go down. |
 | **Shorts worth making** | Moments ranked by how strong they are *and* how Shorts about the same characters perform on YouTube right now (median views, trending names), each planned as one continuous beat in 9:16 with clean, cinematic or edited cuts. |
 | **Stories in a video** | Related moments are chained into stories (setup, payoff) so a Short can follow a whole beat instead of one hit. |
 | **Shorts research** | Tracks public YouTube Shorts about your games and similar ones over time: views, a performance score, viral / trending / small-creator / consistent labels, and title and hashtag patterns. Observed data only; nothing is guessed. |
@@ -45,6 +46,9 @@ Development history: [CHANGELOG.md](CHANGELOG.md) · Technical design: [docs/ARC
 | **Framing and export** | Framing per part: Auto, Left, Centre, Right, or drag the 9:16 window on the recording frame. Export at 1080p up to 60 fps, 1080p 30 fps or 720p, with the time left shown. |
 | **Speed, sound and markers** | Slow-motion and speed ramps show as badges you can retime (0.25–2×), move or delete; per-part mute and volume; markers that stay with their moment of the recording. Your changes are kept when SPHURA re-plans the effects after a cut. |
 | **Safe, fast editing** | Named undo/redo (100 steps), autosave without rendering, a warning when the Short changed in another tab, fast half-size previews on a reserved worker (with a full-quality option), and relinking a recording that was moved. |
+| **Copy, paste and quick edits** | Split a part and copy, cut and paste it anywhere (Ctrl+C / X / V, Ctrl+A), trim to the playhead (Q / W), nudge parts with the arrow keys. |
+| **Effects gallery** | A CapCut-style Effects tab: cards with a live animated preview and a one-line description of each effect (zoom punch, push-in, flash, RGB split, glitch, pixel smear, motion trail, vignette, letterbox, colour grade, sound effect), grouped by Camera, Impact, Look and Sound. |
+| **Stickers and memes** | A Stickers tab with emoji (Google Noto), meme templates (imgflip) and your own images. Click to place at the playhead, drag, resize and rotate it on the preview, set when it shows and its opacity, with its own timeline track. Stickers are baked into the export. |
 | **Keyboard and menus** | J/K/L, frame steps, Home/End, zoom with Ctrl+scroll or a pinch, loop, right-click and Shift+F10 menus, a floating action bar, and `?` for every shortcut. |
 | **Music** | Original music for every Short from a local AI model (ACE-Step 1.5) or SPHURA's built-in composer, or tracks from your own folder chosen by the AI. Cuts and the key hit land on the beat. |
 | **AI Highlight Reel** | Drop in many clips or recordings; SPHURA ranks every moment on one scale, drops repeats and edits one highlight video (hook first, best moment last) for Shorts, Reels, TikTok, 16:9 or 1:1, with title, description, chapters, hashtags and a thumbnail. |
@@ -91,6 +95,14 @@ All screenshots are of the real app, working on God of War Ragnarök recordings.
 **Timeline editor:** a Part 12 Short with its captions drawn live on the preview, a caption selected in the inspector (text, speaker, timing, Fix a name everywhere), and the Video, Game audio, Music, Text and Captions tracks. The captions are Whisper's, as heard, before any fix.
 
 ![Timeline editor with the Captions track and a caption selected](docs/screenshots/editor.jpg)
+
+**Effects tab:** every effect with a live preview and what it does.
+
+<img src="docs/screenshots/editor-effects.jpg" alt="Effects tab with animated previews and descriptions" width="420">
+
+**Stickers tab:** emoji, meme templates and your own images, placed on the Short and on their own track.
+
+<img src="docs/screenshots/editor-stickers.jpg" alt="Stickers tab in the editor" width="420">
 
 **Editor suggestions:** a suggestion with its reason, what it used, Apply and Skip, and the title and description rewrite.
 

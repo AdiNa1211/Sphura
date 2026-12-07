@@ -2,6 +2,14 @@
 
 The full development history of SPHURA, phase by phase. This was the project README until the docs were reorganised; the new [README](README.md) covers setup and usage.
 
+## 2026-12-07
+
+- **Boss kill Shorts:** the kill finale runs 13 s before and 7 s after the boss bar goes, so the boss's fall is shown, and never runs into a death screen. Bosses with several phases are one fight: a bar that returns within 30 s with no death between is the next phase, and the kill is the end of the last one. Saved event results are redone (detector version 5).
+- **Combo Shorts:** the 30 s window no longer slides into a death screen.
+- **Editor:** copy, cut, paste and trim of split parts, select all, Q / W / arrow keys; a CapCut-style Effects gallery with animated previews and descriptions; a Stickers tab (emoji, memes, your own images) with a Stickers track, rendered into the export.
+- **Shorts tab:** sorted by time created; a delete button that also removes the rendered file.
+- **PBZ:** boss kills detected from the health-bar strip.
+
 ## 2026-12-02
 
 - **Editor captions (M3):** a Captions track for dialogue and narration captions: edit text, speaker and timing, add and delete; "Fix a name everywhere" with suggestions from the Voice Intelligence dictionary and a preview of every change; re-transcribe one part; caption looks (Classic, Bold yellow, Boxed, Minimal). Captions are drawn live in the preview. Fixed: captions disappeared after a re-cut.

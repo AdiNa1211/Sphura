@@ -22,7 +22,7 @@ PARRY_GAP_S, PARRY_BEFORE_S, PARRY_AFTER_S, PARRY_MAX_S = 8.0, 3.0, 2.5, 30.0
 COMEBACK_DEATHS = (2, 3)  # fewest and most deaths shown
 COMEBACK_BEFORE_S, COMEBACK_AFTER_S = 5.0, 1.5  # each death: the blow, then the fall
 COMEBACK_LOOKBACK_S = 1200.0  # deaths this far before the kill can belong to the same boss
-KILL_BEFORE_S, KILL_AFTER_S = 15.0, 2.0  # the finale and a beat after the boss falls
+KILL_BEFORE_S, KILL_AFTER_S = 13.0, 7.0  # the finale, then the boss's fall and the victory beat
 DEATH_BEFORE_S, DEATH_AFTER_S = 35.0, 6.0  # the lead-in from the boss's entrance, the fall
 BOSS_LOOKBACK_S = 120.0  # a boss seen this long before a death is the one that killed you
 COMBO_S, COMBO_AFTER_S, COMBO_MIN_RATE = 30.0, 3.0, 0.5  # window, past the payoff, hits per s
@@ -213,9 +213,21 @@ def fullfight_title(boss: str) -> str:
     return f"{boss} - Full Boss Fight"
 
 
-def kill_plans(moments: list[HighlightCandidate], kills: dict[str, list[Kill]]) -> list[Plan]:
-    """The last 15 seconds of each boss kill the boss bar showed (it drained, then went away
-    with no death). Named from the nearest judged moment."""
+def _finale(k: Kill, ds: list[Death]) -> TimeRange:
+    """The last seconds before the boss bar goes and the boss's fall after it; never into the
+    next death screen."""
+    end = k.end_s + KILL_AFTER_S
+    nxt = min((d.start_s for d in ds if d.start_s >= k.end_s), default=end)
+    return TimeRange(max(k.start_s, k.end_s - KILL_BEFORE_S), max(min(end, nxt), k.end_s + 1.0))
+
+
+def kill_plans(
+    moments: list[HighlightCandidate],
+    kills: dict[str, list[Kill]],
+    deaths: dict[str, list[Death]] | None = None,
+) -> list[Plan]:
+    """The last seconds of each boss kill the boss bar showed (it drained, then went away
+    with no death), through the boss's fall. Named from the nearest judged moment."""
     out: list[Plan] = []
     for asset_id, ks in kills.items():
         ms = [c for c in moments if c.asset_id == asset_id and c.judgement]
@@ -228,8 +240,8 @@ def kill_plans(moments: list[HighlightCandidate], kills: dict[str, list[Kill]]) 
             assert j is not None
             names = Counter(n for c in near if c.judgement for n in c.judgement.names)
             boss = names.most_common(1)[0][0] if names else ""
-            start = max(k.start_s, k.end_s - KILL_BEFORE_S)
-            end = k.end_s + KILL_AFTER_S
+            fin = _finale(k, (deaths or {}).get(asset_id, []))
+            start, end = fin.start_s, fin.end_s
             out.append(Plan(f"kill:{asset_id[:8]}:{int(k.end_s)}", "kill", [anchor.id], j.title,
                             f"{boss or 'The boss'} falls: the last {end - start:.0f}s.", ["A", "C"],
                             7.0 + 0.3 * j.intensity + (1.0 if boss else 0.0),
@@ -407,7 +419,7 @@ def comeback_plans(
             assert j is not None
             names = Counter(x for c in near if c.judgement for x in c.judgement.names)
             boss = names.most_common(1)[0][0] if names else ""
-            finale = TimeRange(max(k.start_s, k.end_s - KILL_BEFORE_S), k.end_s + KILL_AFTER_S)
+            finale = _finale(k, ds)
             segs = [
                 TimeRange(max(d.start_s - COMEBACK_BEFORE_S, 0.0), d.start_s + COMEBACK_AFTER_S)
                 for d in mine
@@ -433,7 +445,9 @@ def playbook_plans(
     back = _no_dupes(comeback_plans(moments, deaths or {}, kills or {}), limit)
     finales = [
         p
-        for p in kill_plans(moments, kills or {})  # the same finale is already in a comeback
+        for p in kill_plans(
+            moments, kills or {}, deaths
+        )  # the same finale is already in a comeback
         if not any(p.beat and q.beat and _overlap(p.beat, q.beat) > 0.3 for q in back)
     ]
     return [

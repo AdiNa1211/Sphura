@@ -21,9 +21,14 @@ log = logging.getLogger(__name__)
 
 EMOJI_DATA = "https://cdn.jsdelivr.net/npm/emojibase-data@15.3.2/en/compact.json"
 EMOJI_IMG = "https://cdn.jsdelivr.net/gh/googlefonts/noto-emoji@main/png/512/emoji_u{}.png"
+EMOJI_ALT = (
+    "https://raw.githubusercontent.com/googlefonts/noto-emoji/main/png/512/emoji_u{}.png",
+    "https://cdn.jsdelivr.net/npm/emoji-datasource-google@15.1.2/img/google/64/{}.png",
+)  # backups, tried in order if the first image host fails
 MEME_DATA = "https://api.imgflip.com/get_memes"
 HOSTS = {
     "cdn.jsdelivr.net",
+    "raw.githubusercontent.com",
     "i.imgflip.com",
     "api.imgflip.com",
 }  # the only places a sticker may be fetched from
@@ -152,6 +157,9 @@ class StickerService:
             rows = [
                 {"name": e.get("label") or e.get("annotation", ""), "url": EMOJI_IMG.format(
                     "_".join(h for h in str(e["hexcode"]).lower().split("-") if h != "fe0f")),
+                 "alt": [EMOJI_ALT[0].format(
+                     "_".join(h for h in str(e["hexcode"]).lower().split("-") if h != "fe0f")),
+                     EMOJI_ALT[1].format(str(e["hexcode"]).lower())],
                  "group": "emoji", "text": e.get("emoji", "")}
                 for e in self._cached("emoji", EMOJI_DATA)
                 if e.get("hexcode") and e.get("group") is not None

@@ -23,13 +23,16 @@ from sphura.pipeline.fx_context import apply_context, freeze
 from sphura.pipeline.timeline import SignalTimeline
 from sphura.pipeline.wav import WavFile
 
-STYLE_VERSION = 4  # bump to re-plan clips made with an older style
+STYLE_VERSION = 5  # bump to re-plan clips made with an older style (v5: accents scaled to the hit)
 
 COLD_OPEN_BEFORE_S, COLD_OPEN_AFTER_S = 0.7, 0.5
 COLD_OPEN_MIN_LEAD_S = 4.0  # if the climax is this early anyway, no teaser needed
 KEY_ZOOM, PUNCH_ZOOM = 1.16, 1.1
 PUNCH_S = 0.45
 MAX_PUNCHES, PUNCH_GAP_S, PUNCH_MIN_Z = 4, 2.0, 2.0
+ACCENT_EVERY_S = 5.0  # at most one secondary accent per this many seconds of footage
+SHAKE_MIN_Z = 3.5  # only a heavy impact shakes the camera; lighter ones just punch in
+HIT_SFX_MIN_Z = 3.0  # a hit sound only where the game's own impact is already strong
 PUSH_S, PUSH_ZOOM = 2.0, 0.07  # slow push-in that builds anticipation before the key hit
 # Speed ramp around the key hit: (seconds before/after the hit, factor)
 RAMP = ((-0.45, -0.25, 0.7), (-0.25, 0.55, 0.5), (0.55, 0.8, 0.7))  # never below 0.5x
@@ -148,18 +151,27 @@ def _plan_hype(
     sfx.append(_sfx("riser", k, -3))
     sfx.append(_sfx("boom", k, -2))
 
-    for t in impacts:
-        if len(accents) > MAX_PUNCHES:
+    # Secondary accents: few, and sized to how hard the game actually hits. A punch on
+    # every sound reads as a template; a creator saves the big moves for the big hits.
+    limit = min(MAX_PUNCHES, max(1, int(clip.duration_s / ACCENT_EVERY_S)))
+    for t, z in _impacts_scored(clip, tl, wav):
+        if len(accents) > limit:
             break
         tc = lead + _to_clip(clip, t)
         if all(abs(tc - x) >= PUNCH_GAP_S for x in accents):
-            fx.append(_punch(tc, PUNCH_ZOOM, shake=True))
-            fx.append({"type": "rgb", "t_s": _r(tc), "dur_s": 0.1})
-            sfx.append(_sfx("hit", tc, -8))
+            fx.append(_punch(tc, _accent_zoom(z), shake=z >= SHAKE_MIN_Z))
+            if z >= HIT_SFX_MIN_Z:
+                sfx.append(_sfx("hit", tc, -9))
             accents.append(tc)
 
     fx.extend(sfx)
     return fx
+
+
+def _accent_zoom(z: float) -> float:
+    """Secondary punch-in depth from the impact's strength: 1.05 for a light hit up to
+    PUNCH_ZOOM for a heavy one."""
+    return round(1.05 + (PUNCH_ZOOM - 1.05) * min(1.0, max(0.0, (z - PUNCH_MIN_Z) / 2.5)), 3)
 
 
 def pick_track(clip: Clip, tracks: list[MusicTrack]) -> MusicTrack | None:
@@ -217,13 +229,12 @@ def _plan_cinematic(
     fx.append({"type": "ghost", "start_s": _r(k + RAMP[0][0]), "end_s": _r(k + RAMP[-1][1])})
     fx.append(_sfx("boom", k, -3))
     accents = [k]
-    for t in impacts:
+    for t, z in _impacts_scored(clip, tl, wav):
         tc = _to_clip(clip, t)
         if len(accents) > 3:
             break
         if all(abs(tc - x) >= PUNCH_GAP_S for x in accents):
-            fx.append(_punch(tc, PUNCH_ZOOM, shake=True))
-            fx.append({"type": "rgb", "t_s": _r(tc), "dur_s": 0.1})
+            fx.append(_punch(tc, _accent_zoom(z), shake=z >= SHAKE_MIN_Z))
             accents.append(tc)
     acc = 0.0
     for seg in clip.segments[:-1]:
@@ -361,6 +372,13 @@ def _r(x: float) -> float:
 
 def _impacts(clip: Clip, tl: SignalTimeline | None, wav: WavFile | None) -> list[float]:
     """Strong, well-separated audio impacts inside the clip, strongest first."""
+    return [t for t, _ in _impacts_scored(clip, tl, wav)]
+
+
+def _impacts_scored(
+    clip: Clip, tl: SignalTimeline | None, wav: WavFile | None
+) -> list[tuple[float, float]]:
+    """(time, strength z) of strong, well-separated impacts, strongest first."""
     if tl is None or "z_flux" not in tl.features:
         return []
     flux = np.nan_to_num(tl.features["z_flux"])
@@ -373,10 +391,10 @@ def _impacts(clip: Clip, tl: SignalTimeline | None, wav: WavFile | None) -> list
                 t = _refine(i * tl.hop_s + tl.hop_s / 2, wav)
                 if seg.start_s + 0.3 <= t <= seg.end_s - 0.3:
                     found.append((float(flux[i]), t))
-    picked: list[float] = []
-    for _, t in sorted(found, reverse=True):
-        if all(abs(t - p) >= PUNCH_GAP_S for p in picked):
-            picked.append(t)
+    picked: list[tuple[float, float]] = []
+    for z, t in sorted(found, reverse=True):
+        if all(abs(t - p) >= PUNCH_GAP_S for p, _ in picked):
+            picked.append((t, z))
     return picked
 
 

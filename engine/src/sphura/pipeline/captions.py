@@ -9,7 +9,10 @@ from typing import Any
 
 # Caption looks for dialogue (sub) and narration (narr) lines, picked in the editor:
 # (label, font, size factor, text colour BGR, outline, box behind, speaker name, game-subs band)
+# "creator" (the default) shows dialogue a few words at a time, the spoken word lit in gold,
+# the way gaming Shorts caption speech; the others show the whole line.
 CAPTION_PRESETS: dict[str, tuple[str, str, float, str, float, bool, bool, bool]] = {
+    "creator": ("Creator, word by word", "Arial Black", 1.35, "FFFFFF", 1.45, False, False, True),
     "classic": ("Classic", "Arial", 1.0, "FFFFFF", 1.0, False, True, True),
     "bold": ("Bold yellow", "Arial Black", 1.12, "00D7FF", 1.4, False, True, True),
     "boxed": ("Boxed", "Arial", 0.95, "FFFFFF", 0.0, True, True, False),
@@ -19,7 +22,49 @@ CAPTION_PRESETS: dict[str, tuple[str, str, float, str, float, bool, bool, bool]]
 
 
 def caption_preset(name: str) -> str:
-    return name if name in CAPTION_PRESETS else "classic"  # "bold_pop" (older Shorts) = classic
+    """Never chosen ("bold_pop", the stored default) or unknown: the creator look."""
+    return name if name in CAPTION_PRESETS else "creator"
+
+
+CHUNK_WORDS, CHUNK_CHARS, CHUNK_PAUSE_S = 3, 16, 0.35
+
+
+def word_chunks(
+    words: list[tuple[str, float, float]],
+) -> list[list[tuple[str, float, float]]]:
+    """Spoken words grouped the way they are read on a phone: up to three words or about
+    sixteen letters, a new group after a sentence mark or a pause. The editor's preview
+    (editor.js edCapChunks) groups the same way."""
+    out: list[list[tuple[str, float, float]]] = []
+    cur: list[tuple[str, float, float]] = []
+    for w in words:
+        if cur:
+            chars = sum(len(x[0]) + 1 for x in cur) + len(w[0])
+            if (
+                len(cur) >= CHUNK_WORDS
+                or chars > CHUNK_CHARS
+                or cur[-1][0][-1:] in ".,!?;:"
+                or w[1] - cur[-1][2] > CHUNK_PAUSE_S
+            ):
+                out.append(cur)
+                cur = []
+        cur.append(w)
+    if cur:
+        out.append(cur)
+    return out
+
+
+def even_words(text: str, start: float, end: float) -> list[tuple[str, float, float]]:
+    """Words of a line without timings (game subtitles, edited text): the line's time shared
+    out by word length."""
+    ws = text.split()
+    total = sum(len(w) + 1 for w in ws) or 1
+    out, at = [], start
+    for w in ws:
+        b = at + (end - start) * (len(w) + 1) / total
+        out.append((w, at, b))
+        at = b
+    return out
 
 
 _WORD = re.compile(r"[A-Za-zÀ-ÿ][\w'À-ÿ-]*")

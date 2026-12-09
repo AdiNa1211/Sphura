@@ -22,16 +22,16 @@ window.addEventListener("beforeunload", e => {
 // ---------- History (undo/redo) and autosave ----------
 // Every change is detected by comparing the editable state after a pointer release, a field
 // change or a typing pause, so no edit can skip the history. Sites only name the step.
-const ED_KEYS = ["segments", "overlays", "fx_off", "caption_bar", "speed", "fx", "seg_audio", "markers", "captions", "narration", "caption_style", "export_preset", "mix", "quiet", "cover", "canvas", "split", "stickers"];
+const ED_KEYS = ["segments", "overlays", "fx_off", "caption_bar", "speed", "fx", "seg_audio", "markers", "captions", "narration", "caption_style", "export_preset", "mix", "quiet", "cover", "canvas", "split", "stickers", "screens"];
 // What a preview render shows (on-screen text, stickers and markers are drawn live, so they don't count)
 const ED_RENDER_KEYS = ["segments", "fx_off", "caption_bar", "speed", "fx", "seg_audio", "narration", "mix", "canvas", "split"];
 function edRenderKey() { const s = ed.st; return JSON.stringify(ED_RENDER_KEYS.map(k => s[k])); }
 function edSnap() {
   const s = ed.st;
   return JSON.stringify({ segments: s.segments, overlays: s.overlays, fx_off: s.fx_off, caption_bar: !!s.caption_bar,
-    speed: s.speed, fx: s.fx, seg_audio: s.seg_audio, markers: s.markers, captions: s.captions, narration: s.narration, caption_style: s.caption_style, export_preset: s.export_preset, mix: s.mix, quiet: s.quiet, cover: s.cover, canvas: s.canvas, split: s.split, stickers: s.stickers });
+    speed: s.speed, fx: s.fx, seg_audio: s.seg_audio, markers: s.markers, captions: s.captions, narration: s.narration, caption_style: s.caption_style, export_preset: s.export_preset, mix: s.mix, quiet: s.quiet, cover: s.cover, canvas: s.canvas, split: s.split, stickers: s.stickers, screens: s.screens });
 }
-function edDefaults(st) { st.stickers ??= []; st.split ??= { on: false, asset_id: "", start_s: 0, end_s: 0, ratio: 0.5 }; st.canvas ??= { on: false, layers: [] }; st.cover ??= { on: false, mode: "live", top: 0.66, blur: 30, dim: 35, brand: true, live: true, name: "NODZZONE", tag: "FOLLOW THE JOURNEY" }; st.quiet ??= []; st.mix ??= { game_db: 0, music_db: 0, voice_db: 0, music_shift_s: 0 }; st.export_preset ??= "1080p60"; st.captions ??= []; st.narration ??= []; st.caption_style ??= "classic"; st.speed ??= []; st.fx ??= []; st.fx_spec ??= {}; st.seg_audio ??= st.segments.map(() => ({ gain_db: 0, mute: false })); st.markers ??= []; st.teaser_s ??= st.teaser_out; return st; }
+function edDefaults(st) { st.stickers ??= []; st.screens ??= {}; st.split ??= { on: false, asset_id: "", start_s: 0, end_s: 0, ratio: 0.5 }; st.canvas ??= { on: false, layers: [] }; st.cover ??= { on: false, mode: "live", top: 0.66, blur: 30, dim: 35, brand: true, live: true, name: "NODZZONE", tag: "FOLLOW THE JOURNEY" }; st.quiet ??= []; st.mix ??= { game_db: 0, music_db: 0, voice_db: 0, music_shift_s: 0 }; st.export_preset ??= "1080p60"; st.captions ??= []; st.narration ??= []; st.caption_style ??= "classic"; st.speed ??= []; st.fx ??= []; st.fx_spec ??= {}; st.seg_audio ??= st.segments.map(() => ({ gain_db: 0, mute: false })); st.markers ??= []; st.teaser_s ??= st.teaser_out; return st; }
 function edKeys() { for (const o of [...ed.st.overlays, ...ed.st.speed, ...ed.st.fx, ...ed.st.markers, ...ed.st.captions]) if (o._k == null) o._k = ++ed.k; }
 function edFlags() {
   // What the preview shows vs what's edited: unrendered cuts play live from the recording
@@ -96,7 +96,7 @@ function edBody(v) {
   return { segments: v.segments, overlays: v.overlays, fx_off: v.fx_off, caption_bar: v.caption_bar,
     speed: v.speed, fx: v.fx, segment_audio: v.seg_audio, markers: v.markers,
     captions: v.captions.map(({ start, end, speaker, text }) => ({ start, end, speaker, text })),
-    narration: v.narration.map(({ i, text }) => ({ i, text })), caption_style: v.caption_style, export_preset: v.export_preset, mix: v.mix, quiet: v.quiet, cover: v.cover, canvas: v.canvas, split: v.split, stickers: v.stickers };
+    narration: v.narration.map(({ i, text }) => ({ i, text })), caption_style: v.caption_style, export_preset: v.export_preset, mix: v.mix, quiet: v.quiet, cover: v.cover, canvas: v.canvas, split: v.split, stickers: v.stickers, screens: v.screens };
 }
 async function edSave(leaving) {
   // Stores the edit list only (no render); the effects re-plan at the next preview or export
@@ -354,7 +354,7 @@ function edToolbar() {
     + `<span id="edtime"></span>`
     + `<button class="${ed.loop ? "on" : ""}" aria-pressed="${!!ed.loop}" onclick="edLoopToggle()" aria-label="Loop" title="${ed.loop ? "Stop looping" : "Loop the selection, or the whole Short"}">${ic("loop")}</button>`;
   if (!ed.orig) {
-    const items = edSelAll(), sel = ed.sel, canDel = items.some(x => x.kind === "txt" || x.kind === "stk" || x.kind === "spd" || x.kind === "mk" || x.kind === "fx") || (items.some(x => x.kind === "seg") && ed.st.segments.length > items.filter(x => x.kind === "seg").length);
+    const items = edSelAll(), sel = ed.sel, canDel = items.some(x => x.kind === "scr" || x.kind === "txt" || x.kind === "stk" || x.kind === "spd" || x.kind === "mk" || x.kind === "fx") || (items.some(x => x.kind === "seg") && ed.st.segments.length > items.filter(x => x.kind === "seg").length);
     const what = items.length > 1 ? ` ${items.length} items` : sel?.kind === "txt" ? " text" : sel?.kind === "seg" ? ` part ${sel.i + 1}` : sel?.kind === "spd" ? " speed change" : sel?.kind === "mk" ? " marker" : sel?.kind === "fx" ? " effect" : "";
     tools.innerHTML = `<span id="edsplitwrap">${edBtn(ic("scissors") + " Split<kbd>S</kbd>", edSplitOk(), "Move the playhead inside a part (not at its edge) to split it there", "edSplit()")}</span>`
       + edBtn(`${ic("trash")} Delete${what}<kbd>Del</kbd>`, canDel, sel?.kind === "seg" ? "A Short needs at least one part" : "Click a part, a text, an effect, a speed badge or a marker first", "edDelete()")
@@ -407,7 +407,7 @@ function edAutoQueue(now) {
   }, now ? 300 : edStale().every(x => x === "effects") ? 2000 : 2500);
 }
 function edFit() { return Math.max(0.02, (($("#edtl")?.clientWidth || 1000) - 40) / ed.st.source_duration); }
-function edFitShort() { return Math.max(2, (($("#edtl")?.clientWidth || 1000) - 40) / Math.max(1, edTotal())); }
+function edFitShort() { return Math.max(2, (($("#edtl")?.clientWidth || 1000) - 40) / Math.max(1, edSpan())); }
 function edZoomAt(p, clientX, anchorT) {
   // Zoom keeping the time under the pointer (or the view's centre) in place
   const box = $("#edtl"); if (!box) return;
@@ -454,8 +454,8 @@ function edHover(e) {
   const h = $("#edhov"), inner = $("#edtl .edinner"); if (!h || !inner || document.body.classList.contains("edscrub")) return;
   const x = e.clientX - inner.getBoundingClientRect().left;
   if (x < 0) { h.hidden = true; return; }
-  const t = x / (ed.orig ? ed.spps : ed.pps);
-  h.hidden = false; h.style.transform = `translateX(${x}px)`; h.textContent = edTC(t);
+  const t = x / (ed.orig ? ed.spps : ed.pps), o = ed.orig ? 0 : edScrOff() * ed.pps;
+  h.hidden = false; h.style.transform = `translateX(${x - o}px)`; h.textContent = edTC(t);
 }
 async function edSourceView() {
   const z = $("#edzoom"), box = $("#edtl"), segs = ed.st.segments;
@@ -474,7 +474,9 @@ async function edSourceView() {
 // ---------- Playback ----------
 function edPlay() {
   const v = $("#edvid"); edRev(false);
+  if (v.paused && edScrBefore(v)) return;
   if (v.paused) {
+    edScrArmEnd(v);
     ed.follow = true; v.playbackRate = 1;
     if (ed.loop && !ed.orig) { const t = edNow(); if (t < ed.loop[0] || t >= ed.loop[1] - 0.05) edGoto(ed.loop[0]); }
     if (ed.live) { const segs = ed.st.segments, n = segs.length - 1; if (v.currentTime >= segs[n][1] - 0.1 && ed.liveSeg >= n) edGoto(0); else if (ed.liveSeg == null) ed.liveSeg = Math.max(0, edLivePart(v.currentTime)); }
@@ -579,9 +581,9 @@ function edTick() {
   if (ed.live) { const a = ed.st.seg_audio[ed.liveSeg || 0]; v.volume = !a || a.mute ? (a ? 0 : 1) : Math.min(1, 10 ** (a.gain_db / 20)); }
   const t = edNow(), src = v.currentTime || 0;
   if (ed.loop && !ed.orig && !v.paused && t >= ed.loop[1] - 0.03) edGoto(ed.loop[0]);
-  edTimeText(ed.orig ? edSrcLabel(src) : edTC(t), ed.orig ? "" : `/ ${edTC(edTotal())}`);
+  edTimeText(ed.orig ? edSrcLabel(src) : edTC(t + edScrOff()), ed.orig ? "" : `/ ${edTC(edSpan())}`);
   const sp = $("#edsplitwrap button"); if (sp) sp.disabled = !edSplitOk();
-  const x = ed.orig ? src * ed.spps : t * ed.pps, ph = $("#edph"); if (ph) ph.style.transform = `translateX(${x}px)`;
+  const x = ed.orig ? src * ed.spps : (t + edScrOff()) * ed.pps, ph = $("#edph"); if (ph) ph.style.transform = `translateX(${x}px)`;
   const box = $("#edtl");
   if (box && (!v.paused || ed.rev) && ed.follow && (x < box.scrollLeft + 20 || x > box.scrollLeft + box.clientWidth - 40)) {
     ed.autoScroll = true; box.scrollLeft = x - box.clientWidth * 0.2; requestAnimationFrame(() => { if (ed) ed.autoScroll = false; });
@@ -615,21 +617,53 @@ function edFrameW() {
 // ---------- Text on the preview ----------
 function edStyleBox(o) {
   const s = ed.st, w = s.out_w, h = s.out_h, base = Math.min(w, h) * 0.085;
-  const size = ({ caps: base * 0.9, plain: base * 0.7, bar: w * 0.064 }[o.style] || base) * (o.size || 1);
+  let size = ({ caps: base * 0.9, plain: base * 0.7, bar: w * 0.064 }[o.style] || base) * (o.size || 1);
+  if (o.style === "hook" && Math.abs((o.size || 1) - 1) <= 0.01) size = edHookSize(o.text, base, w);
   const marginV = (h > w * 1.5 ? 0.2 : 0.1) * h;
   let y = o.y;
   if (y == null) y = o.style === "bar" ? (s.bar_h / 2) / h : o.style === "plain" ? 1 - (marginV + size / 2) / h : (marginV + size / 2) / h;
   if (o.style === "bar") y = (s.bar_h / 2) / h;
   return { size, y };
 }
-// Words light up as they are spoken, like the render's karaoke sweep (dim until their turn)
-function edCapWords(c, t) {
+// A hook shrinks to fit two lines, like the render (ass.hook_size): never below 70%
+function edHookSize(text, base, w) {
+  const c = (edHookSize.ctx ??= document.createElement("canvas").getContext("2d"));
+  const words = String(text || "").toUpperCase().split(/\s+/).filter(Boolean), room = w - 2 * Math.floor(w / 12);
+  const lines = fs => { c.font = `900 ${fs / 1.41}px "Arial Black", Arial, sans-serif`; let n = 1, used = 0; const sp = c.measureText(" ").width;
+    for (const x of words) { const ww = c.measureText(x).width; if (used && used + sp + ww > room) { n++; used = ww; } else used += (used ? sp : 0) + ww; } return n; };
+  let fs = base; while (fs > base * 0.7 && lines(fs) > 2) fs -= base * 0.04;
+  return Math.max(fs, base * 0.7);
+}
+function edLineWords(c) {
   let w = c.words || [];
   if (!w.length || w.map(x => x[0]).join(" ") !== c.text.trim()) { // edited text: words share the time by length
     const ws = c.text.trim().split(/\s+/).filter(Boolean), tot = ws.reduce((n, x) => n + x.length + 1, 0); let at = c.start;
     w = ws.map(x => { const a = at; at += (c.end - c.start) * (x.length + 1) / tot; return [x, a, at]; });
   }
-  return w.map(([x, a]) => `<span style="color:${t >= a ? "inherit" : "#b4b4b4"}">${esc(x)}</span>`).join(" ");
+  return w;
+}
+// Words light up as they are spoken, like the render's karaoke sweep (dim until their turn)
+function edCapWords(c, t) {
+  return edLineWords(c).map(([x, a]) => `<span style="color:${t >= a ? "inherit" : "#b4b4b4"}">${esc(x)}</span>`).join(" ");
+}
+// Creator captions: a few words at a time, the spoken one in gold (captions.word_chunks)
+function edCapChunks(w) {
+  const out = []; let cur = [];
+  for (const x of w) {
+    if (cur.length) {
+      const chars = cur.reduce((n, y) => n + y[0].length + 1, 0) + x[0].length, last = cur[cur.length - 1];
+      if (cur.length >= 3 || chars > 16 || /[.,!?;:]$/.test(last[0]) || x[1] - last[2] > 0.35) { out.push(cur); cur = []; }
+    }
+    cur.push(x);
+  }
+  if (cur.length) out.push(cur);
+  return out;
+}
+function edCapCreator(c, t) {
+  const ch = edCapChunks(edLineWords(c));
+  let k = 0; while (k + 1 < ch.length && t >= ch[k + 1][0][1]) k++;
+  const g = ch[k]; if (!g) return "";
+  return g.map(([x, a, b]) => `<span style="color:${g.length > 1 && t >= a && t < b ? "#ffd700" : "inherit"}">${esc(x)}</span>`).join(" ");
 }
 function edDrawText(t) {
   const box = $("#edtext"); if (!box) return;
@@ -647,11 +681,11 @@ function edDrawText(t) {
       style="top:${y * 100}%;font-size:${size * scale}px;color:${color};${upper ? "text-transform:uppercase;" : ""}">${esc(o.text)}${on ? `<i class="edsz" title="Drag to resize"></i>` : ""}</div>`;
   }).join("");
   const cs = ed.st.caption_style, land = ed.st.out_w > ed.st.out_h;
-  const base = Math.min(ed.st.out_w, ed.st.out_h) * 0.085 * scale * ({ bold: 1.12, boxed: 0.95, minimal: 0.85 }[cs] || 1);
+  const base = Math.min(ed.st.out_w, ed.st.out_h) * 0.085 * scale * ({ creator: 1.35, bold: 1.12, boxed: 0.95, minimal: 0.85 }[cs] || 1);
   const caps = (ed.st.captions.map((c, i) => t < c.start || t > c.end ? "" :
-    `<div class="edcap cs-${cs} ${edIsSel("cap", i) ? "on" : ""}" style="top:${land ? 86 : (ed.st.captions_y || 0.755) * 100}%;font-size:${base * 0.64 / 1.15}px">${c.speaker && cs !== "minimal" && cs !== "plain" ? `<b>${esc(c.speaker)}</b>` : ""}${edCapWords(c, t)}</div>`).join("")
+    `<div class="edcap cs-${cs} ${edIsSel("cap", i) ? "on" : ""}" style="top:${land ? 86 : (ed.st.captions_y || 0.755) * 100}%;font-size:${base * 0.64 / 1.15}px">${cs === "creator" ? edCapCreator(c, t) : `${c.speaker && cs !== "minimal" && cs !== "plain" ? `<b>${esc(c.speaker)}</b>` : ""}${edCapWords(c, t)}`}</div>`).join("")
     + ed.st.narration.map((n, k) => t < n.start || t > n.end ? "" :
-    `<div class="edcap cs-${cs} nar ${edIsSel("nar", k) ? "on" : ""}" style="top:${land ? 86 : 62}%;font-size:${base * 0.7 / 1.15}px">${esc(n.text)}</div>`).join(""));
+    `<div class="edcap cs-${cs} nar ${edIsSel("nar", k) ? "on" : ""}" style="top:${land ? 86 : 62}%;font-size:${base * 0.7 / 1.15 * (cs === "creator" ? 0.85 / 1.35 : 1)}px">${esc(n.text)}</div>`).join(""));
   const stk = edStkHtml(t);
   if (box._html === html + caps + stk) return;
   box._html = html + caps + stk;
@@ -731,9 +765,10 @@ function edCanvas(id) {
   const dpr = window.devicePixelRatio || 1, w = box.clientWidth, h = c.parentElement.clientHeight - 8;
   if (h <= 2) { c.width = 0; return null; }
   if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); c.style.width = w + "px"; c.style.height = h + "px"; }
-  c.style.transform = `translateX(${box.scrollLeft}px)`;
+  const sl = box.scrollLeft - edScrOff() * ed.pps; // the lane starts after the start screen
+  c.style.transform = `translateX(${sl}px)`;
   const g = c.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
-  return { g, w, h, sl: box.scrollLeft };
+  return { g, w, h, sl };
 }
 function edWaves() {
   if (!ed || ed.orig || !$("#edcv-audio")) return;
@@ -888,7 +923,7 @@ function edAddPick() {
 // ---------- The Short's timeline ----------
 function edTrackH(id, def) { return ed.th.closed[id] ? 12 : ed.th[id] || def; }
 function edSaveTracks() { localStorage.setItem("sphura_tracks", JSON.stringify(ed.th)); }
-const ED_TRACK_IC = { video: "video", fx: "spark", audio: "volume", music: "music", vo: "mic", text: "text", stk: "layers", caps: "edit", rec: "reel", moms: "spark" };
+const ED_TRACK_IC = { video: "video", fx: "spark", audio: "volume", music: "music", vo: "mic", text: "text", stk: "layers", scr: "reel", caps: "edit", rec: "reel", moms: "spark" };
 function edTrack(id, label, h, body, extra = "") {
   // Lane in the scroller; its name and collapse toggle go in the fixed header column (edHeads)
   const closed = !!ed.th.closed[id], locked = !!ed.th.locked?.[id];
@@ -938,7 +973,7 @@ function edDraw() {
   if (ed.orig) return edDrawSource();
   $("#edtl").classList.remove("edcutting");
   edLiveSync();
-  const s = ed.st, total = Math.max(edTotal(), 1), pps = ed.pps, W = Math.ceil(total * pps) + 40, so = edSegOut();
+  const s = ed.st, total = Math.max(edTotal(), 1), pps = ed.pps, span = Math.max(edSpan(), 1), W = Math.ceil(span * pps) + 40, so = edSegOut();
   ed.heads = [];
   const teaser = s.teaser_out > 0.05 ? `<div class="edblk teaser" style="transform:translateX(0);width:${edOut(edLead()) * pps}px" title="Cold open (the climax first)">Cold open</div>` : "";
   const segs = so.map(([a, b], i) => {
@@ -996,8 +1031,8 @@ function edDraw() {
     + (vl.length ? "" : `<span class="ednone">No voice-over: add one from the Shorts page</span>`);
   const stk = edStkBlocks(total, pps);
   const th = { stk: Math.max(ed.th.closed.stk ? 12 : 0, edTrackH("stk", 0), ed.th.closed.stk ? 0 : Math.max(1, stk.lanes) * 28 + 8), fx: Math.max(ed.th.closed.fx ? 12 : 0, edTrackH("fx", 0), ed.th.closed.fx ? 0 : Math.max(1, fxl.length) * lh + 8), video: edTrackH("video", 48), audio: edTrackH("audio", 34), music: edTrackH("music", 34), text: Math.max(ed.th.closed.text ? 12 : 0, edTrackH("text", 0), ed.th.closed.text ? 0 : Math.max(1, lanes.length) * 28 + 8) };
-  $("#edtl").innerHTML = `<div class="edinner" style="width:${W}px">
-    <div class="edruler"><div class="edticks" style="--tick:${(edRuler(total, pps), ed.tick)}px">${edRuler(total, pps)}</div>${loop}${edQuietHtml(pps)}${ed.aiPrev ? `<i class="edaiprev" style="transform:translateX(${ed.aiPrev[0] * pps}px);width:${Math.max(4, (ed.aiPrev[1] - ed.aiPrev[0]) * pps)}px" title="Suggested change"></i>` : ""}${mks}<span id="edhov" class="edhov" hidden></span></div>
+  $("#edtl").innerHTML = `<div class="edinner" style="width:${W}px;--so:${edScrOff() * pps}px">
+    <div class="edruler"><div class="edticks" style="--tick:${(edRuler(span, pps), ed.tick)}px">${edRuler(span, pps)}</div><div class="edrin">${loop}${edQuietHtml(pps)}${ed.aiPrev ? `<i class="edaiprev" style="transform:translateX(${ed.aiPrev[0] * pps}px);width:${Math.max(4, (ed.aiPrev[1] - ed.aiPrev[0]) * pps)}px" title="Suggested change"></i>` : ""}${mks}<span id="edhov" class="edhov" hidden></span></div></div>
     ${edTrack("video", "Video", th.video, teaser + segs + spd, ed.dirtyCuts && s.speed.length ? "speed badges come back when the preview updates" : "")}
     ${edTrack("fx", "Effects", th.fx, fxh, ed.dirtyCuts ? "effects come back when the preview updates" : "")}
     ${edTrack("audio", "Game audio", th.audio, tzA + aud + `<canvas id="edcv-audio" class="edcv"></canvas>`)}
@@ -1005,8 +1040,9 @@ function edDraw() {
     ${s.voice ? edTrack("vo", "Voice-over", ed.th.closed.vo ? 12 : 30, vo) : ""}
     ${edTrack("text", "Text", th.text, txt)}
     ${edTrack("stk", "Stickers", th.stk, stk.html)}
+    ${edTrack("scr", "Screens", ed.th.closed.scr ? 12 : 30, edScrBlocks(total, pps), "start screen sits before the Short, end screen after it")}
     ${edTrack("caps", "Captions", capH, caps)}
-    <div id="edph" class="edph" style="transform:translateX(${edNow() * pps}px)"><i class="edphh" title="Drag to move through the Short"></i></div>
+    <div id="edph" class="edph" style="transform:translateX(${(edNow() + edScrOff()) * pps}px)"><i class="edphh" title="Drag to move through the Short"></i></div>
     <i id="edguide" class="edguide" hidden></i><i id="edins" class="edins" hidden></i><div id="edbox" class="edbox" hidden></div>
     </div>`;
   ed.rulerPps = pps;
@@ -1019,9 +1055,9 @@ function edLayout() {
   ed.raf = 0;
   const tl = $("#edtl"); if (!tl || !ed) return;
   if (ed.orig) return edLayoutSource();
-  const s = ed.st, pps = ed.pps, so = edSegOut(), total = Math.max(edTotal(), 1);
-  const inner = tl.querySelector(".edinner"); if (inner) inner.style.width = Math.ceil(total * pps) + 40 + "px";
-  if (ed.rulerPps !== pps) { const r = tl.querySelector(".edticks"); if (r) { r.innerHTML = edRuler(total, pps); r.style.setProperty("--tick", ed.tick + "px"); } ed.rulerPps = pps; }
+  const s = ed.st, pps = ed.pps, so = edSegOut(), total = Math.max(edTotal(), 1), span = Math.max(edSpan(), 1);
+  const inner = tl.querySelector(".edinner"); if (inner) { inner.style.width = Math.ceil(span * pps) + 40 + "px"; inner.style.setProperty("--so", edScrOff() * pps + "px"); }
+  if (ed.rulerPps !== pps) { const r = tl.querySelector(".edticks"); if (r) { r.innerHTML = edRuler(span, pps); r.style.setProperty("--tick", ed.tick + "px"); } ed.rulerPps = pps; }
   tl.querySelectorAll("[data-seg]").forEach(el => {
     const i = +el.dataset.seg, r = so[i]; if (!r) return;
     const w = Math.max(6, (r[1] - r[0]) * pps); edPos(el, r[0] * pps, w);
@@ -1031,6 +1067,7 @@ function edLayout() {
   tl.querySelectorAll(".edblk.teaser, .edblk.aud.tz").forEach(el => el.style.width = edOut(edLead()) * pps + "px");
   tl.querySelectorAll("[data-txt]").forEach(el => { const o = s.overlays[+el.dataset.txt]; if (o) edPos(el, o.start_s * pps, Math.max(8, (Math.min(o.end_s, total) - o.start_s) * pps)); });
   tl.querySelectorAll("[data-stk]").forEach(el => { const o = s.stickers[+el.dataset.stk]; if (o) edPos(el, o.start_s * pps, Math.max(8, (Math.min(o.end_s, total) - o.start_s) * pps)); });
+  tl.querySelectorAll("[data-scr]").forEach(el => { const k = el.dataset.scr, o = s.screens?.[k]; if (o) edPos(el, edScrX(k, total, pps), Math.max(24, o.duration_s * pps)); });
   tl.querySelectorAll("[data-qz]").forEach(el => { const r = edQuietOut(s.quiet[+el.dataset.qz] || {}); if (r) edPos(el, r[0] * pps, (r[1] - r[0]) * pps); });
   tl.querySelectorAll("[data-vo]").forEach(el => { const l = s.voice?.lines[+el.dataset.vo]; if (l && l.start != null) edPos(el, l.start * pps, Math.max(8, (l.end - l.start) * pps)); });
   tl.querySelectorAll("[data-cap]").forEach(el => { const c = s.captions[+el.dataset.cap]; if (c) edPos(el, c.start * pps, Math.max(8, (Math.min(c.end, total) - c.start) * pps)); });
@@ -1040,7 +1077,7 @@ function edLayout() {
   tl.querySelectorAll("[data-mk]").forEach(el => { const m = s.markers[+el.dataset.mk], x = m && edSrcToOut(m.src_s); if (x != null) edPos(el, x * pps); });
   const mus = tl.querySelector(".edblk.mus"), m = ed.audio?.music; if (mus && m) edPos(mus, m.in_s * pps, Math.max(6, (total - m.in_s) * pps));
   const lp = tl.querySelector(".edloop"); if (lp && ed.loop) edPos(lp, ed.loop[0] * pps, (ed.loop[1] - ed.loop[0]) * pps);
-  const ph = $("#edph"); if (ph) ph.style.transform = `translateX(${edNow() * pps}px)`;
+  const ph = $("#edph"); if (ph) ph.style.transform = `translateX(${(edNow() + edScrOff()) * pps}px)`;
   edWaves(); edFab();
 }
 
@@ -1049,7 +1086,7 @@ function edSelValid(x) {
   if (!x) return false;
   const s = ed.st;
   return x.kind === "seg" ? !!s.segments[x.i] : x.kind === "txt" ? !!s.overlays[x.i] : x.kind === "stk" ? !!s.stickers?.[x.i] : x.kind === "spd" ? !!s.speed[x.i] && !ed.dirtyCuts : x.kind === "fx" ? !!s.fx[x.i] && !ed.dirtyCuts
-    : x.kind === "mk" ? !!s.markers[x.i] : x.kind === "qz" ? !!s.quiet[x.i] : x.kind === "vo" ? !!s.voice?.lines[x.i] : x.kind === "cap" ? !!s.captions[x.i] : x.kind === "nar" ? !!s.narration[x.i] : true;
+    : x.kind === "mk" ? !!s.markers[x.i] : x.kind === "qz" ? !!s.quiet[x.i] : x.kind === "vo" ? !!s.voice?.lines[x.i] : x.kind === "cap" ? !!s.captions[x.i] : x.kind === "nar" ? !!s.narration[x.i] : x.kind === "scr" ? !!s.screens?.[x.i] : true;
 }
 function edSelAll() { return [ed.sel, ...ed.multi].filter(x => x && edSelValid(x)); }
 function edIsSel(kind, i) { return edSelAll().some(x => x.kind === kind && x.i === i); }
@@ -1068,6 +1105,7 @@ function edMarkSel() {
   tl.querySelectorAll("[data-seg]").forEach(el => el.classList.toggle("on", edIsSel("seg", +el.dataset.seg)));
   tl.querySelectorAll("[data-txt]").forEach(el => el.classList.toggle("on", edIsSel("txt", +el.dataset.txt)));
   tl.querySelectorAll("[data-stk]").forEach(el => el.classList.toggle("on", edIsSel("stk", +el.dataset.stk)));
+  tl.querySelectorAll("[data-scr]").forEach(el => el.classList.toggle("on", edIsSel("scr", el.dataset.scr)));
   tl.querySelectorAll("[data-spd]").forEach(el => el.classList.toggle("on", edIsSel("spd", +el.dataset.spd)));
   tl.querySelectorAll("[data-fx]").forEach(el => el.classList.toggle("on", edIsSel("fx", +el.dataset.fx)));
   tl.querySelectorAll("[data-mk]").forEach(el => el.classList.toggle("on", edIsSel("mk", +el.dataset.mk)));
@@ -1102,6 +1140,7 @@ function edDown(ev) {
   const split = t.closest(".edsplit"); if (split) return edResizeTrack(ev, split.dataset.tr);
   const mk = t.closest("[data-mk]"); if (mk) return edDragMarker(ev, +mk.dataset.mk);
   const qz = t.closest("[data-qz]"); if (qz) { ev.preventDefault(); return edSelect("qz", +qz.dataset.qz); }
+  const sc = t.closest("[data-scr]"); if (sc) { ev.preventDefault(); return edScrFocus(sc.dataset.scr); }
   if (t.closest(".edruler") || t.closest(".edphh")) return edScrub(ev);
   if (ed.orig) {
     const sg = t.closest(".edblk.seg"); if (sg) return edDragSeg(ev, +sg.dataset.i);
@@ -1163,7 +1202,7 @@ function edSnapShift(points, e, skip) {
   for (const p of points) for (const x of targets) if (Math.abs(x - p) < d) { d = Math.abs(x - p); best = [x, x - p]; }
   edGuide(best && best[0]); return best ? best[1] : 0;
 }
-function edGuide(t) { const g = $("#edguide"); if (!g) return; g.hidden = t == null; if (t != null) g.style.transform = `translateX(${t * ed.pps}px)`; }
+function edGuide(t) { const g = $("#edguide"); if (!g) return; g.hidden = t == null; if (t != null) g.style.transform = `translateX(${(t + edScrOff()) * ed.pps}px)`; }
 function edSnapToggle() { ed.snap = !ed.snap; localStorage.setItem("sphura_snap", ed.snap ? "on" : "off"); const b = $("#edsnapbtn"); b.classList.toggle("on", ed.snap); b.setAttribute("aria-pressed", ed.snap); }
 function edSeekTo(clientX, e) {
   if (ed.orig) {
@@ -1172,11 +1211,11 @@ function edSeekTo(clientX, e) {
     return;
   }
   const r = $("#edtl .edinner").getBoundingClientRect(), total = edTotal();
-  let t = Math.min(total, Math.max(0, (clientX - r.left) / ed.pps));
+  let t = Math.min(total, Math.max(0, (clientX - r.left) / ed.pps - edScrOff()));
   if (e) t += edSnapShift([t], e, { ph: true });
   edGoto(t);
   // Move the playhead and text right away; the video frame follows when it has seeked
-  $("#edph").style.transform = `translateX(${t * ed.pps}px)`;
+  $("#edph").style.transform = `translateX(${(t + edScrOff()) * ed.pps}px)`;
   edTimeText(`${t.toFixed(1)} s / ${total.toFixed(1)} s`, "");
   const sp = $("#edsplitwrap button"); if (sp) sp.disabled = !edSplitOk();
   edDrawText(t); edFab();
@@ -1291,10 +1330,10 @@ function edReorder(ev, i) {
   edDrag(ev, (d, e) => {
     if (!moved && Math.abs(d * pps) < 5) return;
     moved = true; els.forEach(el => { el.classList.add("ghost"); el.style.transform = `translateX(${(so[i][0] + d) * pps}px)`; });
-    const at = (e.clientX - inner.getBoundingClientRect().left) / pps; // lands where the pointer is
+    const at = (e.clientX - inner.getBoundingClientRect().left) / pps - edScrOff(); // lands where the pointer is
     to = others.filter(([r]) => (r[0] + r[1]) / 2 < at).length;
     const x = to === 0 ? (others[0]?.[0][0] ?? 0) : others[to - 1][0][1];
-    line.hidden = false; line.style.transform = `translateX(${x * pps}px)`;
+    line.hidden = false; line.style.transform = `translateX(${(x + edScrOff()) * pps}px)`;
   }, () => {
     line.hidden = true; els.forEach(el => el.classList.remove("ghost"));
     if (!moved || to === i) { edLayout(); return; }
@@ -1800,7 +1839,7 @@ function edDragMarker(ev, k) {
 // ---------- Context menu, help ----------
 function edContext(ev) {
   ev.preventDefault(); if (!ed) return;
-  const t = ev.target, inner = $("#edtl .edinner"), at = (ev.clientX - inner.getBoundingClientRect().left) / (ed.orig ? ed.spps : ed.pps);
+  const t = ev.target, inner = $("#edtl .edinner"), at = (ev.clientX - inner.getBoundingClientRect().left) / (ed.orig ? ed.spps : ed.pps) - edScrOff();
   const pick = (kind, i) => { if (!edIsSel(kind, i)) edSelect(kind, i); };
   const fb = t.closest("[data-fx]"), mk = t.closest("[data-mk]"), sp = t.closest("[data-spd]"), sg = t.closest("[data-seg]"), tx = t.closest("[data-txt]") || t.closest("[data-stk]") || t.closest("[data-cap]") || t.closest("[data-nar]") || t.closest("[data-vo]");
   if (tx?.dataset.stk) pick("stk", +tx.dataset.stk); else if (tx?.dataset.vo) pick("vo", +tx.dataset.vo); else if (tx?.dataset.cap) pick("cap", +tx.dataset.cap); else if (tx?.dataset.nar) pick("nar", +tx.dataset.nar);
@@ -1911,7 +1950,7 @@ function edInspector() {
   const s = ed.st, el = $("#edinspector"); if (!el) return;
   // A new selection brings the Clip tab forward; other tabs hold whole-Short settings
   const key = JSON.stringify([ed.sel, ed.multi.length, !!ed.orig]);
-  if (key !== ed.selKey) { if (ed.sel || ed.multi.length || ed.orig) ed.tab = "clip"; ed.selKey = key; }
+  if (key !== ed.selKey) { if (ed.sel?.kind === "scr") ed.tab = "screens"; else if (ed.sel || ed.multi.length || ed.orig) ed.tab = "clip"; ed.selKey = key; }
   ed.tab ??= "clip";
   let html = "";
   const items = edSelAll();
@@ -2054,9 +2093,10 @@ function edInspector() {
       <label class="small" style="display:block"><input type="checkbox" ${s.caption_bar ? "checked" : ""} onchange="ed.st.caption_bar=this.checked;ed.dirtyBar=true;ed.pending=this.checked?'Turn on caption bar':'Turn off caption bar';edInspector()"> White caption bar on top (meme-style)</label></div>` : ""}`,
     effects: edFxGallery(),
     stickers: edStkTab(),
+    screens: edScrTab(),
     assist: edAiBox(),
   };
-  const nSug = edSuggestions().length, names = { clip: ed.orig ? "Add footage" : "Clip", audio: "Audio", captions: "Captions", style: "Style", effects: "Effects", stickers: "Stickers", assist: "Assist" };
+  const nSug = edSuggestions().length, names = { clip: ed.orig ? "Add footage" : "Clip", audio: "Audio", captions: "Captions", style: "Style", effects: "Effects", stickers: "Stickers", screens: "Screens", assist: "Assist" };
   if (!tabs[ed.tab]) ed.tab = "clip";
   $("#edtabs").innerHTML = Object.keys(tabs).map(k => `<button role="tab" id="edtab-${k}" aria-selected="${k === ed.tab}" tabindex="${k === ed.tab ? 0 : -1}" onclick="edTab('${k}')" onkeydown="edTabKey(event)">${names[k]}${k === "assist" && nSug ? ` <span class="n" aria-label="${nSug} suggestions">${nSug}</span>` : ""}</button>`).join("");
   html = tabs[ed.tab];
@@ -2313,6 +2353,7 @@ function edDuplicate() {
 }
 function edDelete() {
   const items = edSelAll(), s = ed.st; if (!items.length) return;
+  if (items.length === 1 && items[0].kind === "scr") return edScrClear(items[0].i);
   if (items.length === 1 && items[0].kind === "qz") { s.quiet.splice(items[0].i, 1); ed.sel = null; edDraw(); edInspector(); return edCommit("Allow narration again"); }
   if (items.length === 1 && items[0].kind === "vo") {
     const k = items[0].i, ls = edVoiceLines(); ls.splice(k, 1); ed.sel = null; return edVoiceApply(ls, "Delete voice line");
@@ -2591,8 +2632,22 @@ function edSplitBox() {
     <select style="width:100%;margin-top:6px" onchange="edSplitPick(this.value)"><option value="">${ed.vids ? "Pick a video…" : "Loading…"}</option>${opts}</select>
     ${v ? `<div class="row" style="margin-top:6px"><label class="small">From (s) <input type="number" min="0" max="${Math.floor(v.dur)}" step="1" value="${Math.round(c.start_s)}" style="width:80px" onchange="edSplitSet({start_s:+this.value,end_s:Math.min(+this.value+60,${Math.floor(v.dur)})},'Split start')"></label>
       <span class="small">${mm(c.start_s)} of ${mm(v.dur)}</span></div>
+    ${c.on ? edSplitCrop(c) : ""}
     <label class="small" style="display:block;margin-top:6px">Your footage's share <input type="range" min="30" max="70" value="${Math.round(c.ratio * 100)}" onchange="edSplitSet({ratio:this.value/100},'Split size')"> ${Math.round(c.ratio * 100)}%</label>` : ""}
     <div class="edhint">${c.on ? "The second video plays muted below your footage. The preview re-renders after you change it." : "Stack another recording under this one, like a second game to compare."}</div></div>`;
+}
+function edSplitCrop(c) {
+  // What shows of the second video: its own crop, else the automatic one (a stream's game rows)
+  const k = c.crop || (c.rows ? [0, c.rows[0], 1, c.rows[1]] : [0, 0, 1, 1]);
+  const sl = (i, lab, inv) => `<label class="small" style="display:block">${lab} <input type="range" min="0" max="70" value="${Math.round((inv ? 1 - k[i] : k[i]) * 100)}" oninput="edSplitCropSet(${i},this.value)" aria-label="Crop ${lab}"> <span>${Math.round((inv ? 1 - k[i] : k[i]) * 100)}%</span></label>`;
+  return `<div class="edhint" style="margin-top:8px"><b>Crop the second video</b> (hide a face camera or the edges)</div>${sl(1, "Top")}${sl(3, "Bottom", true)}${sl(0, "Left")}${sl(2, "Right", true)}
+    <div class="row" style="margin-top:4px"><button class="small ghost" onclick="edSplitSet({crop:null},'Reset crop')">Automatic crop</button></div>`;
+}
+function edSplitCropSet(i, v) {
+  const c = ed.st.split, k = [...(c.crop || (c.rows ? [0, c.rows[0], 1, c.rows[1]] : [0, 0, 1, 1]))];
+  k[i] = i < 2 ? +v / 100 : 1 - +v / 100;
+  clearTimeout(ed.cropT); ed.st.split = { ...c, crop: k }; ed.pending = "Crop the second video"; edFlags();
+  ed.cropT = setTimeout(() => { edCommit("Crop the second video"); edNote(); edInspector(); }, 250);
 }
 function edSplitSet(ch, name) {
   ed.st.split = { ...ed.st.split, ...ch }; ed.pending = name; edFlags(); edCommit(name); edNote(); edInspector();

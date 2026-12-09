@@ -57,7 +57,13 @@ def window_after(style: str) -> float:
     return _WINDOW.get(style, (0.0, 0.0))[1]
 
 
-CUT_VERSION = 4  # bump when cut rules change, so older cuts are re-made (v4: payoff kept in frame)
+CUT_VERSION = 5  # bump when cut rules change, so older cuts are re-made (v5: tight lead/tail)
+
+# Hype edits: the most setup a Short keeps before its key hit, and the reaction beat kept
+# after the judged payoff. Past these the viewer is watching a stream, not an edit.
+HYPE_LEAD_MAX_S = 9.0
+PAYOFF_REACTION_S = {"hype": 2.2, "meme": 3.0}
+SPEECH_RUNOVER_S = 3.0  # an end may move this far to let a spoken line finish
 
 # Seconds a style adds on top of the source footage (teaser, slow-mo, freeze-frame)
 _EXTRA_S = {"hype": 2.0, "cinematic": 1.0, "meme": 0.6}
@@ -134,4 +140,47 @@ def ensure_span(
         idx = next((i for i, s in enumerate(out) if s.end_s > payoff_s), len(out) - 1)
     s = out[idx]
     out[idx] = TimeRange(min(s.start_s, a), max(s.end_s, b))
+    return out
+
+
+def tighten(
+    segments: list[TimeRange],
+    style: str,
+    key: float,
+    hook_s: float | None,
+    payoff_s: float | None,
+    speech: list[tuple[float, float]] | None = None,
+    min_s: float = 0.0,
+) -> list[TimeRange]:
+    """Open close to the action and end on the reaction, not on whatever followed it.
+
+    Lead: a hype edit keeps at most HYPE_LEAD_MAX_S of setup before the key hit (or from
+    the judged hook instant, when that is earlier). Tail: after the judged payoff only the
+    reaction beat stays; a line still being spoken there is allowed to finish. Nothing is
+    trimmed when the result would fall under `min_s`."""
+    if not segments:
+        return segments
+    lo, hi = segments[0].start_s, segments[-1].end_s
+    start, end = lo, hi
+    if style == "hype":
+        start = key - HYPE_LEAD_MAX_S
+        if hook_s is not None and hook_s < key:
+            start = min(start, hook_s - 0.6)
+        start = max(lo, start)
+    tail = PAYOFF_REACTION_S.get(style)
+    if tail is not None and payoff_s is not None and lo < payoff_s < hi:
+        end = payoff_s + tail
+        for a, b in speech or []:  # don't cut a line off mid-word
+            if a < end < b and b - end <= SPEECH_RUNOVER_S:
+                end = b + 0.15
+        end = min(hi, max(end, key + 0.8))
+    if start <= lo + 1e-6 and end >= hi - 1e-6:
+        return segments
+    out = []
+    for s in segments:
+        a, b = max(s.start_s, start), min(s.end_s, end)
+        if b - a >= 0.8:
+            out.append(TimeRange(a, b))
+    if not out or sum(s.duration_s for s in out) < min_s:
+        return segments
     return out

@@ -21,6 +21,7 @@ from sphura.application.publish import PublishService
 from sphura.application.queries import QueryService
 from sphura.application.reels import ReelService
 from sphura.application.research import ResearchService
+from sphura.application.screens import ScreenService
 from sphura.application.shortcheck import ShortCheckService
 from sphura.application.stickers import StickerService
 from sphura.application.storage import StorageService, build_references
@@ -53,6 +54,7 @@ from sphura.infrastructure.media.ffmpeg.probe import FfprobeMediaProbe
 from sphura.infrastructure.media.ffmpeg.render import FFmpegRenderer
 from sphura.infrastructure.media.ffmpeg.stills import FFmpegFrameSampler, polish_wav, retime_wav
 from sphura.infrastructure.media.ffmpeg.stitch import stitch
+from sphura.infrastructure.media.ffmpeg.thumbs import ThumbMaker
 from sphura.infrastructure.media.ffmpeg.toolchain import FFmpegToolchain
 from sphura.infrastructure.media.sniff import MagicBytesSniffer
 from sphura.infrastructure.media.ytdlp import YouTubeImporter
@@ -116,6 +118,7 @@ class LocalEngine:
     reels: ReelService
     research: ResearchService
     stickers: StickerService
+    screens: ScreenService
     trending: TrendingService
     voiceover: VoiceoverService
     lore: LoreService
@@ -324,6 +327,7 @@ def build_local_engine(settings: Settings) -> LocalEngine:
         reels,
         probe,
         lambda uri, times, width: sampler.sample(uri, times, width),
+        ThumbMaker(toolchain),
     )
     workflow_repo = SqliteWorkflowRepository(db)
     review_repo = SqliteReviewRepository(db)
@@ -391,6 +395,13 @@ def build_local_engine(settings: Settings) -> LocalEngine:
         workflow=workflow,
         research=research,
         stickers=StickerService(settings.data_dir),
+        screens=ScreenService(
+            settings.data_dir,
+            toolchain,
+            llm,
+            lambda uri, times: sampler.sample(uri, times, 2560),
+            clips.screen_context,
+        ),
         lore=lore,
         lore_scripts=LoreScriptService(
             lore_repo,

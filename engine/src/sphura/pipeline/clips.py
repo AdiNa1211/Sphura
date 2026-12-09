@@ -17,9 +17,9 @@ from sphura.domain.transcript import Transcript
 from sphura.pipeline.ranking import RankedHighlight
 from sphura.pipeline.timeline import SignalTimeline
 
-DEAD_MIN_S = 2.0  # quieter/stiller than this long inside a clip becomes a jump cut
-EDGE_DEAD_MIN_S = 1.5  # dead lead-in/tail shorter than this is kept
-KEEP_MARGIN_S = 0.4  # keep a little of each dead stretch so cuts don't feel abrupt
+DEAD_MIN_S = 1.6  # quieter/stiller than this long inside a clip becomes a jump cut
+EDGE_DEAD_MIN_S = 1.0  # dead lead-in/tail shorter than this is kept
+KEEP_MARGIN_S = 0.3  # keep a little of each dead stretch so cuts don't feel abrupt
 MIN_PIECE_S = 1.0  # don't leave slivers of footage between two cuts
 HOOK_S = 3.0
 PAYOFF_LEAD_S = 4.0  # quiet setup protected when no hook instant was judged

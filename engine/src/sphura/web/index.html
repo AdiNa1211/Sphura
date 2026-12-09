@@ -526,7 +526,10 @@
   .edtl { overflow-x: auto; overflow-y: hidden; position: relative; }
   .edtl:focus-visible { outline: none; }
   .edtl:focus-visible .edruler { box-shadow: inset 0 -2px 0 var(--accent); }
-  .edinner { position: relative; padding-left: 0; }
+  .edinner { position: relative; padding-left: var(--so, 0px); box-sizing: border-box; }
+  .edinner::before { content: ""; position: absolute; left: 0; top: 24px; bottom: 0; width: var(--so, 0px); background: var(--panel2); pointer-events: none; }
+  .edruler, .edtrack[data-tr="scr"] { margin-left: calc(-1 * var(--so, 0px)); }
+  .edrin { position: absolute; inset: 0 0 0 var(--so, 0px); }
   .edruler { position: relative; height: 24px; border-bottom: 1px solid var(--line); cursor: pointer; background: var(--panel); }
   .edruler span { position: absolute; top: 3px; font: 11px/14px var(--mono); color: var(--muted); transform: translateX(7px); white-space: nowrap; }
   .edticks { position: absolute; inset: 0; pointer-events: none; background-image: linear-gradient(90deg, var(--line2) 1px, transparent 1px); background-size: var(--tick, 48px) 5px; background-repeat: repeat-x; background-position: 0 100%; }
@@ -668,13 +671,27 @@
   .edstk.on { outline: 2px dashed var(--accent); outline-offset: 3px; }
   .edstk .edsz { position: absolute; right: -9px; bottom: -9px; width: 14px; height: 14px; border-radius: 50%; background: var(--accent); border: 2px solid #000; cursor: nwse-resize; }
   .edblk.stk span { display: flex; align-items: center; gap: 4px; } .edblk.stk img { height: 18px; width: auto; border-radius: 3px; }
+  .scrgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 6px; margin: 8px 0; }
+  .scrcard { position: relative; padding: 0; aspect-ratio: 9 / 16; overflow: hidden; background: var(--sunk); border: 2px solid transparent; border-radius: var(--r-sm); }
+  .scrcard img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .scrcard.on { border-color: var(--accent); }
+  .scrcard b { position: absolute; left: 3px; bottom: 3px; padding: 1px 5px; font-size: 10px; color: #000; background: var(--accent); border-radius: 3px; }
+  .scredit { margin-top: 6px; }
+  .scrsws { display: flex; gap: 5px; align-items: center; flex-wrap: wrap; }
+  .scrsw { width: 22px; height: 22px; padding: 0; border-radius: 50%; border: 2px solid transparent; } .scrsw.on { border-color: #fff; }
+  .scrsws input[type=color] { width: 28px; height: 24px; padding: 0; border: 0; background: none; }
+  .edblk.scr { background-image: repeating-linear-gradient(135deg, #ffffff14 0 6px, transparent 6px 12px); height: 22px; top: 4px; padding: 0 8px; color: #fff; text-align: left; border: 1px solid #ffffff55; border-radius: var(--r-sm); }
+  .edblk.scr.on { outline: 2px solid #fff; outline-offset: 1px; }
+  .edblk.scr.start { background: #b4430f; } .edblk.scr.end { background: #a31230; }
+  .edscrov { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 30; background: #000; cursor: pointer; }
   .stkgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: 6px; }
   .stkcard { padding: 4px; height: 64px; display: grid; place-items: center; background: var(--sunk); } .stkcard img { max-width: 100%; max-height: 100%; object-fit: contain; }
   .stkprev { height: 90px; display: grid; place-items: center; background: var(--sunk); border-radius: 8px; margin-bottom: 8px; } .stkprev img { max-height: 80px; max-width: 90%; }
   .edcap { position: absolute; left: 10%; right: 10%; transform: translateY(-50%); text-align: center; color: #fff; font-family: Arial, sans-serif; font-weight: 700; line-height: 1.2;
     text-shadow: 0 0 3px #000, 0 0 3px #000, 0 2px 4px #000; pointer-events: none; }
   @keyframes edshimmer { from { color: #ffe6a0; } to { color: #fff; } }
-  .edcap:not(.cs-bold) { animation: edshimmer .45s ease-out; }  /* matches the render's gold-to-white flash */
+  .edcap:not(.cs-bold):not(.cs-creator) { animation: edshimmer .45s ease-out; }  /* matches the render's gold-to-white flash */
+  .edcap.cs-creator { font-family: "Arial Black", Arial, sans-serif; text-transform: uppercase; -webkit-text-stroke: .09em #000; paint-order: stroke fill; text-shadow: 0 3px 6px rgba(0,0,0,.55); }
   .edcap b { display: block; color: #d4af37; font-size: 66%; text-transform: uppercase; }
   .edcap.cs-bold { font-family: "Arial Black", Arial, sans-serif; color: #ffd700; text-shadow: 0 0 4px #000, 0 0 4px #000, 0 2px 5px #000; }
   .edcap.cs-boxed { text-shadow: none; background: rgba(0,0,0,.69); left: 12%; right: 12%; padding: .15em .4em; border-radius: 3px; }
@@ -807,6 +824,7 @@
 
 <script src="/editor.js"></script>
 <script src="/stickers.js"></script>
+<script src="/screens.js"></script>
 <script src="/storage.js"></script>
 <script src="/publish.js"></script>
 <script src="/lore_script.js"></script>
@@ -1725,7 +1743,12 @@ async function makeShorts() {
 
 async function renderShorts() {
   const body = $("#tabbody"); if (!body) return;
-  const s = await api(`/v1/projects/${state.project.id}/shorts`);
+  // Fetched together: the list, ratings and music (cached) were awaited one after another
+  const pid = state.project.id;
+  const ratingsP = api(`/v1/projects/${pid}/ratings`).catch(() => ({}));
+  const musicP = loadMusic().catch(() => null);
+  const s = await api(`/v1/projects/${pid}/shorts`);
+  if (state.project?.id !== pid || state.tab !== "shorts") return;  // left while loading
   const b = s.batch;
   const making = s.shorts.filter(c => c.music.work && c.music.work.busy).length;
   state._shortsBusy = !!(b && b.running) || s.rendering > 0 || making > 0;
@@ -1743,13 +1766,12 @@ async function renderShorts() {
   }
   const filter = ["old", "lore"].includes(state.styleFilter) && !s.shorts.some(c => shortIn(c, state.styleFilter)) ? "stories" : state.styleFilter;
   const visible = s.shorts.filter(c => shortIn(c, filter)).sort((a, b) => b.created - a.created);
-  const ratingsP = api(`/v1/projects/${state.project.id}/ratings`);
   const shown = new Set([...body.querySelectorAll(".short")].map(e => e.dataset.key));
   const keys = visible.map(c => c.id + ":" + c.modified);
   const sameFilter = body.dataset.filter === filter && body.dataset.total === String(s.shorts.length);
   if (state._editing || (sameFilter && keys.length === shown.size && keys.every(k => shown.has(k)))) { $("#shortsHead") && ($("#shortsHead").innerHTML = head); return; }
-  const ratings = await ratingsP;
-  await loadMusic().catch(() => null);
+  const [ratings] = await Promise.all([ratingsP, musicP]);
+  if (state.project?.id !== pid || state.tab !== "shorts") return;
   body.dataset.filter = filter; body.dataset.total = String(s.shorts.length);
   const bar = s.shorts.length ? filterBar(s.shorts) : "";
   let list;
@@ -1793,7 +1815,7 @@ async function chooseVersion(id) {
 function shortCard(c, rating) {
   const p = c.publish || {}, title = p.youtube_title || c.title;
   return `<div class="short ${c.chosen ? "chosen" : ""}" data-key="${c.id}:${c.modified}">
-    <video src="${c.video_url}?v=${Math.round(c.modified)}#t=0.6" controls preload="metadata" playsinline></video>
+    <video src="${c.video_url}?v=${Math.round(c.modified)}" poster="/v1/clips/${c.id}/poster.jpg?v=${Math.round(c.modified)}" controls preload="none" playsinline></video>
     <div class="body">
       <div class="row" style="gap:6px">${c.plan ? planBadge(c) : `<span class="badge b-${c.style}">${c.style}</span>`}${c.trend ? `<span class="badge b-viral" title="${esc(c.trend.label)} format${c.trend.evidence && c.trend.evidence.n ? `, ${c.trend.evidence.n} researched Shorts with a median of ${siNum(c.trend.evidence.median_views)} views` : ""}">${esc(c.trend.label)}</span>` : ""}
         <span class="grow"></span><span class="meta">${c.duration_s}s · ${c.aspect}</span></div>

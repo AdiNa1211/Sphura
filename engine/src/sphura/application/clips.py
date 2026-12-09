@@ -40,7 +40,7 @@ from sphura.domain.models import (
 from sphura.pipeline import fxspec, reframe
 from sphura.pipeline.candidates import FINALE
 from sphura.pipeline.captions import CAPTION_PRESETS, apply_known, caption_preset
-from sphura.pipeline.clips import build_clip, snap_to_sentences
+from sphura.pipeline.clips import build_clip, dead_air_ok, snap_to_sentences
 from sphura.pipeline.copywriter import COPY_VERSION, on_screen_text, render_txt, write_copy
 from sphura.pipeline.effects import (
     STYLE_VERSION,
@@ -54,6 +54,7 @@ from sphura.pipeline.effects import (
 )
 from sphura.pipeline.effects import _anchor as effects_anchor
 from sphura.pipeline.effects import _to_clip as effects_to_clip
+from sphura.pipeline.events import GAME_ROWS_VERTICAL
 from sphura.pipeline.fx_context import LABELS, TOGGLES, classify, filter_off, teaser_safe
 from sphura.pipeline.music_picker import library_key, pick_music
 from sphura.pipeline.music_prompt import write_music_prompt
@@ -81,6 +82,7 @@ from sphura.pipeline.styles import (
     fit_length,
     geometry,
     style_aspect,
+    tighten,
     trim_for_style,
     window_after,
 )
@@ -293,6 +295,12 @@ class ClipService:
                         ]
                         if inside:
                             clip.segments = inside
+                if dead_air_ok(j, style):  # story, cutscene and dialogue beats keep context
+                    hook_s = j.hook_s if j is not None else None
+                    clip.segments = tighten(
+                        clip.segments, style, key, hook_s, payoff, _speech(transcript),
+                        min_s=min(12.0, 0.75 * sum(s.duration_s for s in clip.segments)),
+                    )  # fmt: skip
                 max_s = media.duration_s if media else None
                 clip.segments = snap_to_sentences(clip.segments, transcript, max_s=max_s)
                 clip.segments = ensure_span(clip.segments, payoff, max_s=max_s)
@@ -933,6 +941,11 @@ class ClipService:
                 | {"url": f"/v1/stickers/{s.get('sticker_id')}/file"}
                 for s in clip.publish.get("stickers") or []
             ],
+            "screens": {
+                k: {kk: vv for kk, vv in v.items() if kk != "path"}
+                | {"video": f"/v1/screens/{v.get('id')}/video"}
+                for k, v in (clip.publish.get("screens") or {}).items()
+            },
             "quiet": list(clip.publish.get("quiet") or []),
             "replan_note": clip.publish.get("replan_note") or "",
             "voice": _voice_view(clip),
@@ -1058,6 +1071,7 @@ class ClipService:
         a = min(max(a, 0.0), max(total - 1.0, 0.0))
         b = min(max(b, a + 1.0), total)
         return {**_split_view({**c, "start_s": a, "end_s": b}), "on": b > a,
+                "rows": _game_rows(asset),
                 "name": asset.original_name, "path": asset.source_uri}  # fmt: skip
 
     def apply_edit(
@@ -1078,6 +1092,7 @@ class ClipService:
         canvas: dict[str, Any] | None = None,
         split: dict[str, Any] | None = None,
         stickers: list[dict[str, Any]] | None = None,
+        screens: dict[str, Any] | None = None,
     ) -> Clip:  # fmt: skip
         """Save a timeline edit. New cuts or effect switches re-plan the effects and
         re-sync the music; text placed by hand is kept from then on. plan=False (editor
@@ -1174,6 +1189,8 @@ class ClipService:
             clip.publish = {**clip.publish, "split": self._split(split)}
         if stickers is not None:
             clip.publish = {**clip.publish, "stickers": stickers}
+        if screens is not None:
+            clip.publish = {**clip.publish, "screens": screens}
         if captions is not None or narration is not None or caption_style is not None:
             _set_captions(clip, captions, narration, caption_style)
         self._keep_subs_y(clip)
@@ -1455,6 +1472,48 @@ class ClipService:
             raise NotFoundError("clip not found")
         return self.render([clip], Path(self._export_dir(clip)))[0]
 
+    def screen_context(self, clip_id: str) -> dict[str, Any]:
+        """What the start/end screen writer knows about a Short: its moment, names, game
+        and a frame of the footage to build the background from."""
+        clip = self._get(clip_id)
+        rows = self._optional(lambda pid: self._queries.highlights(pid, None), clip.project_id)
+        j = next((r.candidate.judgement for r in rows or []
+                  if r.candidate.id == clip.candidate_id), None)  # fmt: skip
+        asset = self._assets.get(clip.asset_id)
+        segs = clip.segments
+        split = clip.publish.get("split") or {}
+        other = self._assets.get(str(split.get("asset_id") or "")) if split.get("on") else None
+        key = segs[len(segs) // 2] if segs else None
+
+        def at(seg: Any, f: float) -> float:
+            return float(seg.start_s + seg.duration_s * f)
+
+        stills = [at(key, 0.4), at(segs[0], 0.2), at(segs[-1], 0.65), at(key, 0.8)] if key else []
+        end_stills = (
+            [max(0.0, segs[-1].end_s - 0.3), at(segs[-1], 0.5), at(segs[0], 0.5)] if key else []
+        )
+        return {
+            "title": clip.publish.get("youtube_title") or clip.title,
+            "game": clip.publish.get("game") or "",
+            "what": (j.what_happens if j else "") or clip.title,
+            "names": list(j.names) if j else [],
+            "compare": [_label(asset), str(split.get("name") or "") or _label(other)]
+            if other
+            else [],
+            "frames": (self._frames(clip, key.start_s + key.duration_s / 2) if key else [])
+            + (
+                self.frames_at(other.id, float(split.get("start_s") or 0.0) + 1.0)[1:2]
+                if other
+                else []
+            ),
+            "source_uri": asset.source_uri if asset else "",
+            "stills": stills,
+            "end_stills": end_stills,
+            "other_uri": other.source_uri if other else "",
+            "other_s": float(split.get("start_s") or 0.0) + 1.0,
+            "hook": (j.hook if j else "") or "",
+        }
+
     def _frames(self, clip: Clip, peak_s: float) -> list[ImageInput]:
         return self.frames_at(clip.asset_id, peak_s)
 
@@ -1615,6 +1674,11 @@ class RenderHandler:
             latest.layout = clip.layout
             self._clips.save(latest)
 
+        sp = clip.publish.get("split")
+        s2 = self._assets.get(str(sp.get("asset_id") or "")) if isinstance(sp, dict) else None
+        if isinstance(sp, dict) and sp.get("on") and "rows" not in sp and s2 and s2.media_info:
+            # Shorts made before this: hide the second video's face camera too
+            clip.publish = {**clip.publish, "split": {**sp, "rows": _game_rows(s2)}}
         if ctx.job.payload.get("draft"):
             preview = copy.copy(clip)
             preview.overlays = []  # the editor shows text and captions live on top
@@ -1884,6 +1948,13 @@ def _dialogue(transcript: Any, clip: Clip) -> list[str]:
     ]
 
 
+def _speech(transcript: Any) -> list[tuple[float, float]]:
+    """Source-time spans of every spoken line."""
+    if transcript is None:
+        return []
+    return [(s.start_s, s.end_s) for s in transcript.segments if s.text.strip()]
+
+
 def _seed(clip_id: str) -> int:
     """Stable per clip, so re-renders keep the same melody."""
     return int(clip_id[:8], 16) if all(c in "0123456789abcdef" for c in clip_id[:8]) else 7
@@ -1905,6 +1976,7 @@ def final_key(clip: Clip) -> str:
             "canvas",
             "split",
             "stickers",
+            "screens",
         )
     }
     return hashlib.sha1(json.dumps([d, pub], sort_keys=True, default=str).encode()).hexdigest()[:16]
@@ -2053,12 +2125,38 @@ def _set_captions(clip: Clip, captions: list[dict[str, Any]] | None,
 SPLIT_RATIO = (0.3, 0.7)  # the main footage's share of the height
 
 
+def _game_rows(asset: Any) -> list[float] | None:
+    """A tall stream has its face camera below the game: only the game's rows are shown."""
+    v = asset.media_info.primary_video
+    return list(GAME_ROWS_VERTICAL) if v.display_height > v.display_width else None
+
+
+def _split_crop(v: Any) -> list[float] | None:
+    """The part of the second video to show, [left, top, right, bottom] as shares 0-1 (the
+    user's own crop); None means the automatic one. At least a fifth of each side stays."""
+    try:
+        x0, y0, x1, y1 = (float(n) for n in v)
+    except (TypeError, ValueError):
+        return None
+    x0, y0 = min(max(x0, 0.0), 0.8), min(max(y0, 0.0), 0.8)
+    x1, y1 = max(min(x1, 1.0), x0 + 0.2), max(min(y1, 1.0), y0 + 0.2)
+    return [round(x0, 4), round(y0, 4), round(min(x1, 1.0), 4), round(min(y1, 1.0), 4)]
+
+
+def _label(asset: Any) -> str:
+    """A video's name without folder or extension (it usually carries the game's name)."""
+    name = str(getattr(asset, "original_name", "") or "")
+    return re.sub(r"[_\-]+", " ", Path(name).stem).strip()
+
+
 def _split_view(c: Any) -> dict[str, Any]:
     c = c if isinstance(c, dict) else {}
     return {"on": bool(c.get("on")), "asset_id": str(c.get("asset_id") or ""),
             "name": str(c.get("name") or ""), "start_s": float(c.get("start_s") or 0.0),
             "end_s": float(c.get("end_s") or 0.0),
             "ratio": min(max(float(c.get("ratio") or 0.5), SPLIT_RATIO[0]), SPLIT_RATIO[1]),
+            "rows": c.get("rows") if isinstance(c.get("rows"), list) else None,
+            "crop": _split_crop(c.get("crop")),
             }  # fmt: skip
 
 

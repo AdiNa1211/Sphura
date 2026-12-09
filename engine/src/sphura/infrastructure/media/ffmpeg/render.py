@@ -34,16 +34,25 @@ MAX_HEIGHT = 1080
 MAX_SOURCE_HEIGHT = 2160
 TARGET_LUFS = -14  # what TikTok/Shorts/Reels normalise towards
 
+# Exports go to YouTube, which re-encodes everything: upload well above its own bitrate so
+# fast motion, grain and text edges survive the second encode (AQ spends bits on detail)
 _ENCODER_ARGS: dict[str, list[str]] = {
-    "h264_nvenc": ["-preset", "p5", "-tune", "hq", "-rc", "vbr", "-cq", "21", "-b:v", "0",
-                   "-maxrate", "20M", "-bufsize", "40M"],
-    "h264_qsv": ["-preset", "medium", "-global_quality", "21"],
-    "h264_amf": ["-quality", "balanced", "-rc", "cqp", "-qp_i", "20", "-qp_p", "22"],
-    "h264_videotoolbox": ["-b:v", "12M", "-maxrate", "16M"],
-    "h264_mf": ["-b:v", "12M"],
-    "libx264": ["-preset", "veryfast", "-crf", "20"],
-    "libopenh264": ["-b:v", "12M"],
+    "h264_nvenc": ["-preset", "p6", "-tune", "hq", "-rc", "vbr", "-cq", "19", "-b:v", "0",
+                   "-maxrate", "30M", "-bufsize", "60M", "-spatial-aq", "1",
+                   "-rc-lookahead", "20", "-profile:v", "high"],
+    "h264_qsv": ["-preset", "medium", "-global_quality", "19", "-profile:v", "high"],
+    "h264_amf": ["-quality", "quality", "-rc", "cqp", "-qp_i", "18", "-qp_p", "20"],
+    "h264_videotoolbox": ["-b:v", "16M", "-maxrate", "24M"],
+    "h264_mf": ["-b:v", "16M"],
+    "libx264": ["-preset", "medium", "-crf", "18", "-profile:v", "high"],
+    "libopenh264": ["-b:v", "16M"],
 }  # fmt: skip
+END_FADE_S = 0.25  # the sound eases out on the last frame instead of clicking off
+# Tagged so players and YouTube don't guess the colour space (an untagged file can shift)
+# (hardware encoders drop the primaries and transfer, so they are also set in the bitstream)
+_BT709 = ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+          "-color_range", "tv", "-bsf:v", "h264_metadata=colour_primaries=1:"
+          "transfer_characteristics=1:matrix_coefficients=1:video_full_range_flag=0"]  # fmt: skip
 
 # Editor previews: same filter graph at half size, 30 fps, fastest encoder settings
 DRAFT_SCALE = 0.5
@@ -107,6 +116,38 @@ def stickers_of(clip: Clip) -> list[dict[str, Any]]:
     ]  # fmt: skip
 
 
+def screens_of(clip: Clip) -> dict[str, dict[str, Any]]:
+    """The start and end screens chosen for the Short whose videos are still there."""
+    got = clip.publish.get("screens") or {}
+    return {
+        k: v for k in ("start", "end")
+        if isinstance(v := got.get(k), dict) and Path(str(v.get("path") or "")).is_file()
+    }  # fmt: skip
+
+
+def _screens_join(
+    screens: dict[str, dict[str, Any]], first: int, w: int, h: int, fps: float
+) -> list[str]:
+    """Joins the start/end screen videos to [vmain][amain]: -> [vout][aout]."""
+    parts, order = [], []
+    k = first
+    for slot in ("start", "main", "end"):
+        if slot == "main":
+            order.append("[vmain][amain]")
+            continue
+        if slot not in screens:
+            continue
+        parts += [
+            f"[{k}:v:0]scale={w}:{h}:flags=lanczos,setsar=1,fps={fps:g},format=yuv420p[sv{k}]",
+            f"[{k}:a:0]aresample=48000,aformat=channel_layouts=stereo[sa{k}]",
+        ]
+        order.append(f"[sv{k}][sa{k}]")
+        k += 1
+    parts.append("[amain]aformat=channel_layouts=stereo[amain2]")
+    joined = "".join(o.replace("[amain]", "[amain2]") for o in order)
+    return [*parts, f"{joined}concat=n={len(order)}:v=1:a=1[vout][aout]"]
+
+
 def _sticker_chain(stickers: list[dict[str, Any]], first: int, src: str, out_w: int,
                    out_h: int, bar_h: int) -> tuple[list[str], str]:  # fmt: skip
     """Each sticker scaled, turned and faded, laid over `src` while it is on; returns the
@@ -137,9 +178,18 @@ def _split_chain(c: dict[str, Any], src: int, out_w: int, out_h: int) -> list[st
     cover-fitted underneath, held on its last frame if it runs out first."""
     top = max(2, round(out_h * float(c.get("ratio", 0.5))) // 2 * 2)
     bot = out_h - top
+    # The user's crop, else the game's rows of a tall stream (its face camera stays out)
+    crop, rows = c.get("crop"), c.get("rows")
+    if crop:
+        x0, y0, x1, y1 = (float(n) for n in crop)
+        pre = f"crop=iw*{x1 - x0:.4f}:ih*{y1 - y0:.4f}:iw*{x0:.4f}:ih*{y0:.4f},"
+    elif rows:
+        pre = f"crop=iw:ih*{float(rows[1]) - float(rows[0]):.4f}:0:ih*{float(rows[0]):.4f},"
+    else:
+        pre = ""
     return [
         f"[vsm]crop={out_w}:{top}:0:(ih-{top})/2,setsar=1,format=yuv420p[vst]",
-        f"[{src}:v:0]setpts=PTS-STARTPTS,scale={out_w}:{bot}:force_original_aspect_ratio=increase:"
+        f"[{src}:v:0]setpts=PTS-STARTPTS,{pre}scale={out_w}:{bot}:force_original_aspect_ratio=increase:"
         f"flags=lanczos,crop={out_w}:{bot},setsar=1,format=yuv420p,"
         "tpad=stop_mode=clone:stop_duration=600[vsb]",
         "[vst][vsb]vstack=inputs=2:shortest=1,setsar=1,format=yuv420p[vf]",
@@ -339,6 +389,10 @@ class FFmpegRenderer:
         for st in stk:
             cmd += ["-loop", "1", "-t", f"{clip.output_duration_s + 1:.3f}", "-i", st["path"]]
         landscape = clip.aspect == AspectRatio.LANDSCAPE
+        scr = {} if draft or landscape else screens_of(clip)  # the editor plays them itself
+        scr_in = nxt + (1 if sp else 0) + len(stk)
+        for slot in scr:
+            cmd += ["-i", str(scr[slot]["path"])]
         # Vertical/square crop a slice of the frame, so keep source detail until the crop
         height = min(MAX_HEIGHT if landscape else MAX_SOURCE_HEIGHT, v.display_height) // 2 * 2
         cap = _export(clip, draft)[1]
@@ -383,11 +437,15 @@ class FFmpegRenderer:
             clip, g.out_w, g.video_h, text_file, g.bar_h, post_fps, stk, nxt + (1 if sp else 0)
         )
         parts += _audio_mix(clip, sfx_in, music_in, music, voice_in, draft)
+        if scr:
+            parts = [p.replace("[vout]", "[vmain]").replace("[aout]", "[amain]") for p in parts]
+            parts += _screens_join(scr, scr_in, g.out_w, g.out_h, min(v.fps, cap))
         cmd += [
             "-filter_complex", ";".join(parts),
             "-map", "[vout]", "-map", "[aout]",
             "-c:v", encoder, *(_DRAFT_ARGS if draft else _ENCODER_ARGS).get(encoder, []),
-            "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+            *([] if v.hdr else _BT709),
+            "-c:a", "aac", "-b:a", "192k" if draft else "256k", "-ar", "48000",
             "-movflags", "+faststart",
             "-f", "mp4", str(out),
         ]  # fmt: skip
@@ -571,7 +629,7 @@ def _effects_chain(
         if e["type"] == "grade":
             chain += (
                 f",eq=contrast={e['contrast']}:saturation={e['saturation']}:gamma={e['gamma']}"
-                ",unsharp=5:5:0.35"
+                ",unsharp=5:5:0.25"
             )
             if e.get("tint") == "cool":
                 chain += ",colorbalance=rs=-0.05:bs=0.07:rm=-0.03:bm=0.05"
@@ -730,7 +788,12 @@ def _audio_mix(
     if sfx_in is not None:
         parts.append(f"[{sfx_in}:a]aresample=48000,aformat=channel_layouts=stereo[fx]")
         mix.append("[fx]")
-    tail = (
+    end = clip.output_duration_s
+    fade = (
+        f"afade=t=out:st={end - END_FADE_S:.3f}:d={END_FADE_S},"
+        if end > END_FADE_S * 4 else ""
+    )  # fmt: skip
+    tail = fade + (
         "alimiter=limit=0.84:level=disabled,aresample=48000[aout]"
         if draft
         else f"loudnorm=I={TARGET_LUFS}:TP=-1.5:LRA=11,aresample=48000[aout]"

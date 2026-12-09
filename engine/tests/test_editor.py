@@ -71,7 +71,7 @@ def test_draft_is_half_size_30fps_fast_preset(prefix: str) -> None:
     graph = draft[draft.index("-filter_complex") + 1]
     assert "540:960" in graph and "1080:1920" not in graph
     assert draft[draft.index("-preset") + 1] == "p1"
-    assert final[final.index("-preset") + 1] == "p5"
+    assert final[final.index("-preset") + 1] == "p6"
     if info.primary_video.fps > 30.5:  # GoW is 60 fps; PBZ is already 30
         assert "fps=30" in graph
     x264 = command(c, info, "libx264", draft=True)

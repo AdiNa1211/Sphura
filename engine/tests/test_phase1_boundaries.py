@@ -320,4 +320,4 @@ def test_style_cut_path_always_contains_the_payoff() -> None:
 
 
 def test_cut_version_bumped_so_older_cuts_are_recut() -> None:
-    assert CUT_VERSION == 4
+    assert CUT_VERSION == 5

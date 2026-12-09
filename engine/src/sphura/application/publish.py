@@ -36,6 +36,11 @@ LONG_UPLOAD_S = 15 * 60  # channels without phone verification stop at 15 minute
 RETRY_WAITS = (2, 5, 10, 20, 40, 60, 60, 60)
 PRIVACY = ("public", "unlisted", "private")
 THUMB_MAX = 50 * 1024**2
+THUMB_VERSION = "2"  # bump when the covers are made differently
+THUMB_LABELS = {
+    "title0": "Best moment with title", "frame0": "Best moment", "title1": "Moment 2 with title",
+    "frame1": "Moment 2", "frame2": "Moment 3",
+}  # fmt: skip
 
 
 def pacific_day(now: datetime | None = None) -> str:
@@ -68,6 +73,10 @@ def clean_tags(raw: list[str] | str) -> list[str]:
     return out
 
 
+def _scr(pub: dict[str, Any], kind: str) -> float:
+    return float((pub.get("screens") or {}).get(kind, {}).get("duration_s") or 0.0)
+
+
 def file_key(path: Path) -> str:
     st = path.stat()
     return f"{st.st_size}:{int(st.st_mtime)}"
@@ -75,7 +84,8 @@ def file_key(path: Path) -> str:
 
 class PublishService:
     def __init__(self, repo: SqlitePublishRepository, data_dir: Path, clips: Any,
-                 clip_repo: Any, reels: Any, probe: Any, sample: Any) -> None:  # fmt: skip
+                 clip_repo: Any, reels: Any, probe: Any, sample: Any,
+                 thumbs: Any = None) -> None:  # fmt: skip
         self._repo = repo
         self._dir = data_dir / "youtube"
         self._clips = clips  # ClipService: AI copy
@@ -83,6 +93,7 @@ class PublishService:
         self._reels = reels
         self._probe = probe
         self._sample = sample  # (uri, times, width) -> jpeg bytes
+        self._maker = thumbs  # ThumbMaker: best moments and title covers
         self._lock = threading.RLock()
         self._wake = threading.Event()
         self._closing = threading.Event()
@@ -365,6 +376,7 @@ class PublishService:
                 "description": desc, "tags": tags, "ai_voice": voice,
                 "fresh": final_fresh(clip, Path(out)) if out else False,
                 "name": clip.title, "peak": None, "thumb": None,
+                "screens": (_scr(pub, "start"), _scr(pub, "end")),
             }  # fmt: skip
         if kind == "reel":
             reel = self._reels.get(sid)
@@ -379,7 +391,7 @@ class PublishService:
                 "file": out.get("path"), "title": str(out.get("title") or reel.get("title", "")),
                 "description": desc.strip(), "tags": clean_tags(str(out.get("hashtags", ""))),
                 "ai_voice": False, "fresh": True, "name": reel.get("title", "Highlight reel"),
-                "thumb": out.get("thumbnail"),
+                "thumb": out.get("thumbnail"), "screens": (0.0, 0.0),
             }  # fmt: skip
         raise SphuraError("unknown kind")
 
@@ -396,7 +408,9 @@ class PublishService:
         v = info.primary_video
         w, h, dur = v.display_width, v.display_height, float(info.duration_s)
         short = dur <= SHORT_MAX_S and h >= w
-        thumbs = self._thumbs(kind, sid, path, dur, w, h, src.get("thumb"))
+        thumbs = self._thumbs(
+            kind, sid, path, dur, w, h, src.get("thumb"), src["title"], src["screens"]
+        )
         st = self.status()
         prev = [self._view(p) for p in self._repo.of_source(kind, sid)]
         warnings = []
@@ -423,34 +437,44 @@ class PublishService:
         }  # fmt: skip
 
     def _thumbs(self, kind: str, sid: str, path: Path, dur: float, w: int, h: int,
-                given: str | None) -> list[dict[str, str]]:  # fmt: skip
+                given: str | None, title: str = "",
+                skip: tuple[float, float] = (0.0, 0.0)) -> list[dict[str, str]]:  # fmt: skip
         folder = self._dir / "thumbs"
         folder.mkdir(parents=True, exist_ok=True)
         out = []
         if given and Path(given).is_file():
             out.append({"id": "given", "label": "Made with the reel", "path": given})
-        width = 1280 if w >= h else 720
-        times = [dur * f for f in (0.15, 0.4, 0.7)]
-        missing = [t for i, t in enumerate(times)
-                   if not (folder / f"{kind}_{sid}_{i}.jpg").is_file()]  # fmt: skip
         stamp = folder / f"{kind}_{sid}.key"
-        key = file_key(path)
-        if missing or not stamp.is_file() or stamp.read_text() != key:
-            with contextlib.suppress(Exception):  # stills are a convenience; upload one instead
-                for i, jpg in enumerate(self._sample(str(path), times, width)):
-                    (folder / f"{kind}_{sid}_{i}.jpg").write_bytes(jpg)
+        key = f"{file_key(path)}|{title}|{skip}|{THUMB_VERSION}"
+        if not stamp.is_file() or stamp.read_text() != key or not self._thumb_files(kind, sid):
+            with contextlib.suppress(Exception):  # covers are a convenience; upload one instead
+                self._make_covers(kind, sid, path, dur, w >= h, title, folder, skip)
                 stamp.write_text(key)
-        for i, t in enumerate(times):
-            f = folder / f"{kind}_{sid}_{i}.jpg"
-            if f.is_file():
-                out.append(
-                    {
-                        "id": f"frame{i}",
-                        "label": f"Frame at {int(t // 60)}:{int(t % 60):02d}",
-                        "path": str(f),
-                    }
-                )
+        for t in self._thumbs_known(kind, sid):
+            if t["id"] in THUMB_LABELS:
+                out.append({**t, "label": THUMB_LABELS[t["id"]]})
         return out
+
+    def _thumb_files(self, kind: str, sid: str) -> list[dict[str, str]]:
+        return [t for t in self._thumbs_known(kind, sid) if t["id"] in THUMB_LABELS]
+
+    def _make_covers(self, kind: str, sid: str, path: Path, dur: float, wide: bool,
+                     title: str, folder: Path, skip: tuple[float, float]) -> None:  # fmt: skip
+        for old in folder.glob(f"{kind}_{sid}_*.jpg"):
+            old.unlink(missing_ok=True)
+        if self._maker is None:
+            times = [dur * f for f in (0.3, 0.5, 0.7)]
+            for i, jpg in enumerate(self._sample(str(path), times, 1280 if wide else 720)):
+                (folder / f"{kind}_{sid}_{i}.jpg").write_bytes(jpg)
+            return
+        picks = self._maker.pick(str(path), dur, not wide, 3, skip)
+        work = folder / ".work"
+        for i, t in enumerate(picks):  # best moments, lifted
+            self._maker.render(str(path), t, folder / f"{kind}_{sid}_{i}.jpg", work, not wide)
+        for i, (t, acc) in enumerate(zip(picks[:2], ("F26B21", "F2B84B"), strict=False)):
+            if title.strip():  # the same moments with the title set big
+                self._maker.render(str(path), t, folder / f"{kind}_{sid}_t{i}.jpg", work,
+                                   not wide, title, acc)  # fmt: skip
 
     def thumb_path(self, kind: str, sid: str, tid: str) -> Path:
         if tid.startswith("custom_"):
@@ -464,7 +488,10 @@ class PublishService:
 
     def _thumbs_known(self, kind: str, sid: str) -> list[dict[str, str]]:
         folder = self._dir / "thumbs"
-        out = [{"id": f"frame{i}", "path": str(folder / f"{kind}_{sid}_{i}.jpg")} for i in range(3)]
+        out = []
+        for tid in THUMB_LABELS:  # frame0 -> <kind>_<id>_0.jpg, title0 -> <kind>_<id>_t0.jpg
+            n = tid[5:] if tid.startswith("frame") else "t" + tid[5:]
+            out.append({"id": tid, "path": str(folder / f"{kind}_{sid}_{n}.jpg")})
         if kind == "reel":
             with contextlib.suppress(Exception):
                 t = (self._reels.get(sid).get("output") or {}).get("thumbnail")

@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field
 
 from sphura.application.clips import final_fresh, shorts_folder
 from sphura.application.library import recent_videos
+from sphura.application.screens import sanitize as sanitize_screens
 from sphura.application.stickers import sanitize as sanitize_stickers
 from sphura.container import LocalEngine
 from sphura.domain.errors import SphuraError
@@ -178,6 +179,7 @@ class EditorSave(BaseModel):
     canvas: dict[str, Any] | None = None  # re-layout: layers of crop (src) and placement (dst)
     split: dict[str, Any] | None = None  # a second video stacked under the Short
     stickers: list[dict[str, Any]] | None = None  # images placed on the Short
+    screens: dict[str, Any] | None = None  # start / end screen chosen: {"start": {"id"}, ...}
     solo: str | None = None  # preview only: "game", "music" or "voice" alone
 
 
@@ -430,6 +432,10 @@ def build_router(dependencies: list[Any]) -> APIRouter:
     @r.get("/storage.js", include_in_schema=False)
     def storage_js(request: Request) -> Response:
         return _web_file("storage.js", "text/javascript", request)
+
+    @r.get("/screens.js", include_in_schema=False)
+    def screens_js(request: Request) -> Response:
+        return _web_file("screens.js", "text/javascript", request)
 
     @r.get("/stickers.js", include_in_schema=False)
     def stickers_js(request: Request) -> Response:
@@ -1310,6 +1316,9 @@ def build_router(dependencies: list[Any]) -> APIRouter:
             stickers=None
             if body.stickers is None
             else sanitize_stickers(body.stickers, engine.stickers),
+            screens=None
+            if body.screens is None
+            else sanitize_screens(body.screens, engine.screens),
         )  # fmt: skip
         if body.render == "none":
             return {"job_id": None, "version": clip.version}
@@ -1443,6 +1452,55 @@ def build_router(dependencies: list[Any]) -> APIRouter:
         if not path or not Path(path).is_file():
             raise HTTPException(404, "not rendered yet")
         return FileResponse(path, media_type="video/mp4")
+
+    @r.get("/v1/clips/{clip_id}/poster.jpg", dependencies=dependencies)
+    def video_poster(clip_id: str, engine: Engine) -> FileResponse:
+        """One still of the rendered Short for its card. The cards show this instead of
+        preloading every video: each preloading <video> holds one of the browser's 6
+        connections to the engine open, which starves the page's own API calls."""
+        path = engine.queries.clip_output(clip_id)
+        if not path or not Path(path).is_file():
+            raise HTTPException(404, "not rendered yet")
+        clip = engine.clips.get(clip_id)
+        stamp = int(Path(path).stat().st_mtime)
+        name = f"poster_{clip_id}_{stamp}.jpg"
+        poster = engine.storage.artifact_path(clip.project_id, "thumbs", name)
+        if not poster.is_file():
+            try:
+                jpeg = engine.sampler.sample(str(path), [0.6], 360)[0]
+            except Exception as e:
+                raise HTTPException(404, "no frame") from e
+            poster.parent.mkdir(parents=True, exist_ok=True)
+            poster.write_bytes(jpeg)
+        return FileResponse(
+            poster, media_type="image/jpeg", headers={"Cache-Control": "max-age=604800"}
+        )
+
+    @r.get("/v1/clips/{clip_id}/screens", dependencies=dependencies)
+    def screens_list(clip_id: str, engine: Engine) -> dict[str, Any]:
+        return {"items": engine.screens.library(clip_id)}
+
+    @r.post("/v1/clips/{clip_id}/screens/generate", dependencies=dependencies)
+    def screens_generate(clip_id: str, body: dict[str, Any], engine: Engine) -> dict[str, Any]:
+        kind = str(body.get("kind") or "start")
+        return {"items": engine.screens.generate(clip_id, kind, int(body.get("n") or 4))}
+
+    @r.put("/v1/screens/{screen_id}", dependencies=dependencies)
+    def screens_update(screen_id: str, body: dict[str, Any], engine: Engine) -> dict[str, Any]:
+        return engine.screens.update(screen_id, body)
+
+    @r.get("/v1/screens/{screen_id}/{what}", dependencies=dependencies)
+    def screens_file(screen_id: str, what: str, engine: Engine) -> FileResponse:
+        if what not in ("video", "thumb"):
+            raise HTTPException(404, "not found")
+        return FileResponse(
+            engine.screens.path(screen_id, what), headers={"cache-control": "max-age=3600"}
+        )
+
+    @r.delete("/v1/screens/{screen_id}", dependencies=dependencies)
+    def screens_remove(screen_id: str, engine: Engine) -> dict[str, Any]:
+        engine.screens.remove(screen_id)
+        return {"ok": True}
 
     @r.get("/v1/stickers/library", dependencies=dependencies)
     def sticker_library(engine: Engine) -> dict[str, Any]:

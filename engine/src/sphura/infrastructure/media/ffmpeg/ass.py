@@ -3,21 +3,61 @@ outlines and pop-in animation without font-file paths in the filter graph)."""
 
 from __future__ import annotations
 
+import os
 import re
+from pathlib import Path
 
 from sphura.domain.models import TextOverlay
-from sphura.pipeline.captions import CAPTION_PRESETS, caption_preset
+from sphura.infrastructure.media.ffmpeg.fontmetrics import metrics
+from sphura.pipeline.captions import CAPTION_PRESETS, caption_preset, even_words, word_chunks
 
 # Dialogue lines flash a warm gold as they appear and settle to white, a quick shimmer
 SHIMMER = r"{\1c&H8CE6FF&\t(0,450,\1c&HFFFFFF&)}"
 FONT = "Arial Black"  # ships with Windows and macOS; libass falls back elsewhere
 BAR_FONT = "Arial"
 SUB_BAND = (0.645, 0.86)  # where a 16:9 game's subtitles land in a full-height 9:16 crop
+GOLD = "&H00D7FF&"  # the stressed word of a hook, the spoken word of a creator caption
+HOOK_LINES = 2  # a hook is read in one glance: shrink a long one to two lines
+HOOK_MIN_SCALE = 0.7
+_FONT_FILE = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts" / "ariblk.ttf"
+
+
+def text_width(text: str, size: float) -> float:
+    """Pixel width of `text` in Arial Black at libass size `size`; an estimate when the
+    font file can't be read."""
+    m = metrics(str(_FONT_FILE))
+    return m.width(text, size) if m else len(text) * size * 0.56
+
+
+def _lines_needed(words: list[str], size: float, room: float) -> int:
+    lines, used = 1, 0.0
+    space = text_width(" ", size)
+    for w in words:
+        ww = text_width(w, size)
+        if used and used + space + ww > room:
+            lines, used = lines + 1, ww
+        else:
+            used += (space if used else 0) + ww
+    return lines
+
+
+def hook_size(text: str, size: int, width: int) -> int:
+    """The hook's font size: as large as the style allows while it fits on HOOK_LINES
+    lines (never below HOOK_MIN_SCALE of the style's size). The editor (edStyleBox)
+    shrinks the same way."""
+    words = text.upper().split()
+    room = width - 2 * (width // 12)
+    fs = float(size)
+    while fs > size * HOOK_MIN_SCALE and _lines_needed(words, fs, room) > HOOK_LINES:
+        fs -= size * 0.04
+    return round(max(fs, size * HOOK_MIN_SCALE))
 
 
 def _cap_style(name: str, preset: str, size: int, base: float, width: int, margin_v: int) -> str:
     _l, font, k, color, outline, box, _who, _band = CAPTION_PRESETS[preset]
     narr = name == "narr"  # narration keeps the older subtitle look's thinner outline
+    if narr and preset == "creator":  # whole narration lines: the heavy font, not the size
+        k = 0.85
     fs, out = round(size * base * k), round(max(3, size // (14 if narr else 12)) * outline)
     back = "&H50000000" if box else "&H64000000" if narr else "&H96000000"
     side = width // (14 if narr else 10)
@@ -48,8 +88,8 @@ def overlays_ass(overlays: list[TextOverlay], width: int, height: int, bar_h: in
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, "
         "BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, "
         "BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-        f"Style: hook,{FONT},{size},&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,"
-        f"-1,0,0,0,100,100,0,0,1,{max(3, size // 12)},2,8,{width // 12},{width // 12},"
+        f"Style: hook,{FONT},{size},&H00FFFFFF,&H00FFFFFF,&H00000000,&H78000000,"
+        f"-1,0,0,0,100,100,0,0,1,{max(4, size // 10)},3,8,{width // 12},{width // 12},"
         f"{margin_v},1",
         f"Style: caps,{FONT},{round(size * 0.9)},&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,"
         f"-1,0,0,0,100,100,1,0,1,{max(3, size // 12)},0,8,{width // 14},{width // 14},"
@@ -72,6 +112,9 @@ def overlays_ass(overlays: list[TextOverlay], width: int, height: int, bar_h: in
             body = r"{\fad(120,250)}" + _esc(o.text).upper()
         elif o.style in ("plain", "narr"):
             body = r"{\fad(80,120)}" + _esc(o.text)
+        elif o.style == "sub" and preset == "creator":
+            lines += _creator_lines(o, _place(o, width, height, size, bar_size))
+            continue
         elif o.style == "sub":  # "Speaker|line": the name in gold above the words
             who, _, said = o.text.rpartition("|")
             if not show_who:
@@ -80,10 +123,15 @@ def overlays_ass(overlays: list[TextOverlay], width: int, height: int, bar_h: in
                     + r"{\r}\N") if who else ""  # fmt: skip
             body = r"{\fad(60,100)}" + name + SHIMMER + (_sung(o) if o.words else _esc(said))
         else:
-            # Pop in: start small, overshoot, settle; fade out at the end
+            # Pop in: start small, overshoot, settle; fade out at the end. Readable from the
+            # first frame: the scale-up is quick and the text is never more than two lines.
+            fit = ""
+            if o.style == "hook" and abs(o.size - 1.0) <= 0.01:
+                fs = hook_size(o.text, size, width)
+                fit = rf"\fs{fs}" if fs != size else ""
             anim = (
-                r"{\fad(60,220)\fscx60\fscy60"
-                r"\t(0,140,\fscx108\fscy108)\t(140,240,\fscx100\fscy100)}"
+                r"{\fad(40,200)\blur0.6" + fit + r"\fscx72\fscy72"
+                r"\t(0,110,\fscx106\fscy106)\t(110,200,\fscx100\fscy100)}"
             )
             # A chosen colour applies to the whole line instead of the yellow key word
             body = anim + (_esc(o.text).upper() if o.color else _styled(o.text))
@@ -130,6 +178,32 @@ def _place(o: TextOverlay, width: int, height: int, size: int, bar_size: int) ->
         r, g, b = o.color[1:3], o.color[3:5], o.color[5:7]
         tags += rf"\1c&H{b}{g}{r}&"
     return "{" + tags + "}" if tags else ""
+
+
+def _creator_lines(o: TextOverlay, place: str) -> list[str]:
+    """A dialogue line as a run of short word groups, each on screen from its first word
+    until the next group starts (or shortly after its last word), the word being spoken
+    in gold. Groups pop in slightly so the eye follows the cut from one to the next."""
+    said = o.text.rpartition("|")[2].strip()
+    words = [(str(w), float(a), float(b)) for w, a, b in o.words]
+    if not words or " ".join(w for w, _, _ in words) != said:
+        words = even_words(said, o.start_s, o.end_s)  # edited text: time shared by length
+    chunks = word_chunks(words)
+    out = []
+    for i, ch in enumerate(chunks):
+        a = max(o.start_s, ch[0][1])
+        limit = chunks[i + 1][0][1] if i + 1 < len(chunks) else o.end_s
+        b = min(limit, max(ch[-1][2] + 0.5, a + 0.35))
+        if b - a < 0.05:
+            continue
+        body = r"{\fscx94\fscy94\t(0,70,\fscx100\fscy100)\blur0.5}"
+        for k, (w, wa, wb) in enumerate(ch):
+            t0, t1 = max(0, round((wa - a) * 1000)), max(0, round((wb - a) * 1000))
+            lit = (rf"{{\1c&HFFFFFF&\t({t0},{t0 + 1},\1c{GOLD})\t({t1},{t1 + 1},\1c&HFFFFFF&)}}"
+                   if len(ch) > 1 else "")  # fmt: skip
+            body += ("" if k == 0 else " ") + lit + _esc(w).upper()
+        out.append(f"Dialogue: 1,{_ts(a)},{_ts(b)},sub,,0,0,0,,{place}{body}")
+    return out
 
 
 def _sung(o: TextOverlay) -> str:

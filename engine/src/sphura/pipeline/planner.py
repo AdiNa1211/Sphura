@@ -12,7 +12,7 @@ import numpy as np
 
 from sphura.domain.models import AIJudgement, HighlightCandidate, TimeRange
 from sphura.domain.transcript import Transcript, TranscriptSegment
-from sphura.pipeline.clips import cut_dead_time
+from sphura.pipeline.clips import cut_dead_time, remove_dead_time
 
 # Game priorities from the brief (GoW leans on story/dialogue, Phantom Blade on combat).
 # Shared with pipeline.ranking (plan 5.8); lives in pipeline.games so ranking can read
@@ -114,6 +114,7 @@ class Plan:
     segments: list[TimeRange] = field(default_factory=list)  # a fixed set of cuts, in order
     split: dict[str, Any] | None = None  # a second video under the Short: asset_id, start_s, end_s
     link: str = ""  # the longer video this Short points to, named in its description
+    events: list[dict[str, Any]] = field(default_factory=list)  # role death|kill, src_s
 
 
 @dataclass(slots=True)
@@ -370,6 +371,29 @@ def _variants(fmt: str, js: list[AIJudgement]) -> list[str]:
 # --- cutting ---------------------------------------------------------------------------
 
 
+EVENT_KEEP_S = (2.0, 1.5)  # always kept around a death or kill: the blow, then the fall
+
+
+def _tighten(
+    plan: Plan, tl: SignalTimeline | None, transcript: Transcript | None
+) -> list[TimeRange]:
+    """Each fixed range with its walking, waiting and menu time cut out, the moments around
+    a death or kill always kept. Pieces stay separate cuts, so each is editable."""
+    if tl is None:
+        return list(plan.segments)
+    out: list[TimeRange] = []
+    for seg in plan.segments:
+        mine = [e["src_s"] for e in plan.events if seg.start_s <= e["src_s"] <= seg.end_s]
+        keep = None
+        if mine:
+            keep = TimeRange(
+                max(seg.start_s, min(mine) - EVENT_KEEP_S[0]),
+                min(seg.end_s, max(mine) + EVENT_KEEP_S[1]),
+            )
+        out += remove_dead_time(seg, tl, transcript, keep)
+    return out
+
+
 def cut(
     plan: Plan,
     variant: str,
@@ -383,11 +407,12 @@ def cut(
     ms = [moments[m] for m in plan.moments if m in moments]
     lines = transcript.segments if transcript else []
     if plan.segments:
+        segs = _tighten(plan, tl, transcript) if plan.events else list(plan.segments)
         last = plan.segments[-1]
-        why = f"{len(plan.segments)} cuts in story order: {plan.title}"
-        return Cut(list(plan.segments), last.end_s - 2.0,
+        why = f"{len(segs)} cuts in story order: {plan.title}"
+        return Cut(segs, last.end_s - 2.0,
                    [{"role": plan.kind, "start_s": round(x.start_s, 2),
-                     "end_s": round(x.end_s, 2), "why": why} for x in plan.segments])  # fmt: skip
+                     "end_s": round(x.end_s, 2), "why": why} for x in segs])  # fmt: skip
     if plan.beat is not None:
         b = plan.beat
         if variant == "B" and b.duration_s > v.max_s:

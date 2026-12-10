@@ -445,5 +445,7 @@ def sanitize(raw: dict[str, Any] | None, svc: ScreenService) -> dict[str, Any]:
             "path": str(video),
             "duration_s": item["duration_s"],
             "title": str(item.get("title", "")).replace("*", ""),
+            # Its revision: a screen restyled after the export makes that export out of date
+            "rev": int(item.get("rev", 0)),
         }
     return out

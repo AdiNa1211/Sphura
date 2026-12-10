@@ -22,9 +22,11 @@ from sphura.infrastructure.media.ffmpeg.ass import cover_ass, overlays_ass
 from sphura.infrastructure.media.ffmpeg.banner import banner_chain
 from sphura.infrastructure.media.ffmpeg.process import run_with_progress
 from sphura.infrastructure.media.ffmpeg.toolchain import FFmpegToolchain
-from sphura.pipeline import sfx
+from sphura.pipeline import enhance, keyframes, looks, sfx, textlook
 from sphura.pipeline.reframe import crop_x_expression, framed, framing_spans
+from sphura.pipeline.sounds import render_events as render_sound_events
 from sphura.pipeline.styles import Geometry, geometry
+from sphura.pipeline.transitions import join_filters, render_plan
 from sphura.ports.media import RenderOutcome
 
 log = logging.getLogger(__name__)
@@ -314,18 +316,23 @@ class FFmpegRenderer:
                        audio_stream: int | None, video_from: Path, out: Path,
                        sfx_file: str | None, draft: bool) -> list[str]:  # fmt: skip
         cmd = [self._tc.ffmpeg, "-hide_banner", "-v", "error", "-y", "-nostdin"]
-        segments = clip.render_segments()
+        plan = render_plan(clip, info.duration_s)
+        segments = plan.segments
         for s in segments:
             cmd += ["-vn", "-ss", f"{s.start_s:.3f}", "-t", f"{s.duration_s:.3f}", "-i", source_uri]
-        extra, sfx_in, music_in, voice_in, music = self._extra_inputs(cmd, clip, len(segments),
-                                                                     sfx_file)  # fmt: skip
+        extra, sfx_in, music_in, voice_in, music, tracks = self._extra_inputs(
+            cmd, clip, len(segments), sfx_file
+        )
         cmd += ["-i", str(video_from)]
         video_in = extra
         parts = _audio_parts(clip, segments, audio_stream)
         n = len(segments)
-        parts.append(f"{''.join(f'[a{i}]' for i in range(n))}concat=n={n}:v=0:a=1[ac]")
+        if plan.any:
+            parts += join_filters(plan, video=False, audio=True)
+        else:
+            parts.append(f"{''.join(f'[a{i}]' for i in range(n))}concat=n={n}:v=0:a=1[ac]")
         parts += _speed_audio(clip)
-        parts += _audio_mix(clip, sfx_in, music_in, music, voice_in, draft)
+        parts += _audio_mix(clip, sfx_in, music_in, music, voice_in, draft, tracks)
         return [*cmd, "-filter_complex", ";".join(parts),
                 "-map", f"{video_in}:v:0", "-map", "[aout]", "-c:v", "copy",
                 "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
@@ -334,9 +341,16 @@ class FFmpegRenderer:
     @staticmethod
     def _extra_inputs(
         cmd: list[str], clip: Clip, first: int, sfx_file: str | None
-    ) -> tuple[int, int | None, int | None, int | None, dict[str, Any] | None]:
-        """Adds sfx, music and narration inputs; returns (next index, sfx, music, voice,
-        music effect)."""  # fmt: skip
+    ) -> tuple[
+        int,
+        int | None,
+        int | None,
+        int | None,
+        dict[str, Any] | None,
+        list[tuple[int, dict[str, Any]]],
+    ]:
+        """Adds sfx, music, narration and imported audio inputs; returns (next index, sfx,
+        music, voice, music effect, imported tracks)."""  # fmt: skip
         extra = first
         sfx_in = music_in = voice_in = None
         if sfx_file:
@@ -351,7 +365,15 @@ class FFmpegRenderer:
         if voice and Path(voice["path"]).is_file():
             cmd += ["-i", voice["path"]]
             voice_in, extra = extra, extra + 1
-        return extra, sfx_in, music_in, voice_in, music
+        tracks: list[tuple[int, dict[str, Any]]] = []
+        for t in clip.audio_tracks[:12]:
+            path = Path(str(t.get("path") or ""))
+            if t.get("mute") or not path.is_file():
+                continue
+            cmd += ["-ss", f"{max(0.0, float(t.get('src_in_s') or 0.0)):.3f}", "-i", str(path)]
+            tracks.append((extra, t))
+            extra += 1
+        return extra, sfx_in, music_in, voice_in, music, tracks
 
     def build_command(
         self,
@@ -375,12 +397,14 @@ class FFmpegRenderer:
         else:
             flags = ["-hwaccel", "auto"] if self._tc.profile().hwaccels else []
         cmd = [self._tc.ffmpeg, "-hide_banner", "-v", "error", "-y", "-nostdin"]
-        segments = clip.render_segments()
+        plan = render_plan(clip, info.duration_s)
+        segments = plan.segments
         for s in segments:
             cmd += [*flags, "-ss", f"{s.start_s:.3f}", "-t", f"{s.duration_s:.3f}", "-i",
                     source_uri]  # fmt: skip
-        nxt, sfx_in, music_in, voice_in, music = self._extra_inputs(cmd, clip, len(segments),
-                                                                   sfx_file)  # fmt: skip
+        nxt, sfx_in, music_in, voice_in, music, tracks = self._extra_inputs(
+            cmd, clip, len(segments), sfx_file
+        )
         sp = split_of(clip)
         if sp:
             sa, sb = float(sp["start_s"]), float(sp["end_s"])
@@ -415,11 +439,17 @@ class FFmpegRenderer:
                      if landscape or height < v.display_height else "")  # fmt: skip
             chain = scale + (f",fps={cap}" if pre_fps else "")
         parts: list[str] = []
+        if any(plan.joins):  # xfade needs both sides at one rate, format and time base
+            rate = cap if pre_fps else v.fps
+            chain += f",format=yuv420p,fps={rate:g},settb=AVTB"
         for i, a in enumerate(_audio_parts(clip, segments, audio_stream)):
             parts += [f"[{i}:{v.index}]setpts=PTS-STARTPTS{chain},setsar=1[v{i}]", a]
         n = len(segments)
-        joined = "".join(f"[v{i}][a{i}]" for i in range(n))
-        parts.append(f"{joined}concat=n={n}:v=1:a=1[vc][ac]")
+        if plan.any:
+            parts += join_filters(plan, video=True, audio=True)
+        else:
+            joined = "".join(f"[v{i}][a{i}]" for i in range(n))
+            parts.append(f"{joined}concat=n={n}:v=1:a=1[vc][ac]")
         frame_h = height
         frame_w = round(frame_h * v.display_width / v.display_height) // 2 * 2
         parts += self._frame_chain(clip, frame_w, frame_h, draft, prescaled)
@@ -434,9 +464,10 @@ class FFmpegRenderer:
                 cv, g.out_w, g.video_h, cover_file, self._tc.has_filter("gradients")
             )
         parts += _effects_chain(
-            clip, g.out_w, g.video_h, text_file, g.bar_h, post_fps, stk, nxt + (1 if sp else 0)
+            clip, g.out_w, g.video_h, text_file, g.bar_h, post_fps, stk, nxt + (1 if sp else 0),
+            motion=not draft,  # the editor moves the preview itself (CSS transform)
         )
-        parts += _audio_mix(clip, sfx_in, music_in, music, voice_in, draft)
+        parts += _audio_mix(clip, sfx_in, music_in, music, voice_in, draft, tracks)
         if scr:
             parts = [p.replace("[vout]", "[vmain]").replace("[aout]", "[amain]") for p in parts]
             parts += _screens_join(scr, scr_in, g.out_w, g.out_h, min(v.fps, cap))
@@ -512,6 +543,9 @@ class FFmpegRenderer:
                     encoding="utf-8",
                 )
                 text_name = text.name  # relative: avoids drive-letter escaping in filters
+                if textlook.bundled([o.look for o in overlays]):  # fonts SPHURA ships
+                    _copy_fonts(out_path.parent)
+                    text_name += ":fontsdir=fonts"
             else:
                 log.warning("this FFmpeg build has no libass; on-screen text is skipped")
         cover = out_path.with_name(f"{out_path.stem}.{tag}.cover.ass")
@@ -550,6 +584,7 @@ class FFmpegRenderer:
             for e in clip.effects
             if e["type"] == "sfx"
         ]
+        events += sound_events(clip)[0]
         if not events:
             return None
         sfx.write_wav(sounds, sfx.mix_track(events, clip.output_duration_s))
@@ -620,6 +655,7 @@ def _effects_chain(
     post_fps: int | None = None,
     stickers: list[dict[str, Any]] | None = None,
     stk_first: int = 0,
+    motion: bool = True,
 ) -> list[str]:
     """[vf][ac] -> [vout][as]. Grade, zooms/shake, flashes and RGB splits run on the
     pre-speed timeline; speed ramps come next; text goes on the final timeline."""
@@ -685,7 +721,9 @@ def _effects_chain(
                 f",drawbox=x=0:y=0:w=iw:h={bh}:c=black:t=fill:enable='{w}'"
                 f",drawbox=x=0:y=ih-{bh}:w=iw:h={bh}:c=black:t=fill:enable='{w}'"
             )
-    parts = [f"[vf]null{chain}[vp]"]
+    # The colour grade (Colour tab) goes after the style's own grade, before the hits
+    look = looks.filters(clip.publish.get("color"))
+    parts = [f"[vf]null{''.join(',' + f for f in look)}{chain}[vp]"]
 
     pieces = _speed_plan(clip)
     if pieces:
@@ -715,6 +753,9 @@ def _effects_chain(
     text = f",ass={text_file}" if text_file else ""
     cap = f",fps={post_fps}" if post_fps else ""
     top = "[vt]"
+    if motion and (mv := keyframes.filters(clip.publish.get("motion"), out_w, out_h)):
+        parts.append(f"[vt]null{mv}[vkf]")  # keyframed zoom/pan/rotate, before text
+        top = "[vkf]"
     if stickers:
         more, top = _sticker_chain(stickers, stk_first, top, out_w, out_h, bar_h)
         parts += more
@@ -759,16 +800,34 @@ def _audio_mix(
     music: dict[str, Any] | None,
     voice_in: int | None = None,
     draft: bool = False,
+    audio_tracks: list[tuple[int, dict[str, Any]]] | None = None,
 ) -> list[str]:
-    """[as] game audio (+ generated SFX, + music ducked under the game, + narration with
-    everything else ducked under it) -> [aout]. Previews use a peak limiter instead of
-    loudnorm (much cheaper); exports keep loudnorm."""
+    """[as] game audio (+ generated SFX, + music and imported tracks ducked under the game,
+    + narration with everything else ducked under it) -> [aout]. Previews and exports both
+    end in loudnorm at the Short's loudness target."""
     um = _user_mix(clip)
     game = clip.audio.game_gain * 10 ** (um["game_db"] / 20)
-    parts = [f"[as]volume={game:.3f}[g0]"]
+    enh = "".join(f"{f}," for f in enhance.filters(clip.publish.get("enhance")))
+    duck = sfx.duck_expression(sound_events(clip)[1])
+    dip = "" if duck == "1" else f",volume='{duck}':eval=frame"  # the game under a death/kill sound
+    tracks = [
+        t
+        for _, t in (audio_tracks or [])
+        if float(t.get("src_out_s", 0)) - float(t.get("src_in_s", 0)) >= 0.05
+        and float(t.get("start_s", 0)) < clip.output_duration_s
+    ]
+    ducked = any(t.get("duck", True) for t in tracks)
+    duck_music = bool(music_in is not None and music is not None and music.get("duck", True))
+    # The game track is the sidechain key for every ducked bed; each consumer needs its
+    # own split, or ffmpeg rejects the graph as a label used twice.
+    n_sc = int(duck_music) + int(ducked)
+    if n_sc:
+        keys = "".join(f"[gsc{i}]" for i in range(n_sc))
+        parts = [f"[as]{enh}volume={game:.3f}{dip},asplit={1 + n_sc}[g0]{keys}"]
+    else:
+        parts = [f"[as]{enh}volume={game:.3f}{dip}[g0]"]
     mix = ["[g0]"]
     if music_in is not None and music is not None:
-        parts[0] = f"[as]volume={game:.3f},asplit=2[g0][gsc]"
         dur = clip.output_duration_s
         gain = 10 ** ((music["gain_db"] + um["music_db"]) / 20)
         env = _music_envelope(music, dur)
@@ -776,15 +835,66 @@ def _audio_mix(
             f"[{music_in}:a]aresample=48000,aformat=channel_layouts=stereo,apad,"
             f"atrim=duration={dur:.3f},volume='{gain:.4f}*{env}':eval=frame[mu]"
         )
-        if music.get("duck", True):
+        if duck_music:
             # Duck under the game: the music backs off whenever the game gets loud
             parts.append(
-                "[mu][gsc]sidechaincompress=threshold=0.04:ratio=6:attack=15:release=350[md]"
+                "[mu][gsc0]sidechaincompress=threshold=0.04:ratio=6:attack=15:release=350[md]"
             )
         else:  # music-led edit: the game sits underneath instead
-            parts.append("[gsc]anullsink")
             parts.append("[mu]anull[md]")
         mix.append("[md]")
+    # Imported tracks: each piece trimmed, faded, placed at its position on the Short.
+    # Music-like ones duck under the game like the generated soundtrack; others don't.
+    if tracks:
+        duck_l: list[str] = []
+        plain_l: list[str] = []
+        for n, (idx, t) in enumerate(audio_tracks or []):
+            start = max(0.0, float(t.get("start_s") or 0.0))
+            a = max(0.0, float(t.get("src_in_s") or 0.0))
+            b = max(a, float(t.get("src_out_s") or a))
+            dur = min(b - a, clip.output_duration_s - start)
+            if dur <= 0.05:
+                continue
+            gain = 10 ** ((float(t.get("gain_db") or 0.0) + um["music_db"]) / 20)
+            chain = (
+                f"[{idx}:a]aresample=48000,aformat=channel_layouts=stereo,"
+                f"atrim=duration={dur:.3f},asetpts=PTS-STARTPTS"
+            )
+            fi = min(max(float(t.get("fade_in_s") or 0.0), 0.0), dur)
+            fo = min(max(float(t.get("fade_out_s") or 0.0), 0.0), dur)
+            if fi > 0.01:
+                chain += f",afade=t=in:st=0:d={fi:.3f}"
+            if fo > 0.01:
+                chain += f",afade=t=out:st={dur - fo:.3f}:d={fo:.3f}"
+            chain += f",volume={gain:.4f}"
+            ms = round(start * 1000)
+            if ms > 0:
+                chain += f",adelay={ms}|{ms}"
+            label = f"[ta{n}]"
+            parts.append(chain + label)
+            (duck_l if t.get("duck", True) else plain_l).append(label)
+        if duck_l:
+            if len(duck_l) == 1:
+                parts.append(f"{duck_l[0]}anull[impd]")
+            else:
+                parts.append(
+                    f"{''.join(duck_l)}amix=inputs={len(duck_l)}:duration=longest:"
+                    "normalize=0[impd]"
+                )
+            parts.append(
+                f"[impd][gsc{int(duck_music)}]sidechaincompress=threshold=0.04:"
+                "ratio=6:attack=15:release=350[impdd]"
+            )
+            mix.append("[impdd]")
+        if plain_l:
+            if len(plain_l) == 1:
+                mix.append(plain_l[0])
+            else:
+                parts.append(
+                    f"{''.join(plain_l)}amix=inputs={len(plain_l)}:duration=longest:"
+                    "normalize=0[impp]"
+                )
+                mix.append("[impp]")
     if sfx_in is not None:
         parts.append(f"[{sfx_in}:a]aresample=48000,aformat=channel_layouts=stereo[fx]")
         mix.append("[fx]")
@@ -793,10 +903,10 @@ def _audio_mix(
         f"afade=t=out:st={end - END_FADE_S:.3f}:d={END_FADE_S},"
         if end > END_FADE_S * 4 else ""
     )  # fmt: skip
+    # Previews are loudness-matched like exports, so what you hear is what gets published
     tail = fade + (
-        "alimiter=limit=0.84:level=disabled,aresample=48000[aout]"
-        if draft
-        else f"loudnorm=I={TARGET_LUFS}:TP=-1.5:LRA=11,aresample=48000[aout]"
+        f"loudnorm=I={enhance.lufs(clip.publish.get('enhance')):g}:TP=-1.5:LRA=11,"
+        "aresample=48000[aout]"
     )
     if voice_in is not None:
         dur = clip.output_duration_s
@@ -820,6 +930,10 @@ def _audio_mix(
     else:
         parts.append(f"{''.join(mix)}amix=inputs={len(mix)}:duration=first:normalize=0,{tail}")
     return parts
+
+
+def sound_events(clip: Clip) -> tuple[list[dict[str, Any]], list[tuple[float, float, float]]]:
+    return render_sound_events(clip)
 
 
 def _user_mix(clip: Clip) -> dict[str, float]:
@@ -894,3 +1008,15 @@ def _push_term(e: dict[str, Any]) -> str:
         f"{z:.3f}*if(between(t,{a:.3f},{b:.3f}),(t-{a:.3f})/{max(b - a, 0.01):.3f},"
         f"if(between(t,{b:.3f},{b + 0.6:.3f}),1-(t-{b:.3f})/0.6,0))"
     )
+
+
+def _copy_fonts(folder: Path) -> None:
+    """The bundled fonts next to the render, for libass's fontsdir (a relative path, like
+    the subtitle file, so no drive letter needs escaping in the filter graph)."""
+    from sphura.infrastructure.media.ffmpeg.screens import FONTS
+
+    fonts = folder / "fonts"
+    fonts.mkdir(exist_ok=True)
+    for f in FONTS.glob("*.ttf"):
+        if not (fonts / f.name).is_file():
+            (fonts / f.name).write_bytes(f.read_bytes())

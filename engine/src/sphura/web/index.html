@@ -455,8 +455,9 @@
   .edsplitv:hover, .edsplith:hover, .edsplitv.drag, .edsplith.drag { background: var(--accent); }
 
   /* Inspector: selection first, whole-Short settings behind tabs */
-  .edinsp { display: grid; grid-template-rows: 36px minmax(0, 1fr); min-height: 0; background: var(--panel); border-left: 1px solid var(--line); }
-  .edtabs { display: flex; gap: 0; border-bottom: 1px solid var(--line); padding: 0 6px; }
+  .edinsp { display: grid; grid-template-rows: 36px minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); min-height: 0; background: var(--panel); border-left: 1px solid var(--line); }
+  .edtabs { display: flex; gap: 0; border-bottom: 1px solid var(--line); padding: 0 6px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+  .edtabs button { flex: none; }
   .edtabs button { border: 0; border-radius: 0; background: transparent; color: var(--muted); padding: 0 9px; font-size: var(--fs-sm); border-bottom: 2px solid transparent; margin-bottom: -1px; }
   .edtabs button:hover:not(:disabled) { background: transparent; color: var(--text); }
   .edtabs button[aria-selected=true] { color: var(--text); border-bottom-color: var(--accent); }
@@ -469,6 +470,19 @@
   #edinspector textarea, #edinspector input[type=text]:not(.edtc) { width: 100%; }
   .edrow { display: flex; align-items: center; gap: 4px; margin-top: 8px; flex-wrap: wrap; }
   .edrow label { width: 56px; font-size: var(--fs-sm); color: var(--muted); flex: none; }
+  .grbox { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .grbox figure { margin: 0; min-width: 0; }
+  .grbox img { width: 100%; height: 150px; object-fit: contain; border-radius: 6px; background: #000; display: block; }
+  .grbox figcaption { font-size: var(--fs-xs, 11px); color: var(--muted); margin-top: 2px; }
+  .grpres { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+  .grpres button { font-size: var(--fs-sm); padding: 3px 8px; }
+  .grpres button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .kfrow { border-top: 1px solid var(--line, #2a2a2a); padding-bottom: 4px; }
+  .kfdia { width: 26px; padding: 2px 0; color: var(--muted); }
+  .kfdia.on { color: var(--accent); }
+  .kflane { position: relative; height: 10px; margin: 4px 0 0 30px; background: var(--bg2, #1b1b1b); border-radius: 3px; }
+  .kflane i { position: absolute; top: 1px; width: 8px; height: 8px; margin-left: -4px; background: var(--accent); transform: rotate(45deg); cursor: pointer; }
+  .kflane b { position: absolute; top: -2px; bottom: -2px; width: 2px; margin-left: -1px; background: #fff; pointer-events: none; }
   .edrow input[type=number] { width: 66px; padding: 3px 5px; font-family: var(--mono); font-size: var(--fs-sm); }
   .edrow input.edtc, .edseg input.edtc { flex: none; width: 82px; padding: 3px 5px; font-family: var(--mono); font-size: var(--fs-sm); }
   .edrow input[type=range] { flex: 1; min-width: 90px; accent-color: var(--muted); }
@@ -559,6 +573,11 @@
   .edblk.aud span, .edblk.mus span { color: var(--text); text-shadow: 0 1px 2px #000; }
   .edblk.txt { height: 24px; background: var(--c-txt); border: 1px solid var(--c-txt-e); }
   .edblk.vo { height: 22px; top: 4px; background: var(--c-vo); border: 1px solid var(--c-vo-e); }
+  .edblk.snd { height: 22px; top: 4px; border: 1px solid; font-size: var(--fs-xs); }
+  .edblk.snd.death { background: #5a2626; border-color: #a65050; } .edblk.snd.kill { background: #5a4716; border-color: #c9a23a; }
+  .edblk.snd.off { opacity: .45; } .edblk.snd.warn { border-style: dashed; } .edblk.snd.on { outline: 2px solid var(--accent); }
+  .edblk.snd span { padding: 0 8px; overflow: hidden; text-overflow: ellipsis; }
+  .edblk.snd .h { position: absolute; top: 0; bottom: 0; width: 6px; cursor: ew-resize; } .edblk.snd .h.l { left: 0; } .edblk.snd .h.r { right: 0; }
   .edblk.vo.warn { border-color: var(--accent2); }
   .edblk.cap { height: 24px; background: var(--c-cap); border: 1px solid var(--c-cap-e); }
   .edblk.cap b { color: var(--accent); font-weight: 600; }
@@ -567,6 +586,12 @@
   .edblk.fx { border: 1px dashed; cursor: grab; font-size: var(--fs-xs); }
   .edblk.fx.mine { border-style: solid; box-shadow: inset 0 0 0 1px rgba(255,255,255,.22); }
   .edblk.fx.g-motion { background: #243a52; border-color: #4a78a6; }
+  /* Motion lane: bar spans a property's keyframes; diamonds sit on each keyframe */
+  .edblk.mot { overflow: visible; background: rgba(74,120,166,.35); border: 1px solid #4a78a6; font-size: var(--fs-xs); cursor: pointer; }
+  .edblk.mot span { padding: 0 10px; }
+  .edkf { position: absolute; top: 50%; width: 10px; height: 10px; margin: -5px 0 0 -5px; background: var(--accent); border: 1px solid rgba(0,0,0,.55); transform: rotate(45deg); cursor: ew-resize; z-index: 3; }
+  .edkf:hover { background: #fff; }
+  .edtrack.locked .edkf { cursor: default; }
   .edblk.fx.g-hit { background: #5a2626; border-color: #a65050; }
   .edblk.fx.g-look { background: #2d4a2b; border-color: #58905a; }
   .edblk.fx.g-sound { background: #4d3a1b; border-color: #9a7636; }
@@ -591,6 +616,9 @@
   .edbeat { position: absolute; bottom: 0; width: 1px; height: 7px; background: rgba(255,255,255,.4); pointer-events: none; }
   .eddip { position: absolute; top: 0; bottom: 0; background: rgba(0,0,0,.5); pointer-events: none; }
   .ednone { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); font-size: var(--fs-sm); color: var(--faint); white-space: nowrap; }
+  .edimpempty { position: absolute; left: 8px; right: 8px; top: 3px; height: calc(100% - 6px); display: flex; align-items: center; gap: 8px; padding: 0 10px; border: 1px dashed var(--line2); border-radius: var(--r-clip); font-size: var(--fs-sm); color: var(--faint); overflow: hidden; }
+  .edimpempty.over { border-color: var(--accent); background: var(--accent-bg); color: var(--text); }
+  .edimpempty button { flex: none; pointer-events: auto; }
   .edvodrop { position: absolute; right: 6px; top: 4px; height: 22px; padding: 0 8px; font-size: var(--fs-sm); color: #fff; background: #5c2520; border: 1px solid var(--bad); border-radius: var(--r-sm); }
   .edspd { position: absolute; left: 0; bottom: 5px; height: 18px; min-width: 26px; padding: 0 5px; font: 11px/16px var(--mono); border-radius: 9px; z-index: 3; display: inline-flex; align-items: center; justify-content: center;
     background: rgba(18,17,16,.88); color: #f3d892; border: 1px dashed var(--accent2); cursor: grab; overflow: hidden; white-space: nowrap; }
@@ -639,14 +667,64 @@
   .cvrow u { border-radius: 50%; background: #ff4b4b; box-shadow: 0 0 8px 2px rgba(255,75,75,.55); animation: cvpulse 2.2s ease-in-out infinite; }
   @keyframes cvpulse { 50% { opacity: .55 } }
   .edtext { position: absolute; inset: 0; pointer-events: none; }
+  @font-face { font-family: "Anton"; src: url(/fonts/Anton-Regular.ttf); font-display: swap; }
+  @font-face { font-family: "Barlow Condensed ExtraBold"; src: url(/fonts/BarlowCondensed-ExtraBold.ttf); font-display: swap; }
+  @font-face { font-family: "Knewave"; src: url(/fonts/Knewave-Regular.ttf); font-display: swap; }
   .edov { position: absolute; left: 4%; right: 4%; transform: translateY(-50%); text-align: center; pointer-events: auto; cursor: ns-resize; line-height: 1.15;
     font-family: "Arial Black", Arial, sans-serif; font-weight: 900; -webkit-text-stroke: 0.04em #000; paint-order: stroke fill; }
   .edov.ed-plain { font-family: Arial, sans-serif; font-weight: 700; }
   .edov.ed-bar { -webkit-text-stroke: 0; font-family: Arial, sans-serif; font-weight: 700; }
   .edov.on { outline: 2px dashed var(--accent); outline-offset: 4px; }
+  .edov.lk { left: 50%; right: auto; cursor: move; white-space: pre-wrap; }
+  .edov.lk span { display: inline; }
+  .txpres { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  .txpre { width: 44px; height: 34px; min-width: 0; padding: 0; font-size: 17px; line-height: 1; background: #2a2622; border-radius: 6px; paint-order: stroke fill; }
+  .txpre.add { font: 400 18px/1 var(--sans, sans-serif); color: var(--muted); border-style: dashed; background: transparent; }
+  .txfav { position: relative; } .txfav i { position: absolute; top: -5px; right: -5px; width: 14px; height: 14px; border-radius: 7px; background: var(--raised); font: 11px/13px sans-serif; text-align: center; font-style: normal; cursor: pointer; display: none; }
+  .txfav:hover i { display: block; }
   .edsz { position: absolute; right: -12px; bottom: -12px; width: 14px; height: 14px; background: var(--accent); border: 2px solid #fff; border-radius: 3px; cursor: nwse-resize; }
   .fxgrp { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 10px 0 5px; }
   .fxgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  /* Transitions: markers on the cuts, and animated cards (A = outgoing shot, B = incoming) */
+  .edxf { position: absolute; left: 0; top: 2px; height: 15px; min-width: 14px; padding: 0; z-index: 4; border-radius: 4px; font-size: 10px; line-height: 13px; overflow: hidden;
+    background: rgba(11,10,9,.78); border: 1px dashed rgba(255,255,255,.35); color: var(--muted); opacity: 0; transition: opacity .12s; }
+  .edtrack:hover .edxf, .edxf.set, .edxf.on, .edxf.drop { opacity: 1; }
+  .edxf.set { background: rgba(var(--acc-rgb),.35); border: 1px solid var(--accent); color: var(--text); }
+  .edxf.on { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .edxf.drop { background: var(--accent); color: #111; border-style: solid; transform-origin: center; }
+  .xfgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 6px; margin-bottom: 8px; min-width: 0; }
+  .xfcard { position: relative; min-width: 0; }
+  .xfpick { display: flex; flex-direction: column; align-items: stretch; gap: 3px; width: 100%; min-width: 0; height: auto; padding: 4px; text-align: left; font-weight: 400; white-space: normal; }
+  .xfpick b { font-size: 11px; }
+  .xfcard.on .xfpick { border-color: var(--accent); background: rgba(var(--acc-rgb),.18); }
+  .xffav { position: absolute; top: 6px; right: 6px; width: 18px; height: 18px; min-width: 0; padding: 0; font-size: 11px; line-height: 16px; border-radius: 9px; background: rgba(0,0,0,.55); color: #aaa; border: 0; opacity: 0; }
+  .xfcard:hover .xffav, .xffav.on, .xffav:focus-visible { opacity: 1; } .xffav.on { color: #ffd24d; }
+  .xfp { position: relative; width: 100%; height: 40px; border-radius: 6px; overflow: hidden; background: #000; }
+  .xfp i { position: absolute; inset: 0; } .xfp .a { background: linear-gradient(135deg, #2b5aa0, #4da3ff); } .xfp .b { background: linear-gradient(135deg, #c0532f, #ffb35a); }
+  .xfp .b { animation: 2s ease-in-out infinite xf-fade; }
+  @keyframes xf-fade { 0%, 30% { opacity: 0; } 60%, 100% { opacity: 1; } }
+  .xfp-black .a { animation: 2s infinite xf-outa; } .xfp-black .b { animation: 2s infinite xf-inb; }
+  .xfp-white { background: #fff; } .xfp-white .a { animation: 2s infinite xf-outa; } .xfp-white .b { animation: 2s infinite xf-inb; }
+  @keyframes xf-outa { 0%, 25% { opacity: 1; } 45%, 100% { opacity: 0; } }
+  @keyframes xf-inb { 0%, 45% { opacity: 0; } 65%, 100% { opacity: 1; } }
+  .xfp-zoom .a { animation: 2s infinite xf-zoomA; } .xfp-zoom .b { animation: 2s infinite xf-fade; }
+  @keyframes xf-zoomA { 0%, 25% { transform: scale(1); } 60%, 100% { transform: scale(1.9); } }
+  .xfp-blur .a { animation: 2s infinite xf-blurA; } .xfp-blur .b { animation: 2s infinite xf-blurB; }
+  @keyframes xf-blurA { 0%, 25% { filter: blur(0); } 50%, 100% { filter: blur(6px); } }
+  @keyframes xf-blurB { 0%, 40% { opacity: 0; filter: blur(6px); } 70%, 100% { opacity: 1; filter: blur(0); } }
+  .xfp-slide_left .b { animation: 2s ease-in-out infinite xf-fromR; } .xfp-slide_right .b { animation: 2s ease-in-out infinite xf-fromL; } .xfp-slide_up .b { animation: 2s ease-in-out infinite xf-fromB; }
+  .xfp-smooth .a { animation: 2s ease-in-out infinite xf-toL; } .xfp-smooth .b { animation: 2s ease-in-out infinite xf-fromR; }
+  @keyframes xf-fromR { 0%, 30% { transform: translateX(100%); } 70%, 100% { transform: translateX(0); } }
+  @keyframes xf-fromL { 0%, 30% { transform: translateX(-100%); } 70%, 100% { transform: translateX(0); } }
+  @keyframes xf-fromB { 0%, 30% { transform: translateY(100%); } 70%, 100% { transform: translateY(0); } }
+  @keyframes xf-toL { 0%, 30% { transform: translateX(0); } 70%, 100% { transform: translateX(-100%); } }
+  .xfp-wipe .b { animation: 2s linear infinite xf-wipe; } @keyframes xf-wipe { 0%, 30% { clip-path: inset(0 0 0 100%); } 70%, 100% { clip-path: inset(0 0 0 0); } }
+  .xfp-circle .b { animation: 2s ease-in-out infinite xf-circle; } @keyframes xf-circle { 0%, 30% { clip-path: circle(0% at 50% 50%); } 70%, 100% { clip-path: circle(75% at 50% 50%); } }
+  .xfp-pixelize .a { animation: 2s steps(4) infinite xf-blurA; } .xfp-pixelize .b { animation: 2s steps(4) infinite xf-blurB; }
+  .xfp-squeeze .a { animation: 2s ease-in infinite xf-sqA; } .xfp-squeeze .b { animation: 2s ease-out infinite xf-sqB; }
+  @keyframes xf-sqA { 0%, 25% { transform: scaleX(1); } 50%, 100% { transform: scaleX(0); } }
+  @keyframes xf-sqB { 0%, 50% { transform: scaleX(0); } 75%, 100% { transform: scaleX(1); } }
+  @media (prefers-reduced-motion: reduce) { .xfp i { animation: none !important; } }
   .fxcard { display: flex; flex-direction: column; gap: 3px; align-items: stretch; text-align: left; padding: 4px; height: auto; font-weight: 400; }
   .fxcard b { font-size: 11px; } .fxcard span { font-size: 10px; color: var(--muted); line-height: 1.3; }
   .fxcard[aria-disabled="true"] { opacity: .5; }
@@ -682,6 +760,8 @@
   .scrsws input[type=color] { width: 28px; height: 24px; padding: 0; border: 0; background: none; }
   .edblk.scr { background-image: repeating-linear-gradient(135deg, #ffffff14 0 6px, transparent 6px 12px); height: 22px; top: 4px; padding: 0 8px; color: #fff; text-align: left; border: 1px solid #ffffff55; border-radius: var(--r-sm); }
   .edblk.scr.on { outline: 2px solid #fff; outline-offset: 1px; }
+  .edblk.scr .edscrh { position: absolute; right: 0; top: 0; bottom: 0; width: 8px; cursor: ew-resize; border-right: 3px solid #ffffffaa; }
+  .edblk.scr:not(.on) .edscrh { border-right-color: transparent; }
   .edblk.scr.start { background: #b4430f; } .edblk.scr.end { background: #a31230; }
   .edscrov { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 30; background: #000; cursor: pointer; }
   .stkgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: 6px; }
@@ -824,7 +904,12 @@
 
 <script src="/editor.js"></script>
 <script src="/stickers.js"></script>
+<script src="/color.js"></script>
+<script src="/assist.js"></script>
+<script src="/transitions.js"></script>
+<script src="/textlook.js"></script>
 <script src="/screens.js"></script>
+<script src="/sounds.js"></script>
 <script src="/storage.js"></script>
 <script src="/publish.js"></script>
 <script src="/lore_script.js"></script>
@@ -1462,7 +1547,7 @@ async function openProject(id) {
   $("#main").innerHTML = `
     <div class="pagehead"><div class="grow"><h1>${esc(p.name)}</h1><div class="sub" id="psub"></div></div><div class="row" id="pipehead"></div></div>
     <div id="pipeline"></div>
-    <div class="tabs">${tab("make", "Make Shorts")}${tab("shorts", "Shorts")}${tab("moments", "Moments")}</div>
+    <div class="tabs">${tab("make", "Make Shorts")}${tab("shorts", "Shorts")}${tab("moments", "Moments")}${tab("boss", "Boss Highlights")}</div>
     <div id="tabbody"></div>`;
   const assets = await api(`/v1/projects/${id}/assets`);
   if (assets[0]) {
@@ -1487,8 +1572,9 @@ async function refresh() {
   // Redraw Best moments only when the analysis changes: a redraw closes any open dropdown
   const key = an ? `${an.id}|${an.status}` : "";
   if (state.tab === "shorts") await renderShorts();
+  else if (state.tab === "boss") await renderBoss();
   else if (!state._momentsShown || state._momKey !== key) { state._momKey = key; await renderMoments(an); }
-  schedule(busy || (state.tab === "shorts" && state._shortsBusy) ? 1500 : 0);
+  schedule(busy || (state.tab === "shorts" && state._shortsBusy) || (state.tab === "boss" && state._bossBusy) ? 1500 : 0);
 }
 function schedule(ms) { stopPolling(); if (ms) { state.timer = pollLater(refresh, EV.up ? Math.max(ms, 5000) : ms); state.timerFn = refresh; } }
 function leaveDownloads() { state.dl = null; if (/^#(downloads|edit\/)/.test(location.hash)) history.replaceState(null, "", location.pathname); }
@@ -1781,7 +1867,41 @@ async function renderShorts() {
   body.innerHTML = `<div id="shortsHead">${head}</div>${bar}${list}`;
 }
 
-// Format Shorts have their own tab; the style tabs show the plain Shorts
+// Boss fights have their own flow: boss bars, parries, entrances and finishers only.
+// It reuses the reel review screen for preview, trim, reorder and render.
+const BOSS_STATUS = { picking: "Reading boss fights", review: "Ready to review", rendering: "Generating", done: "Done" };
+async function renderBoss() {
+  const body = $("#tabbody"); if (!body) return;
+  const pid = state.project.id;
+  let reels = [];
+  try { reels = await api(`/v1/projects/${pid}/boss-reels`); } catch (e) { body.innerHTML = `<div class="card err">${esc(e.message)}</div>`; return; }
+  if (state.project?.id !== pid || state.tab !== "boss") return;
+  state._bossBusy = reels.some(r => r.status === "picking" || r.status === "rendering");
+  $("#tn-boss") && ($("#tn-boss").textContent = reels.length || "");
+  body.innerHTML = `
+    <div class="card"><div class="row">
+      <div class="grow"><h2 style="margin:0">Boss fight highlights</h2>
+        <div class="small muted">Bosses only: entrances, parry chains, the cleanest exchanges and the finisher, with the aftermath. Regular enemies, cutscenes and deaths stay out. Everything below is editable before export.</div></div>
+      <button class="primary" onclick="bossNew(this)">${ic("plus")} New boss montage</button></div></div>
+    ${reels.length ? reels.map(r => `
+      <div class="rec"><div class="grow"><div class="name">${esc(r.name)}</div>
+        <div class="small muted">${esc(BOSS_STATUS[r.status] || r.status)} · ${r.moments} boss moment${r.moments === 1 ? "" : "s"} · ${r.picks} in the cut${r.created_at ? " · " + new Date(r.created_at).toLocaleString() : ""}</div></div>
+        <button onclick="openReel('${r.id}', 3)">${r.status === "done" ? "Open" : "Review"}</button>
+        <button class="ghost" onclick="bossDelete('${r.id}')">Delete</button></div>`).join("")
+      : `<div class="empty"><b>No boss montage yet</b>SPHURA reads the boss bar, parry timing and the AI's boss verdicts from this project's footage, then builds a montage you can trim and rearrange.<div class="row"><button class="primary" onclick="bossNew(this)">${ic("spark")} Find the boss fights</button></div></div>`}`;
+}
+async function bossNew(btn) {
+  if (btn) { btn.disabled = true; btn.textContent = "Starting…"; }
+  try {
+    const r = await api(`/v1/projects/${state.project.id}/boss-reels`, { method: "POST" });
+    openReel(r.id, 3);
+  } catch (e) { toast(e.message); if (btn) { btn.disabled = false; btn.textContent = "New boss montage"; } }
+}
+async function bossDelete(id) {
+  if (!await askBox({ title: "Delete this boss montage?", ok: "Delete montage", danger: true, body: "The exported video and your original files stay. Only this montage and its edit are removed." })) return;
+  try { await api(`/v1/reels/${id}`, { method: "DELETE" }); toast("Deleted"); renderBoss(); } catch (e) { toast(e.message); }
+}
+
 // New (planned, one-beat) Shorts by default; everything made the old way sits under "Old"
 function shortIn(c, k) {
   if (k === "all") return true;
@@ -2022,7 +2142,7 @@ async function showReels() {
   nav("reels");
   stopPolling(); leaveDownloads(); rlStop(); state.project = null; loadProjects();
   history.replaceState(null, "", "#reels");
-  const reels = await api("/v1/reels").catch(() => []);
+  const reels = (await api("/v1/reels").catch(() => [])).filter(r => (r.kind || "reel") !== "boss");
   const label = { importing: "Adding videos", analysing: "Analysing", picking: "Picking moments", review: "Ready to review", rendering: "Generating", done: "Done" };
   $("#main").innerHTML = `
     <div class="row"><div class="grow"><h1>Highlight reel</h1>
@@ -2037,8 +2157,9 @@ async function showReels() {
 }
 async function rlNew() { try { const r = await api("/v1/reels", { method: "POST", body: {} }); openReel(r.id, 1); } catch (e) { toast(e.message); } }
 async function rlDelete(id, list) {
-  if (!await askBox({ title: "Delete this highlight reel?", ok: "Delete reel", danger: true, body: "Uploaded copies of videos are removed too. Your original files and any exported video stay." })) return;
-  try { await api(`/v1/reels/${id}`, { method: "DELETE" }); toast("Deleted"); showReels(); } catch (e) { toast(e.message); }
+  const boss = !!(RL.r && RL.r.id === id && RL.r.kind === "boss");
+  if (!await askBox({ title: boss ? "Delete this boss montage?" : "Delete this highlight reel?", ok: boss ? "Delete montage" : "Delete reel", danger: true, body: boss ? "The exported video and your original files stay. Only this montage and its edit are removed." : "Uploaded copies of videos are removed too. Your original files and any exported video stay." })) return;
+  try { await api(`/v1/reels/${id}`, { method: "DELETE" }); toast("Deleted"); if (boss) rlBack(); else showReels(); } catch (e) { toast(e.message); }
 }
 
 async function openReel(id, step) {
@@ -2049,8 +2170,22 @@ async function openReel(id, step) {
   try { RL.r = await api(`/v1/reels/${id}`); } catch (e) { $("#main").innerHTML = `<div class="card err">${esc(e.message)}</div>`; return; }
   RL.step = step || rlAutoStep(); rlRender(); rlPoll();
 }
+function rlIsBoss() { return RL.r?.kind === "boss"; }
 function rlAutoStep() {
+  if (rlIsBoss()) return { picking: 3, review: 3, rendering: 5, done: 6 }[RL.r.status] || 3;
   return { importing: 1, analysing: 2, picking: 2, review: 3, rendering: 5, done: 6 }[RL.r.status] || 1;
+}
+function rlStepList() {
+  const defs = rlIsBoss()
+    ? [[3, "Review moments"], [4, "Customize & arrange"], [5, "Generate video"], [6, "Preview & export"]]
+    : RL_STEPS.map((t, i) => [i + 1, t]);
+  return defs.map(([step, label], i) => ({ step, label, no: i + 1 }));
+}
+function rlBack() {
+  if (rlIsBoss() && RL.r.project_id) {
+    const pid = RL.r.project_id;
+    RL.r = null; rlStop(); state.tab = "boss"; openProject(pid);
+  } else showReels();
 }
 function rlPoll() {
   rlStop();
@@ -2073,11 +2208,11 @@ function rlRender() {
   const can = [!busy, r.status === "analysing" || r.status === "picking", !busy && hasM, !busy && hasM, r.status === "rendering", !!r.output && !busy];
   const done = [r.sources.length > 0, hasM, hasM && r.picks_edited, false, !!r.output, false];
   $("#main").innerHTML = `
-    <div class="row"><button onclick="showReels()">← All reels</button>
+    <div class="row"><button onclick="rlBack()">← ${rlIsBoss() ? "Boss highlights" : "All reels"}</button>
       <input type="text" class="grow" style="font-size:18px;font-weight:700" value="${esc(r.name)}" onchange="rlCall('', {name: this.value}, 'PATCH')" title="Rename">
       <button class="ghost" onclick="rlDelete('${r.id}')">Delete</button></div>
-    <div class="rlsteps">${RL_STEPS.map((t, i) => `<div class="rlstep ${RL.step === i + 1 ? "on" : ""} ${done[i] && RL.step !== i + 1 ? "done" : ""} ${can[i] && RL.step !== i + 1 ? "click" : ""}"
-      ${can[i] ? `onclick="RL.step=${i + 1};rlRender()"` : ""}><b>Step ${i + 1}</b>${t}</div>`).join("")}</div>
+    <div class="rlsteps">${rlStepList().map(s => `<div class="rlstep ${RL.step === s.step ? "on" : ""} ${done[s.step - 1] && RL.step !== s.step ? "done" : ""} ${can[s.step - 1] && RL.step !== s.step ? "click" : ""}"
+      ${can[s.step - 1] ? `onclick="RL.step=${s.step};rlRender()"` : ""}><b>Step ${s.no}</b>${s.label}</div>`).join("")}</div>
     ${r.render?.error && !busy ? `<div class="card err">${r.render.error === "Cancelled" ? "Generating was cancelled." : esc(r.render.error)}</div>` : ""}
     <div id="rlbody"></div>`;
   rlBody();
@@ -2201,7 +2336,21 @@ function rlLengthPicker() {
     <span id="rlcust" ${custom ? "" : "hidden"}><input type="number" min="10" max="600" style="width:70px" value="${t}" onchange="rlSet({target_s:+this.value})"> s</span></label>`;
 }
 function rlReview(el) {
-  const r = RL.r, inPick = Object.fromEntries(r.picks.map(p => [p.moment_id, p]));
+  const r = RL.r;
+  if (r.status === "picking") {
+    el.innerHTML = rlIsBoss()
+      ? `<div class="card"><h2><span class="spin"></span> Reading the boss fights…</h2>
+        <div class="muted">Finding the boss bar, the parry chains, evaluated boss exchanges and the finishers across ${r.sources.length} video${r.sources.length === 1 ? "" : "s"}. The first scan of a long stream can take a few minutes; you can leave this page, it keeps going.</div></div>`
+      : `<div class="card"><h2><span class="spin"></span> Picking the best moments…</h2><div class="muted">This only takes a moment.</div></div>`;
+    return;
+  }
+  if (rlIsBoss() && !r.moments.length) {
+    el.innerHTML = `<div class="card"><h2>No boss fights found</h2>
+      <div class="muted">${esc(r.story || "SPHURA found no boss bar, boss verdict or finisher in this project.")}</div>
+      <div class="row" style="margin-top:12px"><button onclick="rlBack()">← Back to boss highlights</button></div></div>`;
+    return;
+  }
+  const inPick = Object.fromEntries(r.picks.map(p => [p.moment_id, p]));
   const byId = Object.fromEntries(r.moments.map(m => [m.id, m]));
   const pool = [...r.moments].sort((a, b) => b.score - a.score);
   const n = r.picks.filter(p => p.include).length;
@@ -2209,10 +2358,10 @@ function rlReview(el) {
     <div class="card"><div class="row">
       ${rlLengthPicker()}
       <div class="grow"></div>
-      <span class="small muted">${n} highlight${n === 1 ? "" : "s"} · <b style="color:var(--text)">${r.selected_s} s</b> of ${r.settings.target_s} s</span>
+      <span class="small muted">${n} ${rlIsBoss() ? "moment" : "highlight"}${n === 1 ? "" : "s"} · <b style="color:var(--text)">${r.selected_s} s</b> of ${r.settings.target_s} s</span>
       <button onclick="rlRegenerate(this)" title="Ask for a different selection and order">↻ Regenerate suggestions</button>
       <button class="primary" ${n ? "" : "disabled"} onclick="RL.step=4;rlRender()">Next: arrange →</button></div>
-      <div class="small muted" style="margin-top:8px">${esc(r.story || "")}${r.ai ? "" : " The AI judge is off, so moments are ranked on audio and motion only."}</div></div>
+      <div class="small muted" style="margin-top:8px">${esc(r.story || "")}${!rlIsBoss() && !r.ai ? " The AI judge is off, so moments are ranked on audio and motion only." : ""}</div></div>
     ${pool.map(m => {
       const p = inPick[m.id], on = !!(p && p.include), [a, b] = p ? [p.start_s, p.end_s] : rlTrim(m);
       const dup = m.dup_of && byId[m.dup_of];
@@ -2228,12 +2377,12 @@ function rlReview(el) {
              to <input type="number" step="0.5" min="0" value="${b}" onchange="rlEditPick('${m.id}','end_s',this.value)"> s <span class="muted">(${(b - a).toFixed(1)} s)</span></div>` : ""}</div>
         <div style="text-align:right"><div class="score">${m.score}<small> /100</small></div>
           <div class="small muted">engagement · ${Math.round(m.confidence * 100)}% sure</div>
-          <label class="row" style="justify-content:flex-end;margin-top:10px;gap:6px;cursor:pointer"><input type="checkbox" ${on ? "checked" : ""} onchange="rlToggle('${m.id}', this.checked)"> In the reel</label>
+          <label class="row" style="justify-content:flex-end;margin-top:10px;gap:6px;cursor:pointer"><input type="checkbox" ${on ? "checked" : ""} onchange="rlToggle('${m.id}', this.checked)"> In the cut</label>
           <button style="margin-top:8px" onclick="rlPreview('${m.source_id}',${a},${b})">${ic("play")} Preview</button></div></div>`;
     }).join("")}`;
 }
 async function rlSet(settings) { if (await rlCall("", { settings }, "PATCH")) rlBody(); }
-async function rlRegenerate(btn) { btn.disabled = true; if (await rlCall("/regenerate")) { RL.step = 2; rlRender(); rlPoll(); } else btn.disabled = false; }
+async function rlRegenerate(btn) { btn.disabled = true; if (await rlCall("/regenerate")) { RL.step = rlIsBoss() ? 3 : 2; rlRender(); rlPoll(); } else btn.disabled = false; }
 function rlSavePicks(redraw = true) {
   // Picks are saved as edited; a short pause batches quick changes
   clearTimeout(RL.save);
@@ -2756,12 +2905,63 @@ function loreShell() {
 }
 function loreHead() {
   const g = LS.ov.games;
-  $("#loregames").innerHTML = g.length > 1 ? `<div class="vers">${g.map(x => `<button class="${x.key === LS.game ? "on" : ""}" onclick="loreGame('${x.key}')">${esc(x.name)}</button>`).join("")}</div>` : "";
+  $("#loregames").innerHTML = (g.length > 1 ? `<div class="vers">${g.map(x => `<button class="${x.key === LS.game ? "on" : ""}" onclick="loreGame('${x.key}')">${esc(x.name)}</button>`).join("")}</div>` : "")
+    + `<button onclick="loreAddDlg()" title="Use one of your streams or VODs, of any game">${ic("plus")} Add game footage</button>`;
   $("#lorewarn").innerHTML = LS.ov.ai ? `<div class="card row small"><span class="grow" style="color:var(--accent2)">${esc(LS.ov.ai)}</span></div>` : "";
   const vids = loreVideos(), ix = vids.filter(v => v.status === "indexed").length;
   const tab = (k, label, n) => `<div class="tab ${LS.tab === k ? "active" : ""}" tabindex="0" onclick="loreTab('${k}')">${label}<span class="n">${n ?? ""}</span></div>`;
   $("#loretabs").innerHTML = tab("ideas", "Story ideas", LS.ideas?.ideas.length || "") + tab("scripts", "Scripts", LS.scripts?.length || "") + tab("footage", "Footage", vids.length ? `${ix}/${vids.length}` : "")
     + tab("sources", "Sources", LS.ideas?.sources.passages || "");
+}
+// Any game: pick one of your videos (a VOD you imported or a download) and say which game it is
+function loreGuessGame(title) {
+  let t = String(title || "").replace(/[_|]+/g, " ").replace(/\s+/g, " ").trim();
+  t = t.split(/\s+(?:day\s*\d+|part\s*\d+|ep(?:isode)?\.?\s*\d+|-\s|–|—|#|\(|\[)|\s+(?:live|gameplay|walkthrough|playthrough|stream)\b/i)[0].trim();
+  return t.toLowerCase().replace(/(^|[\s:'-])(\p{L})/gu, (m, a, b) => a + b.toUpperCase()).replace(/\b(Of|The|And|In|On|A|An|To)\b/g, (w, _, i) => i ? w.toLowerCase() : w);
+}
+function loreAddDlg(pre) {
+  const vids = LS.lib.filter(v => (v.project_id || v.download_id) && !/^Lore · /.test(v.title)); // not its own lore renders
+  if (!vids.length) return toast("Import a stream or VOD first (New stream), then come back here");
+  const known = LS.ov.known || [];
+  const pick = vids.find(v => v.key === pre) || vids.find(v => !v.game) || vids[0];
+  const d = document.createElement("div"); d.className = "edhelpdlg"; d.setAttribute("role", "dialog"); d.setAttribute("aria-modal", "true"); d.setAttribute("aria-labelledby", "loreaddt");
+  d.innerHTML = `<div class="card" style="max-width:600px"><h2 id="loreaddt">Make lore videos from any game</h2>
+    <div class="small muted">Pick your stream or VOD and say which game it is. Lore comes from Wikipedia, and from the game's community wiki if you add its link.</div>
+    <div class="edrow" style="margin-top:12px"><label for="loreaddv">Video</label><select id="loreaddv" class="grow">
+      ${vids.map(v => `<option value="${esc(v.key)}" ${v.key === pick.key ? "selected" : ""}>${esc(v.title)} · ${hms(v.duration_s || 0)}${v.game ? ` · ${esc((known.find(g => g.key === v.game) || {}).name || v.game)}` : ""}</option>`).join("")}</select></div>
+    <div class="edrow"><label for="loreaddg">Game</label><select id="loreaddg" class="grow">
+      ${known.map(g => `<option value="${esc(g.key)}">${esc(g.name)}</option>`).join("")}<option value="__new">A new game…</option></select></div>
+    <div id="loreaddnew"><div class="edrow"><label for="loreaddn">Name</label><input id="loreaddn" class="grow" maxlength="80" placeholder="e.g. Onimusha: Way of the Sword"></div>
+      <div class="edrow"><label for="loreaddw">Wiki link</label><input id="loreaddw" class="grow" maxlength="300" placeholder="Optional: https://onimusha.fandom.com"></div></div>
+    <label class="small" style="display:block;margin-top:8px"><input type="checkbox" id="loreaddi" checked> Start indexing it now (about 20–30 min per hour of footage, in the background)</label>
+    <div class="small err" id="loreadderr"></div>
+    <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="ghost" id="loreaddno">Cancel</button><button class="primary" id="loreaddyes">${ic("plus")} Add to Lore Studio</button></div></div>`;
+  const close = () => { d.remove(); document.removeEventListener("keydown", key); };
+  const key = e => { if (e.key === "Escape") close(); };
+  document.addEventListener("keydown", key);
+  d.addEventListener("pointerdown", e => { if (e.target === d) close(); });
+  document.body.appendChild(d);
+  const sync = () => {
+    // A video whose game SPHURA can tell is preselected; otherwise "a new game" named from its title
+    const v = vids.find(x => x.key === $("#loreaddv").value), g = $("#loreaddg");
+    g.value = v?.game && known.some(k => k.key === v.game) ? v.game : "__new";
+    $("#loreaddn").value = loreGuessGame(v?.title); newRow();
+  };
+  const newRow = () => { $("#loreaddnew").hidden = $("#loreaddg").value !== "__new"; };
+  $("#loreaddv").onchange = sync; $("#loreaddg").onchange = newRow; sync();
+  $("#loreaddno").onclick = close; $("#loreaddv").focus();
+  $("#loreaddyes").onclick = async () => {
+    const btn = $("#loreaddyes"), err = $("#loreadderr"), vkey = $("#loreaddv").value; err.textContent = "";
+    btn.disabled = true; btn.innerHTML = `<span class="spin"></span> Adding…`;
+    try {
+      let game = $("#loreaddg").value;
+      if (game === "__new") game = (await api("/v1/lore/games", { method: "POST", body: { name: $("#loreaddn").value.trim(), wiki: $("#loreaddw").value.trim() || null } })).key;
+      const r = await api("/v1/lore/assign", { method: "POST", body: { key: vkey, game } });
+      if ($("#loreaddi").checked) await api("/v1/lore/index", { method: "POST", body: { keys: [`p:${r.project_id}`] } }).catch(e => toast(e.message));
+      close(); LS.game = game; localStorage.setItem("sphura_lore_game", game); LS.tab = "footage"; LS.sel = null; LS.open = null;
+      toast("Added to Lore Studio"); loreLoad();
+    } catch (e) { err.textContent = e.message; btn.disabled = false; btn.innerHTML = `${ic("plus")} Add to Lore Studio`; }
+  };
 }
 function loreGame(k) { LS.game = k; localStorage.setItem("sphura_lore_game", k); LS.sel = null; LS.open = null; loreLoad(); }
 function loreTab(t) { LS.tab = t; loreHead(); loreBody(); }
@@ -2769,8 +2969,8 @@ function loreVideos() { return LS.lib.filter(v => v.game === LS.game); }
 function loreBody() {
   const el = $("#lorebody"); if (!el) return;
   if (!LS.ov.games.length) {
-    el.innerHTML = `<div class="empty"><b>No game footage yet</b>Lore Studio works with God of War Ragnarök and Phantom Blade Zero recordings. Add a stream or download one first.
-      <div class="row"><button class="primary" onclick="showNew()">${ic("plus")} New stream</button><button onclick="showDownloads('queue')">${ic("download")} Downloads</button></div></div>`;
+    el.innerHTML = `<div class="empty"><b>No game footage yet</b>Lore Studio works with any game: pick one of your streams or VODs and say which game it is.
+      <div class="row"><button class="primary" onclick="loreAddDlg()">${ic("plus")} Add game footage</button><button onclick="showNew()">${ic("plus")} New stream</button><button onclick="showDownloads('queue')">${ic("download")} Downloads</button></div></div>`;
     return;
   }
   if (LS.tab === "footage") return loreFootage(el);

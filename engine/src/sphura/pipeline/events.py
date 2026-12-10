@@ -29,7 +29,11 @@ BAR_ON = 0.02  # gold share of that strip that means a boss bar is showing
 BAR_MIN_S = 6.0  # a bar shorter than this is a flicker
 BAR_GAP_S = 1.5  # the bar may blink off this long mid-fight
 KILL_DRAIN = 0.6  # the bar's level at the end is under this share of its fullest
-PHASE_GAP_S = 30.0  # a bar back this soon after it went, with no death, is the boss's next phase
+BAR_EMPTY = 0.004  # a sliver of health still reads above this: the bar is at zero below it
+EMPTY_HOLD_S, EMPTY_SEEK_S = 0.75, 20.0  # zero this long means gone; looked for this far on
+BAR_LEFT_TOL = 0.025  # a bar frame's gold starts this close to the bar's left end
+BAR_DENSE = 0.5  # share of a bar run's frames that show it: a cutscene's gold flickers less
+PHASE_GAP_S = 45.0  # a bar back this soon after it went, with no death, is the boss's next phase
 DEATH_NEAR_S = (8.0, 15.0)  # a death this long before / after the bar goes means a loss
 PARRY_MIN = 0.009  # sparks + red burst share at the peak; an interrupted blow reads lower
 PARRY_ROWS = (0.1, 0.8)  # landscape: where in the frame the fight is
@@ -90,6 +94,32 @@ def bar_level(rgb: npt.NDArray[np.uint8], vertical: bool) -> Curve:
     strip = rgb[:, int(BAR_ROWS[0] * h) : int(BAR_ROWS[1] * h) + 1].astype(np.int16)
     gold = (strip[..., 0] > 150) & (strip[..., 1] > 100) & (strip[..., 2] < 90)
     return gold.mean(axis=(1, 2)).astype(np.float32)
+
+
+def bar_left(rgb: npt.NDArray[np.uint8], vertical: bool) -> Curve:
+    """Left end of the gold in the boss-bar strip per frame, as a share of the width (-1: no
+    gold). A real health bar always fills from the same left end; a cutscene's gold doesn't."""
+    n = rgb.shape[0]
+    if not vertical:
+        return np.full(n, -1.0, np.float32)
+    h, w = rgb.shape[1], rgb.shape[2]
+    strip = rgb[:, int(BAR_ROWS[0] * h) : int(BAR_ROWS[1] * h) + 1].astype(np.int16)
+    gold = ((strip[..., 0] > 150) & (strip[..., 1] > 100) & (strip[..., 2] < 90)).any(axis=1)
+    first = np.argmax(gold, axis=1).astype(np.float32) / w
+    return np.where(gold.any(axis=1), first, -1.0).astype(np.float32)
+
+
+def anchored(bar: Curve, left: Curve | None) -> Curve:
+    """The bar curve with frames whose gold doesn't start at the bar's left end set to 0. The
+    left end is the most common one among the frames showing gold."""
+    if left is None or len(left) != len(bar):
+        return bar
+    seen = left[(bar >= BAR_ON) & (left >= 0)]
+    if seen.size == 0:
+        return bar
+    vals, counts = np.unique(np.round(seen, 2), return_counts=True)
+    anchor = float(vals[int(np.argmax(counts))])
+    return np.where(np.abs(left - anchor) <= BAR_LEFT_TOL, bar, 0.0).astype(np.float32)
 
 
 # Landscape boss bars (Phantom Blade Zero): the white health bar is too thin for the small
@@ -175,9 +205,13 @@ def merge(deaths: list[Death], gap_s: float = 3.0) -> list[Death]:
     return out
 
 
-def detect_kills(t0: float, bar: Curve, deaths: list[Death], min_peak: float = 0.0) -> list[Kill]:
+def detect_kills(
+    t0: float, bar: Curve, deaths: list[Death], min_peak: float = 0.0, left: Curve | None = None
+) -> list[Kill]:
     """Boss kills in one stretch: the bar showed for a while, had drained by the time it went
-    away, and no death came near. Bars cut off by either end of the stretch are skipped."""
+    away, and no death came near. Bars cut off by either end of the stretch are skipped.
+    `left` (bar_left) drops gold that isn't the bar, such as a cutscene's."""
+    bar = anchored(bar, left)
     on = bar >= BAR_ON
     gap = int(BAR_GAP_S * FPS)
     i, n = 0, len(on)
@@ -193,6 +227,9 @@ def detect_kills(t0: float, bar: Curve, deaths: list[Death], min_peak: float = 0
             j += 1
         runs.append((i, last + 1))
         i = j
+    # Flicker (gold in a cutscene, a menu) is short or patchy: never a phase of the fight
+    runs = [(a, b) for a, b in runs
+            if (b - a) / FPS >= BAR_MIN_S and float(np.mean(on[a:b])) >= BAR_DENSE]  # fmt: skip
     # A boss with phases: the bar goes (cutscene, transformation) and returns full. One fight,
     # so the kill is the end of the last phase.
     merged: list[tuple[int, int]] = []
@@ -212,10 +249,38 @@ def detect_kills(t0: float, bar: Curve, deaths: list[Death], min_peak: float = 0
         peak = float(np.max(bar[a:b]))
         if peak < min_peak or tail > KILL_DRAIN * peak:
             continue
-        end = t0 + b / FPS
+        end = t0 + _empty_at(bar, b) / FPS
         if any(end - DEATH_NEAR_S[0] <= d.start_s <= end + DEATH_NEAR_S[1] for d in deaths):
             continue
         out.append(Kill(t0 + a / FPS, end))
+    return out
+
+
+def _empty_at(bar: Curve, b: int) -> int:
+    """Frame the bar really hits zero, from where it stopped reading as a bar: a boss on its
+    last sliver of health still has a few gold pixels, so the fight goes on until those go."""
+    hold, last = int(EMPTY_HOLD_S * FPS), b
+    for j in range(b, min(len(bar), b + int(EMPTY_SEEK_S * FPS))):
+        if bar[j] > BAR_EMPTY:
+            last = j + 1
+        elif j - last >= hold:
+            break
+    return last
+
+
+def merge_kills(kills: list[Kill], deaths: list[Death]) -> list[Kill]:
+    """One fight across scan stretches: a "kill" whose bar comes back within PHASE_GAP_S with
+    no death between was a phase change (transformation, cutscene), so the fight ends with
+    the next one. Overlapping finds of the same kill count once."""
+    out: list[Kill] = []
+    for k in sorted(kills, key=lambda x: x.start_s):
+        if out:
+            prev = out[-1]
+            between = any(prev.end_s - DEATH_NEAR_S[0] <= d.start_s <= k.start_s for d in deaths)
+            if k.start_s <= prev.end_s or (k.start_s - prev.end_s <= PHASE_GAP_S and not between):
+                out[-1] = Kill(prev.start_s, max(prev.end_s, k.end_s))
+                continue
+        out.append(k)
     return out
 
 

@@ -91,6 +91,12 @@ class SqliteLoreRepository:
                 ],
             )
 
+    def set_game(self, asset_id: str, game: str) -> None:
+        """A video given a game after it was indexed: its scenes move with it."""
+        with self._db.tx() as c:
+            c.execute("UPDATE lore_scenes SET game=? WHERE asset_id=?", (game, asset_id))
+            c.execute("UPDATE lore_index SET game=? WHERE asset_id=?", (game, asset_id))
+
     def scenes(self, game: str | None = None, asset_id: str | None = None) -> list[dict[str, Any]]:
         sql, args = "SELECT * FROM lore_scenes WHERE 1=1", []
         if game:

@@ -5,6 +5,8 @@ treat them like any other plan."""
 
 from __future__ import annotations
 
+import math
+import re
 from collections import Counter
 from difflib import SequenceMatcher
 
@@ -20,9 +22,19 @@ REACT_BEFORE_S, REACT_AFTER_S = 14.0, 5.0
 REACT_MIN_S, REACT_MAX_S = 8.0, 30.0
 PARRY_GAP_S, PARRY_BEFORE_S, PARRY_AFTER_S, PARRY_MAX_S = 8.0, 3.0, 2.5, 30.0
 COMEBACK_DEATHS = (2, 3)  # fewest and most deaths shown
-COMEBACK_BEFORE_S, COMEBACK_AFTER_S = 5.0, 1.5  # each death: the blow, then the fall
+COMEBACK_BEFORE_S, COMEBACK_AFTER_S = 4.5, 1.5  # each death: the blow, then the fall
 COMEBACK_LOOKBACK_S = 1200.0  # deaths this far before the kill can belong to the same boss
 KILL_BEFORE_S, KILL_AFTER_S = 13.0, 7.0  # the finale, then the boss's fall and the victory beat
+# Many bosses die in a cutscene after the bar empties: the last blows and the bar hitting zero,
+# into the cutscene's first beat, then straight to the moment the boss is killed in it
+FINALE_BLOW_S, FINALE_CUT_IN_S = 11.0, 3.5
+CUTSCENE_KILL_S = (3.0, 90.0)  # where after the empty bar a judged defeat can sit
+CUTSCENE_BEFORE_S, CUTSCENE_AFTER_S = 2.5, 9.5
+_DEFEAT = re.compile(
+    r"defeat|\bkill|\bdies\b|\bdied\b|\bdeath\b|\bfalls?\b|slain|finish|"
+    r"destroy|vanquish|collaps|final blow|behead|executes?",
+    re.IGNORECASE,
+)
 DEATH_BEFORE_S, DEATH_AFTER_S = 35.0, 6.0  # the lead-in from the boss's entrance, the fall
 BOSS_LOOKBACK_S = 120.0  # a boss seen this long before a death is the one that killed you
 COMBO_S, COMBO_AFTER_S, COMBO_MIN_RATE = 30.0, 3.0, 0.5  # window, past the payoff, hits per s
@@ -213,6 +225,43 @@ def fullfight_title(boss: str) -> str:
     return f"{boss} - Full Boss Fight"
 
 
+def _cutscene_kill(k: Kill, ms: list[HighlightCandidate]) -> float | None:
+    """Source time a judged moment shows the boss defeated, in the cutscene that follows the
+    empty bar; None when no judged moment there says so."""
+    best: float | None = None
+    for c in ms:
+        j = c.judgement
+        if j is None or not j.payoff_seen or j.payoff_s is None:
+            continue
+        if not k.end_s + CUTSCENE_KILL_S[0] <= j.payoff_s <= k.end_s + CUTSCENE_KILL_S[1]:
+            continue
+        if _DEFEAT.search(" ".join([j.what_happens or "", *j.tags])) and (
+            best is None or j.payoff_s < best
+        ):
+            best = j.payoff_s
+    return best
+
+
+def finale_parts(k: Kill, ds: list[Death], ms: list[HighlightCandidate]) -> list[TimeRange]:
+    """The finish of a boss fight as the viewer needs it: the last blows and the bar hitting
+    zero, then (when the boss dies in a cutscene) the moment it is killed there. One piece when
+    the two are close; the plain finale when no cutscene kill was judged."""
+    nxt = min((d.start_s for d in ds if d.start_s >= k.end_s), default=math.inf)
+    p = _cutscene_kill(k, ms)
+    if p is not None and p < nxt:
+        blow = TimeRange(max(k.start_s, k.end_s - FINALE_BLOW_S), k.end_s + FINALE_CUT_IN_S)
+        a, b = max(blow.end_s + 1.0, p - CUTSCENE_BEFORE_S), min(p + CUTSCENE_AFTER_S, nxt)
+        if b - a >= 2.0:
+            if a - blow.end_s < 3.0:
+                return [TimeRange(blow.start_s, b)]
+            return [blow, TimeRange(a, b)]
+    return [_finale(k, ds)]
+
+
+def _span(parts: list[TimeRange]) -> TimeRange:
+    return TimeRange(parts[0].start_s, parts[-1].end_s)
+
+
 def _finale(k: Kill, ds: list[Death]) -> TimeRange:
     """The last seconds before the boss bar goes and the boss's fall after it; never into the
     next death screen."""
@@ -240,12 +289,18 @@ def kill_plans(
             assert j is not None
             names = Counter(n for c in near if c.judgement for n in c.judgement.names)
             boss = names.most_common(1)[0][0] if names else ""
-            fin = _finale(k, (deaths or {}).get(asset_id, []))
+            parts = finale_parts(k, (deaths or {}).get(asset_id, []), ms)
+            fin = _span(parts)
             start, end = fin.start_s, fin.end_s
+            why = (
+                f"{boss or 'The boss'} falls: the last {end - start:.0f}s."
+                if len(parts) == 1
+                else f"{boss or 'The boss'} falls: the last blows, then the kill in the cutscene."
+            )
             out.append(Plan(f"kill:{asset_id[:8]}:{int(k.end_s)}", "kill", [anchor.id], j.title,
-                            f"{boss or 'The boss'} falls: the last {end - start:.0f}s.", ["A", "C"],
-                            7.0 + 0.3 * j.intensity + (1.0 if boss else 0.0),
-                            [boss] if boss else [], TimeRange(start, end), "kill",
+                            why, ["A", "C"], 7.0 + 0.3 * j.intensity + (1.0 if boss else 0.0),
+                            [boss] if boss else [], fin, "kill",
+                            parts if len(parts) > 1 else [],
                             link=fullfight_title(boss) if boss else ""))  # fmt: skip
     return out
 
@@ -335,6 +390,8 @@ def fullfight_plans(moments: list[HighlightCandidate], kills: dict[str, list[Kil
         ms = [c for c in moments if c.asset_id == asset_id and c.judgement]
         for k in ks:
             start, end = max(k.start_s - FULLFIGHT_PAD_S[0], 0.0), k.end_s + FULLFIGHT_PAD_S[1]
+            if (p := _cutscene_kill(k, ms)) is not None:  # the fight ends when the boss dies
+                end = max(end, p + CUTSCENE_AFTER_S)
             near = [c for c in ms if c.range.start_s <= k.end_s and c.range.end_s >= k.start_s]
             if not near or not FULLFIGHT_MIN_S <= end - start <= FULLFIGHT_MAX_S:
                 continue
@@ -419,15 +476,20 @@ def comeback_plans(
             assert j is not None
             names = Counter(x for c in near if c.judgement for x in c.judgement.names)
             boss = names.most_common(1)[0][0] if names else ""
-            finale = _finale(k, ds)
+            parts = finale_parts(k, ds, ms)
+            finale = _span(parts)
+            won = _cutscene_kill(k, ms)  # the defeat itself, when it plays in a cutscene
+            kill_s = won if won is not None and finale.start_s <= won <= finale.end_s else k.end_s
             segs = [
                 TimeRange(max(d.start_s - COMEBACK_BEFORE_S, 0.0), d.start_s + COMEBACK_AFTER_S)
                 for d in mine
-            ] + [finale]
+            ] + parts
             out.append(Plan(f"comeback:{asset_id[:8]}:{int(k.end_s)}", "comeback", [anchor.id],
                             j.title, f"{boss or 'The boss'}: {len(mine)} deaths, then the kill.",
                             ["A", "C"], 9.0 + 0.8 * len(mine) + (1.0 if boss else 0.0),
-                            [boss] if boss else [], finale, "comeback", segs))  # fmt: skip
+                            [boss] if boss else [], finale, "comeback", segs,
+                            events=[{"role": "death", "src_s": round(d.start_s, 2)} for d in mine]
+                            + [{"role": "kill", "src_s": round(kill_s, 2)}]))  # fmt: skip
     return out
 
 

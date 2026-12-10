@@ -317,6 +317,7 @@ def build_local_engine(settings: Settings) -> LocalEngine:
         llm,
         settings.data_dir,
         people,
+        screen_events,
     )
     automake = AutoMakeService(settings.data_dir, clips, queries)
     publish = PublishService(

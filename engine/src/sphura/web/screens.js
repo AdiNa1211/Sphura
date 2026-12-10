@@ -19,6 +19,7 @@ async function edScrLoad() {
     }
   } catch (e) { edScr.err = e.message; }
   if (ed.tab === "screens") edInspector();
+  if (ed.sel?.kind === "scr") edScrStill(ed.sel.i);
 }
 const edScrItem = k => edScr.items[k].find(i => i.id === edScr.sel[k]);
 
@@ -49,6 +50,7 @@ function edScrEdit(kind, patch) {
     } catch (e) { edScr.err = e.message; }
     if (ed.tab === "screens" && !document.activeElement?.matches?.("#edinspector input[type=text]")) edInspector();
     else document.querySelectorAll("#edinspector .scrcard.on img").forEach(im => im.src = it.thumb);
+    if (edScr.play?.dataset?.still === kind) edScr.play.src = it.thumb;
   }, 600);
 }
 function edScrUse(kind) {
@@ -114,10 +116,45 @@ function edScrStop() { edScr.play?.remove(); edScr.play = null; }
 function edScrFocus(kind) {
   edScr.sel[kind] = ed.st.screens?.[kind]?.id || edScr.sel[kind];
   ed.sel = { kind: "scr", i: kind }; ed.multi = []; edMarkSel(); edInspector(); edToolbar();
+  const ins = $("#edinspector"); if (ins) ins.scrollTop = 0;
+  edScrStill(kind);
+}
+// The selected screen's frame over the preview, so its edits are seen where they land.
+// Click it to play the screen; any other selection takes it away (edMarkSel).
+function edScrStill(kind) {
+  const fr = $("#edframe"), u = ed.st.screens?.[kind];
+  const it = u && edScr.items[kind].find(i => i.id === u.id);
+  if (!fr || !it || ed.orig) return;
+  edScrStop();
+  const im = document.createElement("img");
+  im.className = "edscrov"; im.src = it.thumb; im.alt = ""; im.dataset.still = kind;
+  im.title = "Click to play this screen"; im.onclick = () => edScrPlayUsed(kind);
+  fr.appendChild(im); edScr.play = im;
+}
+// Drag the right edge of a screen on the timeline to change how long it plays.
+function edScrResize(ev, kind) {
+  ev.preventDefault(); ev.stopPropagation(); edScrFocus(kind);
+  const u = ed.st.screens?.[kind]; if (!u) return;
+  const [lo, hi] = kind === "start" ? [1, 5] : [1.5, 8], x0 = ev.clientX, d0 = +u.duration_s;
+  let raf = 0;
+  const move = e => {
+    u.duration_s = Math.round(Math.min(hi, Math.max(lo, d0 + (e.clientX - x0) / ed.pps)) * 10) / 10;
+    if (!raf) raf = requestAnimationFrame(() => { raf = 0; edDraw(); });
+  };
+  const up = async () => {
+    window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up);
+    if (Math.abs(u.duration_s - d0) < 0.05) return;
+    const it = edScrItem(kind);
+    if (it && it.id === u.id) { edScrEdit(kind, { duration_s: u.duration_s }); edInspector(); return; }
+    try { await api(`/v1/screens/${u.id}`, { method: "PUT", body: { duration_s: u.duration_s } }); }
+    catch (e) { u.duration_s = d0; edDraw(); return toast(e.message); }
+    edCommit(`Change ${SCR_SLOTS[kind][0].toLowerCase()} length`); edDraw(); edInspector();
+  };
+  window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
 }
 function edDrawScr() { edDraw(); }
 
-function edScrBox(kind) {
+function edScrBox(kind, focus = false) {
   const [label, hint] = SCR_SLOTS[kind], list = edScr.items[kind], it = edScrItem(kind), used = ed.st.screens?.[kind];
   const cards = list.map(i => `<button class="scrcard ${i.id === edScr.sel[kind] ? "on" : ""} ${used?.id === i.id ? "used" : ""}" onclick="edScrPick('${kind}','${i.id}')" aria-pressed="${i.id === edScr.sel[kind]}" title="${esc(i.title.replace(/\*/g, ""))}">
       <img src="${esc(i.thumb)}" alt="${esc(i.title.replace(/\*/g, ""))}" loading="lazy">${used?.id === i.id ? `<b>In use</b>` : ""}</button>`).join("");
@@ -136,14 +173,22 @@ function edScrBox(kind) {
         <button onclick="edScrPlay('${kind}','${it.id}')">${ic("play")} Preview</button>
         ${used?.id === it.id ? `<button onclick="edScrClear('${kind}')">${ic("trash")} Remove from Short</button>` : `<button class="primary" onclick="edScrUse('${kind}')">${ic("plus")} Use as ${label.toLowerCase()}</button>`}
         <button class="ghost" onclick="edScrDelete('${kind}','${it.id}')" aria-label="Delete this option">${ic("trash")}</button></div></div>` : "";
-  return `<div class="sect"><h2>${label}</h2>
-    <div class="edhint" style="margin:0 0 8px">${hint}.${used ? ` In use: <b>${esc(used.title)}</b> (${(+used.duration_s).toFixed(1)} s).` : " Not added: the Short has none."}</div>
-    <div class="row" style="gap:6px"><button class="${list.length ? "" : "primary"}" onclick="edScrGenerate('${kind}')" ${edScr.busy[kind] ? "disabled" : ""}>${edScr.busy[kind] ? `<span class="spin"></span> Writing options…` : `${ic("spark")} ${list.length ? "Regenerate" : kind === "end" ? "Generate end screens" : "Generate start screens"}`}</button></div>
+  const gen = `<div class="row" style="gap:6px"><button class="${list.length ? "" : "primary"}" onclick="edScrGenerate('${kind}')" ${edScr.busy[kind] ? "disabled" : ""}>${edScr.busy[kind] ? `<span class="spin"></span> Writing options…` : `${ic("spark")} ${list.length ? "Regenerate" : kind === "end" ? "Generate end screens" : "Generate start screens"}`}</button></div>`;
+  const head = `<h2>${label}</h2>
+    <div class="edhint" style="margin:0 0 8px">${hint}.${used ? ` In use: <b>${esc(used.title)}</b> (${(+used.duration_s).toFixed(1)} s).` : " Not added: the Short has none."}${focus ? " Drag its right edge on the timeline to change the length." : ""}</div>`;
+  if (focus) return `<div class="sect">${head}${edit}
+    <h3 class="small muted" style="margin:14px 0 6px">Other designs</h3>${gen}
+    ${list.length ? `<div class="scrgrid">${cards}</div>` : ""}</div>`;
+  return `<div class="sect">${head}${gen}
     ${list.length ? `<div class="scrgrid">${cards}</div>` : ""}${edit}</div>`;
 }
 function edScrTab() {
   if (edScr.clip !== ed.st.id) { edScr.clip = ed.st.id; setTimeout(edScrLoad, 0); }
-  return `${edScr.err ? `<div class="edhint" style="color:var(--bad)">${esc(edScr.err)}</div>` : ""}${edScrBox("start")}${edScrBox("end")}
+  const err = edScr.err ? `<div class="edhint" style="color:var(--bad)">${esc(edScr.err)}</div>` : "";
+  const f = ed.sel?.kind === "scr" && ed.st.screens?.[ed.sel.i] ? ed.sel.i : null;
+  if (f) return `${err}${edScrBox(f, true)}
+    <button class="ghost small" onclick="ed.sel=null;edMarkSel();edTab('screens')">Show both screens</button>`;
+  return `${err}${edScrBox("start")}${edScrBox("end")}
     <div class="edhint">Screens are never added on their own. Nothing from Make Shorts touches them. Exports play the start screen first and the end screen last; the Subscribe message exists only on end screens.</div>`;
 }
 
@@ -153,7 +198,7 @@ function edScrTail() { return ed && !ed.orig ? +ed.st.screens?.end?.duration_s |
 function edSpan() { return edTotal() + edScrOff() + edScrTail(); }
 function edScrBlocks(total, pps) {
   const s = ed.st.screens || {};
-  const chip = k => s[k] ? `<button class="edblk scr ${k} ${edIsSel("scr", k) ? "on" : ""}" data-scr="${k}" style="transform:translateX(${edScrX(k, total, pps)}px);width:${Math.max(24, s[k].duration_s * pps)}px" title="${SCR_SLOTS[k][0]}: ${esc(s[k].title)} · ${(+s[k].duration_s).toFixed(1)} s. ${k === "start" ? "The Short begins right after it." : "Plays right after the Short."}"><span>${SCR_SLOTS[k][0]} · ${(+s[k].duration_s).toFixed(1)} s</span></button>` : "";
+  const chip = k => s[k] ? `<button class="edblk scr ${k} ${edIsSel("scr", k) ? "on" : ""}" data-scr="${k}" style="transform:translateX(${edScrX(k, total, pps)}px);width:${Math.max(24, s[k].duration_s * pps)}px" title="${SCR_SLOTS[k][0]}: ${esc(s[k].title)} · ${(+s[k].duration_s).toFixed(1)} s. ${k === "start" ? "The Short begins right after it." : "Plays right after the Short."}"><span>${SCR_SLOTS[k][0]} · ${(+s[k].duration_s).toFixed(1)} s</span><i class="edscrh" title="Drag to change length"></i></button>` : "";
   return chip("start") + chip("end") || `<span class="ednone">No start or end screen: add one from the Screens tab</span>`;
 }
 // Timeline x of a screen: the start sits at 0, the end right after the Short.

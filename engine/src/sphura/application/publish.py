@@ -19,6 +19,7 @@ from typing import Any
 
 from sphura.application.clips import final_fresh
 from sphura.domain.errors import ConflictError, NotFoundError, SphuraError
+from sphura.domain.models import JobStatus
 from sphura.infrastructure.persistence.sqlite.publish import (
     ACTIVE,
     Publish,
@@ -106,6 +107,8 @@ class PublishService:
 
     def start(self) -> None:
         for p in self._repo.interrupted():  # a restart resumes from YouTube's confirmed byte
+            if p.status == "exporting":  # the export job resumes in the render queue
+                continue
             self._repo.update(p, status="finishing" if p.video_id else "queued", step="")
         self._closing.clear()
         self._worker = threading.Thread(target=self._run, daemon=True, name="publish")
@@ -414,12 +417,10 @@ class PublishService:
         st = self.status()
         prev = [self._view(p) for p in self._repo.of_source(kind, sid)]
         warnings = []
-        if src["fresh"] is False:
-            warnings.append("You edited this Short after its last export. Export again to "
-                            "publish the latest version.")  # fmt: skip
-        elif src["fresh"] is None:
-            warnings.append("This export is older than Publish, so SPHURA can't tell whether "
-                            "it has your latest edits. Export again to be sure.")  # fmt: skip
+        if src["fresh"] is not True:
+            warnings.append("You edited this Short after its last export (or SPHURA can't "
+                            "tell). Publishing exports it again first, with your start and "
+                            "end screens, and uploads that file.")  # fmt: skip
         long_ok = ((st.get("channel") or {}).get("long_uploads") or "") == "allowed"
         if dur > LONG_UPLOAD_S and not long_ok:
             warnings.append("Videos over 15 minutes need a verified channel (phone "
@@ -540,17 +541,20 @@ class PublishService:
         kind, sid = str(req.get("kind")), str(req.get("source_id"))
         src = self._source(kind, sid)
         path = Path(src["file"]) if src["file"] else None
-        if path is None or not path.is_file():
+        # A Short whose export is older than its edit is exported again first: uploading the
+        # old file loses what changed since (start and end screens are only in exports)
+        stale = kind == "clip" and (src["fresh"] is not True or path is None or not path.is_file())
+        if not stale and (path is None or not path.is_file()):
             raise SphuraError("The exported video file is missing. Export it again.")
-        key = file_key(path)
-        if req.get("file_key") and req["file_key"] != key:
+        key = file_key(path) if path is not None and path.is_file() else ""
+        if not stale and req.get("file_key") and req["file_key"] != key:
             raise ConflictError("The exported file changed since you opened this panel. "
                                 "Close it and open Publish again.")  # fmt: skip
         mine = self._repo.of_source(kind, sid)
         if any(p.status in ACTIVE for p in mine):
             raise ConflictError("This video is already being published")
         done = next((p for p in mine if p.status == "done" and p.file_key == key), None)
-        if done and not req.get("allow_repeat"):
+        if done and not stale and not req.get("allow_repeat"):
             raise ConflictError("This exact file is already on YouTube. Tick 'Upload it again "
                                 "as a new video' to publish a second copy.")  # fmt: skip
         if self.quota()["uploads"] >= UPLOADS_PER_DAY:
@@ -563,13 +567,17 @@ class PublishService:
         known = self._thumbs_known(kind, sid)
         preview = thumb or (known[0]["path"] if known else None)  # for the history list
         ch = st["channel"] or {}
+        export_job = self._clips.rerender(sid).id if stale else None
         p = Publish(
-            kind=kind, source_id=sid, file_path=str(path), file_key=key,
-            title=meta["body"]["snippet"]["title"], size_bytes=path.stat().st_size,
+            kind=kind, source_id=sid, file_path=str(path or ""), file_key=key,
+            title=meta["body"]["snippet"]["title"],
+            size_bytes=path.stat().st_size if key and path is not None else 0,
+            status="exporting" if export_job else "queued",
+            step="Exporting your latest edit" if export_job else "",
             meta={**meta, "thumbnail": thumb, "preview": preview,
                   "playlist_id": req.get("playlist_id") or None,
                   "playlist_title": req.get("playlist_title") or "",
-                  "is_short": bool(req.get("is_short"))},
+                  "is_short": bool(req.get("is_short")), "export_job": export_job},
             channel_id=ch.get("id", ""), channel_title=ch.get("title", ""),
         )  # fmt: skip
         self._repo.add(p)
@@ -648,7 +656,7 @@ class PublishService:
             live = self._live.get(pid)
             if live:
                 live["stop"].set()
-            elif p.status in ("queued", "failed"):
+            elif p.status in ("queued", "failed", "exporting"):
                 self._repo.update(p, status="cancelled", step="", session_uri=None)
         return self._view(self._get(pid))
 
@@ -713,7 +721,8 @@ class PublishService:
         d["studio_url"] = (
             f"https://studio.youtube.com/video/{p.video_id}/edit" if p.video_id else None
         )
-        d["can_cancel"] = not p.video_id and p.status in ("queued", "uploading", "failed")
+        d["can_cancel"] = not p.video_id and p.status in ("exporting", "queued", "uploading",
+                                                          "failed")  # fmt: skip
         d["can_retry"] = p.status in ("failed", "cancelled")
         live = self._live.get(p.id)
         if live:
@@ -728,7 +737,8 @@ class PublishService:
             self._wake.wait(5)
             self._wake.clear()
             while not self._closing.is_set():
-                todo = [p for p in self._repo.all() if p.status in ("queued", "finishing")]
+                todo = [p for p in self._repo.all()
+                        if p.status in ("exporting", "queued", "finishing")]  # fmt: skip
                 if not todo:
                     break
                 p = min(todo, key=lambda x: x.created_at)
@@ -743,6 +753,8 @@ class PublishService:
         with self._lock:
             self._live[p.id] = live
         try:
+            if p.status == "exporting" and not self._await_export(p, live):
+                return
             if not p.video_id:
                 video = self._upload(p, live)
                 if video is None:
@@ -759,6 +771,46 @@ class PublishService:
         finally:
             with self._lock:
                 self._live.pop(p.id, None)
+
+    def _await_export(self, p: Publish, live: dict[str, Any]) -> bool:
+        """Waits for the export started by publish(); then uploads exactly that file, after
+        checking it is the Short as it is now (screens, cuts, text). False: stopped."""
+        job_id = str(p.meta.get("export_job") or "")
+        while True:
+            if live["stop"].wait(2) or self._closing.is_set():
+                if not live["shutdown"]:
+                    self._repo.update(p, status="cancelled", step="")
+                return False
+            try:
+                job = self._clips.job(job_id)
+            except NotFoundError:
+                self._repo.update(p, status="failed", step="", error="The export was lost. "
+                                  "Export the Short, then publish again.")  # fmt: skip
+                return False
+            if job.status == JobStatus.SUCCEEDED:
+                break
+            if job.status in (JobStatus.FAILED, JobStatus.CANCELLED):
+                why = job.error or ("cancelled" if job.status == JobStatus.CANCELLED else "")
+                self._repo.update(p, status="failed", step="",
+                                  error=f"The export didn't finish: {why}".strip(": "))  # fmt: skip
+                return False
+            pct = round(job.progress * 100)
+            self._repo.update(p, step=f"Exporting your latest edit · {pct}%", progress=0.0)
+        clip = self._clip_repo.get(p.source_id)
+        out = self._clip_repo.output_of(p.source_id) if clip else None
+        path = Path(out) if out else None
+        if (
+            clip is None
+            or path is None
+            or not path.is_file()
+            or final_fresh(clip, path) is not True
+        ):
+            self._repo.update(p, status="failed", step="", error="The Short changed while it "
+                              "was exporting. Open Publish again.")  # fmt: skip
+            return False
+        self._repo.update(p, status="queued", step="", file_path=str(path),
+                          file_key=file_key(path), size_bytes=path.stat().st_size)  # fmt: skip
+        return True
 
     def _upload(self, p: Publish, live: dict[str, Any]) -> dict[str, Any] | None:
         path = Path(p.file_path)

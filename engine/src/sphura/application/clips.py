@@ -36,8 +36,9 @@ from sphura.domain.models import (
     MediaAsset,
     TextOverlay,
     TimeRange,
+    new_id,
 )
-from sphura.pipeline import fxspec, reframe
+from sphura.pipeline import enhance, fxspec, keyframes, looks, reframe, sfx, textlook, transitions
 from sphura.pipeline.candidates import FINALE
 from sphura.pipeline.captions import CAPTION_PRESETS, apply_known, caption_preset
 from sphura.pipeline.clips import build_clip, dead_air_ok, snap_to_sentences
@@ -71,6 +72,8 @@ from sphura.pipeline.planner import (
 )
 from sphura.pipeline.planner import cut as cut_plan
 from sphura.pipeline.playbooks import TITLE_STYLE, overlap, playbook_plans
+from sphura.pipeline.sounds import from_events as sounds_from_events
+from sphura.pipeline.sounds import sanitize as sanitize_sounds
 from sphura.pipeline.preferences import TasteModel
 from sphura.pipeline.ranking import RankedHighlight, shortlist, shortlist_explained, tier_reason
 from sphura.pipeline.reframe import plan_reframe
@@ -105,6 +108,9 @@ def shorts_folder(project_name: str) -> Path:
 def slugify(text: str, limit: int = 40) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
     return slug[:limit].rstrip("-") or "clip"
+
+
+AUDIO_EXT = {".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg", ".opus"}
 
 
 def _worthy(
@@ -423,6 +429,7 @@ class ClipService:
             )
             + (f"\n{titles}" if titles else "")
         )
+        keep_sounds = old is not None and old.publish.get("sounds_edited")
         if old is not None and old.publish.get("edited"):
             clip.publish = dict(old.publish)
         else:
@@ -435,6 +442,11 @@ class ClipService:
                 "description": f"{desc}\n\nFull fight: {plan.link}".strip(),
             }
         read = [x for m in moments.values() if m.judgement for x in m.judgement.dialogue]
+        if plan.events and old is not None and keep_sounds:
+            clip.publish = {**clip.publish, "sounds": old.publish.get("sounds") or [],
+                            "sounds_edited": True}  # fmt: skip
+        elif plan.events:
+            clip.publish = {**clip.publish, "sounds": sounds_from_events(plan.events)}
         clip.publish = {
             **clip.publish,
             "plan": {"key": key, "story": plan.key, "variant": variant, "label": v.label,
@@ -895,7 +907,7 @@ class ClipService:
             "duration": round(clip.output_duration_s, 3),
             "overlays": [{"text": o.text, "start_s": o.start_s, "end_s": o.end_s,
                           "style": o.style, "y": o.y, "size": o.size, "color": o.color,
-                          "owner": o.owner}
+                          "owner": o.owner, "look": o.look}
                          for o in clip.overlays],
             "fx_off": list(clip.publish.get("fx_off") or []),
             "fx_kind": kind, "fx_label": LABELS.get(kind, ""),
@@ -919,8 +931,17 @@ class ClipService:
             "fx": sorted((b for e in clip.effects if (b := fxspec.to_block(e))),
                          key=lambda b: (b["start_s"], b["type"])),
             "fx_spec": fxspec.spec(),
+            "tr_spec": transitions.spec(),
+            "text_spec": textlook.spec(),
+            "color": looks.clean(clip.publish.get("color")),
+            "color_spec": looks.spec(),
+            "enhance": enhance.clean(clip.publish.get("enhance")),
+            "enhance_spec": enhance.spec(),
+            "motion": keyframes.clean(clip.publish.get("motion")),
+            "motion_spec": keyframes.spec(),
             "captions_y": next((e.get("y") for e in clip.effects if e["type"] == "subs"), None),
             "seg_audio": [_part_audio(clip, i) for i in range(len(clip.segments))],
+            "tracks": [self._track_view(t) for t in clip.audio_tracks],
             "markers": list(clip.publish.get("markers") or []),
             "captions": [{"start": ln["start"], "end": ln["end"], "speaker": ln.get("speaker", ""),
                           "text": ln["text"], "words": ln.get("words") or []}
@@ -933,6 +954,12 @@ class ClipService:
             "layout": clip.layout,
             "export_preset": str(clip.publish.get("export_preset") or "1080p60"),
             "mix": _mix(clip.publish.get("mix")),
+            "sounds": list(clip.publish.get("sounds") or []),
+            "sound_kinds": {
+                "death": sfx.DEATH_SOUNDS, "kill": sfx.KILL_SOUNDS,
+                "custom": {**sfx.DEATH_SOUNDS, **sfx.KILL_SOUNDS},
+            },
+            "sound_len": {k: round(sfx.length_s(k), 2) for k in sfx.SOUNDS},
             "cover": _cover(clip.publish.get("cam_cover")),
             "canvas": _canvas(clip.publish.get("canvas")),
             "split": _split_view(clip.publish.get("split")),
@@ -1023,7 +1050,123 @@ class ClipService:
             "teaser": norm(tease_env),
             "parts": [norm(e) for e in parts],
             "music": self._music_track(clip, frame),
+            "tracks": self._track_waves(clip),
         }
+
+    @staticmethod
+    def _track_view(t: dict[str, Any]) -> dict[str, Any]:
+        """One imported audio piece as the editor sees it (path kept for relinking)."""
+        return {
+            "id": t["id"], "name": t.get("name", ""), "path": t.get("path", ""),
+            "start_s": t.get("start_s", 0.0), "src_in_s": t.get("src_in_s", 0.0),
+            "src_out_s": t.get("src_out_s", 0.0), "gain_db": t.get("gain_db", 0.0),
+            "fade_in_s": t.get("fade_in_s", 0.0), "fade_out_s": t.get("fade_out_s", 0.0),
+            "mute": bool(t.get("mute")), "duck": bool(t.get("duck", True)),
+            "duration_s": t.get("duration_s", 0.0),
+        }  # fmt: skip
+
+    def import_audio(
+        self,
+        clip_id: str,
+        name: str,
+        data: bytes | None = None,
+        path: str | Path | None = None,
+    ) -> dict[str, Any]:
+        """Save an imported song/sound and return the piece the editor adds to the
+        timeline. A library file is read in place; an upload gets its own copy under the
+        project's audio artifacts, so removing the Short never touches the original."""
+        clip = self._get(clip_id)
+        safe = Path(str(name or "audio.mp3")).name.strip() or "audio.mp3"
+        if Path(safe).suffix.lower() not in AUDIO_EXT:
+            kinds = ", ".join(sorted(AUDIO_EXT))
+            raise SphuraError(f"{safe}: not a supported audio file ({kinds})")
+        src = Path(path) if path is not None else None
+        if src is not None:
+            if not src.is_file():
+                raise NotFoundError("that audio file was moved or deleted")
+            stored = src
+        else:
+            if not data:
+                raise SphuraError("no audio was sent")
+            dest = self._storage.artifact_path(
+                clip.project_id, "audio", f"{clip.id[:8]}-{new_id()[:8]}-{safe}"
+            )
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(data)
+            stored = dest
+        duration = 0.0
+        if self._analyze is not None:
+            with contextlib.suppress(Exception):
+                duration = float(self._analyze(stored).length_s)
+        if duration <= 0.05:
+            raise SphuraError("SPHURA couldn't read that audio file")
+        return self._track_view({
+            "id": new_id(), "name": safe[:120], "path": str(stored),
+            "start_s": 0.0, "src_in_s": 0.0, "src_out_s": round(duration, 3),
+            "gain_db": 0.0, "fade_in_s": 0.0, "fade_out_s": 0.0,
+            "mute": False, "duck": True, "duration_s": round(duration, 3),
+        })
+
+    def _track_waves(self, clip: Clip) -> list[dict[str, Any]]:
+        """Peak envelopes of every imported track, over its whole file, so the timeline
+        can draw any trim without asking the server again."""
+        if self._envelope is None or not clip.audio_tracks:
+            return []
+        out: list[dict[str, Any]] = []
+        cache: dict[str, list[float]] = {}
+        for t in clip.audio_tracks[:12]:
+            path = str(t.get("path") or "")
+            dur = float(t.get("duration_s") or 0.0)
+            env = cache.get(path)
+            if env is None and dur > 0.1 and Path(path).is_file():
+                with contextlib.suppress(Exception):  # a waveform is optional
+                    env = self._envelope(Path(path), 0.0, dur, 0.1)
+                cache[path] = env or []
+            env = env or []
+            peak = max(env or [0.0]) or 1.0
+            out.append({
+                "id": t["id"], "duration_s": round(dur, 3), "frame_s": 0.1,
+                "env": [round((v / peak) ** 0.5, 3) for v in env],
+            })  # fmt: skip
+        return out
+
+    def _clean_tracks(self, tracks: list[dict[str, Any]], total: float) -> list[dict[str, Any]]:
+        """Imported audio pieces: real files, inside the source, on this Short's timeline."""
+        out: list[dict[str, Any]] = []
+        for t in tracks[:12]:
+            path = Path(str(t.get("path") or ""))
+            if not path.is_file():
+                continue
+            try:
+                dur = float(t.get("duration_s") or 0.0)
+            except (TypeError, ValueError):
+                dur = 0.0
+            if dur <= 0.05 and self._analyze is not None:
+                with contextlib.suppress(Exception):
+                    dur = float(self._analyze(path).length_s)
+            if dur <= 0.05:
+                continue
+            try:
+                a = min(max(float(t.get("src_in_s") or 0.0), 0.0), max(dur - 0.2, 0.0))
+                b = min(max(float(t.get("src_out_s") or dur), a + 0.2), dur)
+                start = max(0.0, float(t.get("start_s") or 0.0))
+                gain = min(max(float(t.get("gain_db") or 0.0), -40.0), 12.0)
+                fi = min(max(float(t.get("fade_in_s") or 0.0), 0.0), 10.0)
+                fo = min(max(float(t.get("fade_out_s") or 0.0), 0.0), 10.0)
+            except (TypeError, ValueError):
+                continue
+            if b - a < 0.2 or start >= max(total - 0.1, 0.0):
+                continue
+            out.append({
+                "id": str(t.get("id") or new_id()), "path": str(path),
+                "name": str(t.get("name") or path.stem)[:120],
+                "start_s": round(start, 3), "src_in_s": round(a, 3),
+                "src_out_s": round(b, 3), "gain_db": round(gain, 1),
+                "fade_in_s": round(fi, 2), "fade_out_s": round(fo, 2),
+                "mute": bool(t.get("mute")), "duck": bool(t.get("duck", True)),
+                "duration_s": round(dur, 3),
+            })  # fmt: skip
+        return out
 
     def _music_track(self, clip: Clip, frame: float) -> dict[str, Any] | None:
         m = next((e for e in clip.effects if e["type"] == "music"), None)
@@ -1082,6 +1225,7 @@ class ClipService:
         segment_audio: list[dict[str, Any]] | None = None,
         markers: list[dict[str, Any]] | None = None,
         captions: list[dict[str, Any]] | None = None,
+        tracks: list[dict[str, Any]] | None = None,
         narration: list[dict[str, Any]] | None = None,
         caption_style: str | None = None,
         export_preset: str | None = None,
@@ -1093,6 +1237,10 @@ class ClipService:
         split: dict[str, Any] | None = None,
         stickers: list[dict[str, Any]] | None = None,
         screens: dict[str, Any] | None = None,
+        color: dict[str, Any] | None = None,
+        enhance_: dict[str, Any] | None = None,
+        motion: dict[str, Any] | None = None,
+        sounds: list[dict[str, Any]] | None = None,
     ) -> Clip:  # fmt: skip
         """Save a timeline edit. New cuts or effect switches re-plan the effects and
         re-sync the music; text placed by hand is kept from then on. plan=False (editor
@@ -1126,6 +1274,8 @@ class ClipService:
             parts = [_clean_audio(a) for a in segment_audio[: len(clip.segments)]]
             parts += [_clean_audio({})] * (len(clip.segments) - len(parts))
             clip.segment_audio = parts if any(_clean_audio({}) != a for a in parts) else []
+        if tracks is not None:
+            clip.audio_tracks = self._clean_tracks(tracks, clip.output_duration_s)
         if markers is not None:
             clip.publish = {**clip.publish, "markers": [
                 {"src_s": round(min(max(float(m["src_s"]), 0.0), src_len), 3),
@@ -1154,6 +1304,7 @@ class ClipService:
                     min(max(float(o.get("size") or 1.0), 0.4), 3.0),
                     str(o.get("color") or "")[:7],
                     "user" if o.get("owner") == "user" else "ai",
+                    look=textlook.clean(o.get("look")),
                 )
                 for o in overlays
                 if str(o.get("text", "")).strip() and float(o["end_s"]) > float(o["start_s"])
@@ -1191,6 +1342,16 @@ class ClipService:
             clip.publish = {**clip.publish, "stickers": stickers}
         if screens is not None:
             clip.publish = {**clip.publish, "screens": screens}
+        if sounds is not None:
+            clip.publish = {**clip.publish, "sounds_edited": True,
+                            "sounds": sanitize_sounds(sounds, src_len)}  # fmt: skip
+        for key, val, fix in (("color", color, looks.clean), ("enhance", enhance_, enhance.clean),
+                              ("motion", motion, keyframes.clean)):  # fmt: skip
+            if val is not None:
+                got = fix(val)
+                clip.publish = {k: v for k, v in clip.publish.items() if k != key}
+                if got:  # nothing set: the key goes, so older exports stay fresh
+                    clip.publish[key] = got
         if captions is not None or narration is not None or caption_style is not None:
             _set_captions(clip, captions, narration, caption_style)
         self._keep_subs_y(clip)
@@ -1464,6 +1625,27 @@ class ClipService:
         clip.publish = {**clip.publish, "export_dir": str(path)}
         self._clips.save(clip)
         return str(path)
+
+    def sync_screen(self, screen: dict[str, Any]) -> int:
+        """A start/end screen was changed (length, text, style): every Short using it gets
+        the new details, so its timeline, export freshness and publish agree with the file.
+        Returns how many Shorts changed. Versions are kept: an open editor saves on top."""
+        n = 0
+        for clip in self._clips.with_text(str(screen["id"])):
+            got = dict(clip.publish.get("screens") or {})
+            slot = got.get(screen["kind"])
+            if not isinstance(slot, dict) or slot.get("id") != screen["id"]:
+                continue
+            new = {**slot, "duration_s": screen["duration_s"], "rev": int(screen.get("rev", 0)),
+                   "title": str(screen.get("title", "")).replace("*", "")}  # fmt: skip
+            if new != slot:
+                clip.publish = {**clip.publish, "screens": {**got, screen["kind"]: new}}
+                self._clips.save(clip)
+                n += 1
+        return n
+
+    def job(self, job_id: str) -> Job:
+        return self._queries.job(job_id)
 
     def rerender(self, clip_id: str) -> Job:
         self.flush_plan(clip_id)
@@ -1787,6 +1969,12 @@ def _clean_audio(a: dict[str, Any]) -> dict[str, Any]:
         out["frame"] = {"mode": f["mode"]}
     elif f.get("mode") == "custom":
         out["frame"] = {"mode": "custom", "x": round(min(max(float(f.get("x", 0.5)), 0.0), 1.0), 3)}
+    # The transition into this part (the first part: a fade in from black), and for the
+    # last part a fade out to black (pipeline.transitions)
+    if (t := transitions.clean(a.get("tin"), "fade_in")) is not None:
+        out["tin"] = t
+    if (t := transitions.clean(a.get("tout"), "fade_out")) is not None and t["type"] == "fade_out":
+        out["tout"] = t
     return out
 
 
@@ -1977,7 +2165,12 @@ def final_key(clip: Clip) -> str:
             "split",
             "stickers",
             "screens",
+            "sounds",
+            "color",
+            "enhance",
+            "motion",
         )
+        if k in clip.publish or k not in ("color", "enhance", "motion")
     }
     return hashlib.sha1(json.dumps([d, pub], sort_keys=True, default=str).encode()).hexdigest()[:16]
 
@@ -2010,6 +2203,11 @@ def draft_video_key(clip: Clip) -> str:
     sel["effects"] = [e for e in _no_captions(clip.effects) if e["type"] not in _SOUND_ONLY]
     sel["pub"] = {k: clip.publish.get(k) for k in ("caption_bar", "fx_off", "replan_pending")}
     sel["pub"].update({k: clip.publish[k] for k in _LAYOUT_KEYS if clip.publish.get(k)})
+    if clip.publish.get("color"):  # the grade is in the preview; motion is drawn live
+        sel["color"] = clip.publish["color"]
+    tr = [{k: a[k] for k in ("tin", "tout") if k in a} for a in clip.segment_audio]
+    if any(tr):  # transitions change the picture: only when set, so older drafts stay fresh
+        sel["tr"] = tr
     blob = json.dumps(sel, sort_keys=True, default=str)
     return hashlib.sha1(blob.encode()).hexdigest()[:16]
 
@@ -2022,11 +2220,16 @@ def draft_key(clip: Clip) -> str:
     pub = {k: clip.publish.get(k) for k in ("caption_bar", "fx_off", "replan_pending")}
     if clip.publish.get("mix"):
         pub["mix"] = clip.publish["mix"]
+    if clip.publish.get("sounds"):
+        pub["sounds"] = clip.publish["sounds"]
     pub.update({k: clip.publish[k] for k in _LAYOUT_KEYS if clip.publish.get(k)})
     # The banner is drawn live in the editor and only baked into exports
     sel = {k: d.get(k) for k in keep}
     sel["effects"] = _no_captions(clip.effects)  # captions are drawn live too
     sel["v"] = 2  # drafts before this burned the captions in
+    for k in ("color", "enhance"):  # only when set, so older drafts stay fresh
+        if clip.publish.get(k):
+            sel[k] = clip.publish[k]
     if "segment_audio" in d:  # only when set, so older drafts stay fresh
         sel["segment_audio"] = d["segment_audio"]
     blob = json.dumps([sel, pub], sort_keys=True, default=str)

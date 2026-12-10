@@ -31,7 +31,9 @@ def clip_to_dict(c: Clip) -> dict[str, Any]:
         "captions": [[w.text, w.start_s, w.end_s, w.emphasis] for w in c.captions],
         "caption_style": c.caption_style,
         "overlays": [
-            [o.text, o.start_s, o.end_s, o.style, o.y, o.size, o.color, o.owner] for o in c.overlays
+            [o.text, o.start_s, o.end_s, o.style, o.y, o.size, o.color, o.owner]
+            + ([o.look] if o.look else [])  # only when set, so older Shorts store the same
+            for o in c.overlays
         ],
         "audio": {
             "game_gain": c.audio.game_gain,
@@ -47,6 +49,8 @@ def clip_to_dict(c: Clip) -> dict[str, Any]:
     }
     if c.segment_audio:  # only when set, so untouched Shorts store exactly what they did
         d["segment_audio"] = c.segment_audio
+    if c.audio_tracks:  # imported audio only exists on Shorts where you added it
+        d["audio_tracks"] = c.audio_tracks
     return d
 
 
@@ -65,11 +69,15 @@ def clip_from_dict(d: dict[str, Any]) -> Clip:
         crop_version=d.get("crop_version", 0),
         captions=[CaptionWord(*w) for w in d.get("captions", [])],
         caption_style=d.get("caption_style", "bold_pop"),
-        overlays=[TextOverlay(*o) for o in d.get("overlays", [])],
+        overlays=[
+            TextOverlay(*o[:8], look=dict(o[8]) if len(o) > 8 and isinstance(o[8], dict) else {})
+            for o in d.get("overlays", [])
+        ],
         audio=AudioMix(**d.get("audio", {})),
         effects=d.get("effects", []),
         candidate_id=d.get("candidate_id"),
         rank=d.get("rank"),
         version=d.get("version", 1),
         segment_audio=d.get("segment_audio", []),
+        audio_tracks=d.get("audio_tracks", []),
     )

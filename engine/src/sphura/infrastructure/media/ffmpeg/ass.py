@@ -9,6 +9,7 @@ from pathlib import Path
 
 from sphura.domain.models import TextOverlay
 from sphura.infrastructure.media.ffmpeg.fontmetrics import metrics
+from sphura.pipeline import textlook
 from sphura.pipeline.captions import CAPTION_PRESETS, caption_preset, even_words, word_chunks
 
 # Dialogue lines flash a warm gold as they appear and settle to white, a quick shimmer
@@ -105,7 +106,13 @@ def overlays_ass(overlays: list[TextOverlay], width: int, height: int, bar_h: in
         "[Events]",
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
     ]
+    styled: list[str] = []
     for o in overlays:
+        if o.look and o.style in ("hook", "caps", "plain", "bar"):
+            style, line = _look_lines(o, len(styled), width, height, bar_h)
+            styled.append(style)
+            lines.append(line)
+            continue
         if o.style == "bar":
             body = rf"{{\pos({width // 2},{bar_h // 2})}}" + _esc(o.text)
         elif o.style == "caps":
@@ -137,6 +144,9 @@ def overlays_ass(overlays: list[TextOverlay], width: int, height: int, bar_h: in
             body = anim + (_esc(o.text).upper() if o.color else _styled(o.text))
         lines.append(f"Dialogue: 1,{_ts(o.start_s)},{_ts(o.end_s)},{o.style},,0,0,0,,"
                      f"{_place(o, width, height, size, bar_size)}{body}")  # fmt: skip
+    if styled:  # each styled text gets its own style line, after the built-in ones
+        at = lines.index("[Events]") - 1
+        lines[at:at] = styled
     return "\n".join(lines) + "\n"
 
 
@@ -297,6 +307,119 @@ def cover_ass(width: int, height: int, top: float, name: str, tag: str, live: bo
             )
         ty += pitch
     return "\n".join(lines) + "\n"
+
+
+def _bgr(hex6: str, alpha: float = 0.0) -> str:
+    """'#rrggbb' as an ASS colour; alpha 0 = opaque."""
+    a = round(min(max(alpha, 0.0), 1.0) * 255)
+    return f"&H{a:02X}{hex6[5:7]}{hex6[3:5]}{hex6[1:3]}".upper()
+
+
+def default_y(o: TextOverlay, width: int, height: int, fs: float, bar_h: int) -> float:
+    """Where a text without a set place sits (its middle, share of the height): as the
+    built-in styles place it, and as the editor draws it."""
+    if o.style == "bar":
+        return (bar_h / 2) / height
+    margin_v = (0.2 if height > width * 1.5 else 0.1) * height
+    return 1 - (margin_v + fs / 2) / height if o.style == "plain" else (margin_v + fs / 2) / height
+
+
+def _look_lines(o: TextOverlay, k: int, width: int, height: int, bar_h: int) -> tuple[str, str]:
+    """A text with its own look: a style line (font, colours, outline or box, shadow) and
+    one Dialogue placed with an/pos (or move) and its in/out animation."""
+    lk = o.look
+    family, _, bold = textlook.FONTS.get(
+        lk.get("font", ""),
+        ("", FONT if o.style != "plain" and o.style != "bar" else BAR_FONT, "", True),
+    )[1:]
+    base = min(width, height) * 0.085
+    fs = base_size(o.style, width, height) * o.size
+    if o.style == "hook" and abs(o.size - 1.0) <= 0.01 and "font" not in lk:
+        fs = hook_size(o.text, round(base), width)
+    fs = round(fs)
+    color = (
+        o.color
+        if o.color and re.fullmatch(r"#[0-9a-fA-F]{6}", o.color)
+        else ("#000000" if o.style == "bar" else "#ffffff")
+    )
+    default_out = {"hook": 0.1, "caps": 0.083, "plain": 0.07, "bar": 0.0}[o.style]
+    outline = round(fs * float(lk.get("outline", default_out)))
+    shadow = round(fs * float(lk.get("shadow", 0.03 if o.style == "hook" else 0.0)))
+    oc = lk.get("outline_c", "#000000")
+    if lk.get("bg"):  # an opaque box: libass draws it in the outline colour, padded by Outline
+        border, line_c, pad = (
+            3,
+            _bgr(lk["bg"], 1 - float(lk.get("bg_a", 0.85))),
+            max(4, round(fs * 0.22)),
+        )
+        outline = pad
+    else:
+        border, line_c = 1, _bgr(oc)
+    spacing = round(fs * float(lk.get("spacing", 0.0)), 1)
+    name = f"u{k}"
+    style = (f"Style: {name},{family},{fs},{_bgr(color)},&H00FFFFFF,{line_c},&H96000000,"
+             f"{-1 if bold else 0},0,0,0,100,100,{spacing},0,{border},{outline},{shadow},5,"
+             f"{width // 14},{width // 14},0,1")  # fmt: skip
+    align = lk.get("align", "center")
+    an = {"left": 4, "center": 5, "right": 6}[align]
+    x = float(lk.get("x", {"left": 0.06, "center": 0.5, "right": 0.94}[align]))
+    y = o.y if o.y is not None and o.style != "bar" else default_y(o, width, height, fs, bar_h)
+    if o.style == "bar":
+        x, an = 0.5, 5
+    px, py = round(x * width), round(min(max(y, 0.02), 0.98) * height)
+    dur = max(1, round((o.end_s - o.start_s) * 1000))
+    d = min(round(float(lk.get("anim_s", textlook.ANIM_S)) * 1000), dur // 2)
+    a_in, a_out = lk.get("in", "pop" if o.style == "hook" else ""), lk.get("out", "")
+    tags, fin, fout, move = "", 0, 0, ""
+    if a_in == "fade":
+        fin = d
+    elif a_in == "pop":
+        fin, m = 40, d * 6 // 10
+        tags += rf"\fscx70\fscy70\t(0,{m},\fscx108\fscy108)\t({m},{d},\fscx100\fscy100)"
+    elif a_in == "zoom":
+        fin = d // 2
+        tags += rf"\fscx240\fscy240\t(0,{d},0.5,\fscx100\fscy100)"
+    elif a_in == "bounce":
+        h, q = d // 2, d * 3 // 4
+        tags += rf"\fscy0\t(0,{h},\fscy118)\t({h},{q},\fscy92)\t({q},{d},\fscy100)"
+    elif a_in == "slide_up":
+        fin, move = d, rf"\move({px},{py + round(height * 0.05)},{px},{py},0,{d})"
+    elif a_in == "slide_left":
+        fin, move = d, rf"\move({px + round(width * 0.25)},{py},{px},{py},0,{d})"
+    if a_out == "fade":
+        fout = d
+    elif a_out == "zoom_out":
+        tags += rf"\t({dur - d},{dur},\fscx40\fscy40\alpha&HFF&)"
+    elif a_out == "pop_out":
+        h = dur - d // 2
+        tags += rf"\t({dur - d},{h},\fscx112\fscy112)\t({h},{dur},\fscx0\fscy0)"
+    elif a_out == "slide_down":
+        fout = d
+        if not move:
+            move = rf"\move({px},{py},{px},{py + round(height * 0.05)},{dur - d},{dur})"
+    place = move or rf"\pos({px},{py})"
+    fad = rf"\fad({fin},{fout})" if fin or fout else ""
+    upper = o.style in ("hook", "caps")
+    text = o.text.upper() if upper else o.text
+    if a_in == "typewriter":  # letters appear one after another over the animation time
+        n = max(1, len(text))
+        step = max(d, min(1500, 40 * n)) / n
+        body = "".join(
+            (
+                ""
+                if c == " "
+                else rf"{{\alpha&HFF&\t({round(i * step)},{round(i * step) + 1},\alpha&H00&)}}"
+            )
+            + _esc(c)
+            for i, c in enumerate(text)
+        )
+    elif o.style == "hook" and not o.color:
+        body = _styled(o.text)
+    else:
+        body = _esc(text)
+    line = (f"Dialogue: 1,{_ts(o.start_s)},{_ts(o.end_s)},{name},,0,0,0,,"
+            rf"{{\an{an}{place}{fad}{tags}}}{body}")  # fmt: skip
+    return style, line
 
 
 def _esc(text: str) -> str:

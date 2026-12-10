@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from sphura.domain.errors import NotFoundError, SphuraError
+from sphura.pipeline import lore as L
 from sphura.pipeline import lore_script as LS
 from sphura.pipeline.lore import era_of
 from sphura.ports.ai import LLMProvider, LLMRequest
@@ -544,6 +545,8 @@ def _copy(s: dict[str, Any], chapters: list[str] | None = None) -> dict[str, Any
             seen.add(p["url"])
             credits.append(f"{p['site']}: {p['page']} ({p['url']}) {p.get('license', '')}".strip())
     game = {"gow": "#GodOfWar #GodOfWarRagnarok", "pbz": "#PhantomBladeZero"}.get(s["game"], "")
+    if not game and s["game"] in L.GAMES:  # a game added in Lore Studio: its name as a tag
+        game = "#" + "".join(w.capitalize() for w in L.plain(L.GAMES[s["game"]]["name"]).split())
     desc = s["idea"].get("pitch", "")
     if any(x["kind"] == "theory" for x in s["segments"]):
         desc += "\n\nParts of this are fan theories, not confirmed lore."

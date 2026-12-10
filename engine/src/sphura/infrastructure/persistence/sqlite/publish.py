@@ -7,7 +7,9 @@ from typing import Any
 from sphura.domain.models import new_id, utcnow
 from sphura.infrastructure.persistence.sqlite.db import SqliteDatabase
 
-ACTIVE = ("queued", "uploading", "processing", "finishing")
+# exporting: the Short changed since its last export (start/end screens, cuts...), so it is
+# exported again before the upload: YouTube always gets the Short as it is now
+ACTIVE = ("exporting", "queued", "uploading", "processing", "finishing")
 _JSON = ("meta", "warnings", "stats")
 
 

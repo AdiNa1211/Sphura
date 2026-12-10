@@ -72,7 +72,44 @@ def game_of(name: str) -> str | None:
         return "gow"
     if "phantom blade" in n or "phantomblade" in n:
         return "pbz"
+    p = " " + " ".join(plain(name.replace("_", " ")).split()) + " "
+    for key, g in GAMES.items():  # games added in Lore Studio: their name in the title
+        if g.get("custom") and f" {plain(g['name'])} " in p:
+            return key
     return None
+
+
+def game_key(name: str) -> str:
+    """A stable key for a game added by name: 'Ghost of Yotei' -> 'ghost-of-yotei'."""
+    return "-".join(plain(name).split())[:48] or "game"
+
+
+def wiki_api(url: str) -> str | None:
+    """A community wiki's MediaWiki API from any page of it (Fandom or a self-hosted wiki)."""
+    m = re.match(r"^https?://([a-z0-9-]+(?:\.[a-z0-9-]+)+)(/[^?#]*)?", url.strip(), re.I)
+    if not m:
+        return None
+    host, path = m.group(1).lower(), m.group(2) or ""
+    if host.endswith(".fandom.com"):
+        return f"https://{host}/api.php"
+    if path.endswith("api.php"):
+        return f"https://{host}{path}"
+    return f"https://{host}/w/api.php" if "/wiki/" in path else f"https://{host}/api.php"
+
+
+def register(key: str, name: str, wiki: str | None = None) -> None:
+    """A game added in Lore Studio. Its cast isn't known up front: characters come from
+    what the vision model names on screen and from the subtitles."""
+    host = re.sub(r"^https?://", "", wiki or "").split("/")[0]
+    GAMES[key] = {
+        "name": name,
+        "wiki": (wiki, f"{host} wiki", "CC BY-SA") if wiki else None,
+        "myth": "",
+        "cast": [],
+        "offscreen": set(),
+        "eras": [],
+        "custom": True,
+    }
 
 
 def onscreen_cast(game: str | None) -> list[str]:
@@ -196,7 +233,7 @@ def frame_prompt(game: str | None, times: list[float], lines: list[str]) -> str:
     cast = (
         f"Characters who can appear on screen: {', '.join(nice(c) for c in onscreen_cast(game))}"
         ". Anyone else named in the speech is only being talked about.\n"
-        if g
+        if g and onscreen_cast(game)
         else ""
     )
     heard = "\n".join(lines) or "(nothing said)"

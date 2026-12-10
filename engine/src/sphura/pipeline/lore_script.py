@@ -176,7 +176,8 @@ def _head(idea: dict[str, Any], passages: dict[str, Any], scenes: dict[str, Any]
         for i, b in enumerate(idea["beats"], 1)
     )
     return (
-        f"Game: {GAMES[idea.get('game') or 'gow']['name']}.\nVideo idea: {idea['title']}\n"
+        f"Game: {GAMES.get(idea.get('game') or 'gow', GAMES['gow'])['name']}.\n"
+        f"Video idea: {idea['title']}\n"
         f"Pitch: {idea['pitch']}\n\nOUTLINE:\n{beats}\n\nFOOTAGE (scene ids, time, who, speech):\n"
         f"{_footage(idea, scenes, fwd)}\n\nSOURCES (cite their ids):\n"
         f"{_sources(idea, passages, fwd)}\n\n"

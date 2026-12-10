@@ -21,6 +21,10 @@ from collections import Counter
 from pathlib import Path
 
 DB = Path(r"C:\Users\adity\AppData\Local\SPHURA\sphura.db")
+# The pre-plan clip records for the old arm. The live library no longer carries
+# them (the projects were re-cut after the plan), but this pre-run backup does,
+# and its output names match the renders restored from the packet swap.
+OLD_DB = Path(r"D:\clipforge\backups\phase3\sphura-before-v7-pilot.db")
 STAGING = Path(r"D:\clipforge\review-packet\new-render")
 PACKET = Path(r"D:\clipforge\review-packet")
 SEED = 20261205
@@ -67,7 +71,9 @@ def overlap(a: tuple[float, float], segs: list[list[float]]) -> float:
 class Project:
     """One project's candidates, judgements and old clips, with span joining."""
 
-    def __init__(self, conn: sqlite3.Connection, pid: str) -> None:
+    def __init__(
+        self, conn: sqlite3.Connection, pid: str, old_conn: sqlite3.Connection | None = None
+    ) -> None:
         self.pid = pid
         self.name = PROJECTS[pid]
         self.candidates: list[dict] = []
@@ -82,7 +88,9 @@ class Project:
                 }
             )
         self.old_clips: list[dict] = []
-        for r in conn.execute("select * from clips where project_id=? order by created_at", (pid,)):
+        for r in (old_conn or conn).execute(
+            "select * from clips where project_id=? order by created_at", (pid,)
+        ):
             edl = json.loads(r["edl"])
             path = r["output_path"]
             self.old_clips.append(
@@ -329,7 +337,10 @@ def main() -> int:
 
     conn = sqlite3.connect(DB)
     conn.row_factory = sqlite3.Row
-    projects = {pid: Project(conn, pid) for pid in PROJECTS}
+    old_conn = sqlite3.connect(OLD_DB) if OLD_DB.is_file() else None
+    if old_conn is not None:
+        old_conn.row_factory = sqlite3.Row
+    projects = {pid: Project(conn, pid, old_conn) for pid in PROJECTS}
     desired = {
         s["id"]: s["best_fit"]
         for info in manifest["projects"].values()
@@ -351,6 +362,7 @@ def main() -> int:
             {
                 "arm": "old",
                 "project": projects[p["project_id"]].name,
+                "project_id": p["project_id"],
                 "style": clip["edl"].get("style"),
                 "title": (j or {}).get("title") or clip["edl"].get("title"),
                 "source": Path(clip["path"]).name,
@@ -362,6 +374,7 @@ def main() -> int:
             {
                 "arm": "new",
                 "project": c["project"],
+                "project_id": c["project_id"],
                 "style": c["style"],
                 "title": c["title"],
                 "source": Path(c["export"]).name,
@@ -465,9 +478,11 @@ def main() -> int:
         "|---|---|---|---|---|---|",
     ]
     for item in items:
+        project = PROJECTS[item["project_id"]]
+        title = str(item["title"] or "-").replace("|", chr(92) + "|")
         ev.append(
-            f"| {item['packet_id']} | {item['arm']} | {item['project']} | {item['style']} | "
-            f"{item['title']} | `{item['source']}` |"
+            f"| {item['packet_id']} | {item['arm']} | {project} | {item['style']} | "
+            f"{title} | `{item['source']}` |"
         )
     ev += [
         "",
@@ -500,6 +515,8 @@ def main() -> int:
     (PACKET / "EVIDENCE.md").write_text("\n".join(ev), encoding="utf-8")
 
     conn.close()
+    if old_conn is not None:
+        old_conn.close()
     old_n = sum(1 for r in rows if r["arm"] == "old")
     print(f"packet: {len(items)} clips ({old_n} old / {len(items) - old_n} new) -> {PACKET}")
     print(f"styles: {dict(Counter(r['style'] for r in rows))}")

@@ -42,12 +42,15 @@ CATEGORIES: dict[str, tuple[str, str]] = {  # id -> (label, what it is)
     "thumbs": ("Thumbnails & images", "Moment, download and lore thumbnails."),
     "temp": ("Temporary & unfinished", "Job scratch files and unfinished downloads."),
     "music_lib": ("Your music library", "Tracks in your SPHURA music folder."),
+    "audio": ("Imported timeline audio",
+              "Music and sounds you imported onto a Short's timeline."),
     "models": ("AI models, engines & tools",
                "Speech, voice and music models, their engines, ffmpeg and yt-dlp."),
     "app": ("App data", "The database, settings and small caches."),
 }  # fmt: skip
 _KINDS = {"renders": "renders", "proxy": "proxy", "music": "music_ai", "drafts": "drafts",
-          "analysis": "analysis", "thumbs": "thumbs", "tmp": "temp", "voice": "voice"}  # fmt: skip
+          "analysis": "analysis", "thumbs": "thumbs", "tmp": "temp", "voice": "voice",
+          "audio": "audio"}  # fmt: skip
 _REPARSE = 0x400  # FILE_ATTRIBUTE_REPARSE_POINT: junctions and symlinks are never followed
 # Only these can be deleted from the Storage page; footage, downloads, models, the music
 # library and app data never can

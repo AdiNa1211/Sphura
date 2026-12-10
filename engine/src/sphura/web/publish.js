@@ -238,17 +238,17 @@ function pbList() {
   const el = $("#pblist"); if (!el) return;
   if (!PB.hist.length) { el.innerHTML = `<div class="empty"><b>Nothing published yet</b>Open a Short in the editor, or a finished highlight reel, and press Publish.</div>`; return; }
   el.innerHTML = PB.hist.map(pbRow).join("");
-  const act = PB.hist.filter(p => ["queued", "uploading", "processing", "finishing"].includes(p.status)), up = act.find(p => p.status === "uploading");
+  const act = PB.hist.filter(p => ["exporting", "queued", "uploading", "processing", "finishing"].includes(p.status)), up = act.find(p => p.status === "uploading");
   if ($("#pbnav")) $("#pbnav").textContent = act.length ? (up ? `${Math.round(up.progress * 100)}%` : `${act.length}`) : "";
-  if (PB.hist.some(p => ["queued", "uploading", "processing", "finishing"].includes(p.status))) { clearTimeout(PB.timer); PB.timer = pollLater(pbTick, 1500); }
+  if (PB.hist.some(p => ["exporting", "queued", "uploading", "processing", "finishing"].includes(p.status))) { clearTimeout(PB.timer); PB.timer = pollLater(pbTick, 1500); }
 }
 async function pbTick() {
   if (!$("#pblist")) return;
   try { PB.hist = await api("/v1/publish"); pbList(); } catch { PB.timer = pollLater(pbTick, 4000); }
 }
-const PB_ST = { queued: "Waiting", uploading: "Uploading", processing: "Processing", finishing: "Finishing", done: "On YouTube", failed: "Failed", cancelled: "Cancelled" };
+const PB_ST = { exporting: "Exporting", queued: "Waiting", uploading: "Uploading", processing: "Processing", finishing: "Finishing", done: "On YouTube", failed: "Failed", cancelled: "Cancelled" };
 function pbRow(p) {
-  const live = ["uploading", "queued", "processing", "finishing"].includes(p.status), m = p.meta || {};
+  const live = ["exporting", "uploading", "queued", "processing", "finishing"].includes(p.status), m = p.meta || {};
   const when = m.publish_at ? `Goes public ${new Date(m.publish_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}` : (p.published_at ? new Date(p.published_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : new Date(p.created_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }));
   const speed = p.speed_bps ? ` · ${pbSize(p.speed_bps)}/s` : "", eta = p.eta_s ? ` · ${p.eta_s < 60 ? Math.max(1, Math.round(p.eta_s)) + " s" : Math.round(p.eta_s / 60) + " min"} left` : "";
   const st = p.stats || {};
@@ -284,7 +284,7 @@ async function pbDisconnect() {
 async function pbWatch() {
   clearTimeout(PB.watchT);
   let n = 0;
-  try { const h = await api("/v1/publish"); n = h.filter(p => ["queued", "uploading", "processing", "finishing"].includes(p.status)).length;
+  try { const h = await api("/v1/publish"); n = h.filter(p => ["exporting", "queued", "uploading", "processing", "finishing"].includes(p.status)).length;
     const up = h.find(p => p.status === "uploading");
     const el = $("#pbnav"); if (el) el.textContent = n ? (up ? `${Math.round(up.progress * 100)}%` : `${n}`) : "";
   } catch {}

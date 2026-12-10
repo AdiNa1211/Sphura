@@ -16,6 +16,7 @@ import logging
 import re
 import shutil
 import threading
+import time
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
@@ -38,6 +39,7 @@ from sphura.domain.models import (
 )
 from sphura.infrastructure.persistence.sqlite.reels import SqliteReelRepository
 from sphura.pipeline import reframe
+from sphura.pipeline.boss import choose_boss, plan_boss_moments
 from sphura.pipeline.clips import cut_dead_time
 from sphura.pipeline.effects import plan_effects
 from sphura.pipeline.fx_context import classify, filter_off, key_time, teaser_safe
@@ -120,6 +122,7 @@ class ReelService:
         llm: LLMProvider | None,
         data_dir: Path,
         people: PeopleDetector | None = None,
+        events: Any | None = None,
     ) -> None:
         self._repo = repo
         self._ingest = ingest
@@ -135,6 +138,7 @@ class ReelService:
         self._sample = sample
         self._llm = llm
         self._people = people
+        self._events = events  # EventService: boss bars, parries and deaths
         self._root = data_dir / "reels"
         self._branding_file = data_dir / "reel_branding.json"
         self._lock = threading.RLock()
@@ -145,6 +149,14 @@ class ReelService:
         for r in self._repo.all():
             if r["status"] in ("rendering", "picking"):
                 was = r["status"]
+                if r.get("kind") == "boss" and was == "picking":
+                    r["status"] = "review"
+                    r["story"] = (
+                        "SPHURA closed before the boss scan finished. Start a new boss montage."
+                    )
+                    r.setdefault("picks", [])
+                    self._repo.save(r)
+                    continue
                 r["status"] = "review" if r.get("moments") else "importing"
                 if was == "rendering":
                     r["render"] = {
@@ -172,22 +184,102 @@ class ReelService:
             "story": "",
             "render": {},
             "output": None,
+            "kind": "reel",
+            "project_id": None,
         }
         self._repo.save(reel)
         return reel
 
-    def all(self) -> list[dict[str, Any]]:
-        return [
-            {
-                "id": r["id"],
-                "name": r["name"],
-                "status": r["status"],
-                "sources": len(r["sources"]),
-                "created_at": r.get("created_at"),
-                "output": (r.get("output") or {}).get("path"),
-            }
-            for r in self._repo.all()
+    def create_boss(self, project_id: str) -> dict[str, Any]:
+        """A separate boss-only montage from a project's own footage: no re-ingest, no
+        analysis, no regular enemies. The scan runs in the background like a reel pick."""
+        project = self._queries.project(project_id)
+        assets = [
+            a
+            for a in self._queries.assets(project_id)
+            if a.media_info is not None and a.media_info.video
         ]
+        if not assets:
+            raise SphuraError("This project has no video yet")
+        try:
+            self._queries.highlights(project_id, None)
+        except NotFoundError as e:
+            raise SphuraError("Analyse this project first, then find the boss fights") from e
+        reel = {
+            "id": new_id(),
+            "name": f"Boss fights · {project.name}"[:80],
+            "status": "picking",
+            "settings": {
+                **DEFAULTS,
+                "target_s": 60,
+                "game": project.name[:60],
+                "music": False,  # game audio first; the music tick stays in the arrange step
+            },
+            "sources": [self._boss_source(project_id, a) for a in assets],
+            "moments": [],
+            "picks": [],
+            "picks_edited": False,
+            "seed": 0,
+            "story": "",
+            "render": {},
+            "output": None,
+            "kind": "boss",
+            "project_id": project_id,
+        }
+        self._repo.save(reel)
+        self._spawn(reel["id"], self._boss_worker)
+        return self._view(reel)
+
+    def _boss_source(self, project_id: str, asset: Any) -> dict[str, Any]:
+        info = asset.media_info
+        v = info.primary_video
+        return {
+            "id": new_id(),
+            "path": asset.source_uri,
+            "name": asset.original_name or Path(asset.source_uri).name,
+            "uploaded": False,
+            "status": "done",
+            "error": None,
+            "progress": 1.0,
+            "stage": None,
+            "project_id": project_id,
+            "asset_id": asset.id,
+            "own_project": False,
+            "size": asset.size_bytes,
+            "duration": round(info.duration_s, 2),
+            "width": v.display_width,
+            "height": v.display_height,
+            "fps": round(v.fps, 2),
+        }
+
+    def all(
+        self, kind: str | None = None, project_id: str | None = None
+    ) -> list[dict[str, Any]]:
+        out = []
+        for r in self._repo.all():
+            rkind = r.get("kind") or "reel"
+            if kind and rkind != kind:
+                continue
+            if project_id and r.get("project_id") != project_id:
+                continue
+            out.append(
+                {
+                    "id": r["id"],
+                    "name": r["name"],
+                    "status": r["status"],
+                    "sources": len(r["sources"]),
+                    "moments": len(r.get("moments") or []),
+                    "picks": sum(1 for p in r.get("picks") or [] if p.get("include")),
+                    "created_at": r.get("created_at"),
+                    "output": (r.get("output") or {}).get("path"),
+                    "kind": rkind,
+                    "project_id": r.get("project_id"),
+                }
+            )
+        return out
+
+    def boss_reels(self, project_id: str) -> list[dict[str, Any]]:
+        return self.all(kind="boss", project_id=project_id)
 
     def get(self, reel_id: str) -> dict[str, Any]:
         with self._lock:
@@ -473,6 +565,14 @@ class ReelService:
 
     def _choose(self, reel: dict[str, Any], moments: list[Moment], again: bool = False) -> None:
         target = float(reel["settings"]["target_s"])
+        if reel.get("kind") == "boss":
+            reel["picks"] = [p.to_dict() for p in choose_boss(moments, target, reel["seed"])]
+            reel["story"] = (
+                "Boss fights only: a short skill hook, then each fight's entrance, "
+                "cleanest exchanges and finisher. Trim or remove any moment below."
+            )
+            reel["picks_edited"] = False
+            return
         prev = [p["moment_id"] for p in reel["picks"]] if again else None
         story = story_order(self._llm, moments, target, prev)
         if story is not None:
@@ -487,11 +587,81 @@ class ReelService:
         reel["picks"] = [p.to_dict() for p in picks]
         reel["picks_edited"] = False
 
+    def _boss_worker(self, reel_id: str, cancel: threading.Event) -> None:
+        reel = self._load(reel_id)
+        project_id = str(reel.get("project_id") or "")
+        found = self._boss_events(project_id, cancel)
+        with self._lock:
+            reel = self._load(reel_id)
+            moments = self._boss_moments(reel, found)
+            reel["moments"] = [m.to_dict() for m in moments]
+            if moments:
+                self._choose(reel, moments)
+                if found is None:
+                    reel["story"] += (
+                        " The boss-bar scan is still running, so parry chains may be missing; "
+                        "press Regenerate shortly to add them."
+                    )
+            else:
+                reel["picks"] = []
+                reel["story"] = (
+                    "No boss fights found in this project. Re-run the analysis, or use the "
+                    "main Highlight reel for regular combat."
+                )
+            reel["status"] = "review"
+            self._repo.save(reel)
+
+    def _boss_events(self, project_id: str, cancel: threading.Event) -> Any:
+        """Boss bars, parries and deaths, waiting for the first scan when it is quick.
+        A saved scan is instant; without one the montage still starts from judged boss
+        moments, and Regenerate rebuilds it once the scan finishes."""
+        if self._events is None:
+            return None
+        found = self._events.cached(project_id)
+        if found is not None:
+            return found
+        self._events.ensure(project_id)  # starts the boss-bar/parry scan once
+        deadline = time.monotonic() + 60
+        while found is None and time.monotonic() < deadline:
+            if cancel.is_set():
+                return None
+            time.sleep(0.5)
+            found = self._events.cached(project_id)
+        return found
+
+    def _boss_moments(self, reel: dict[str, Any], found: Any) -> list[Moment]:
+        project_id = str(reel.get("project_id") or "")
+        sources = {
+            str(s["asset_id"]): {
+                "source_id": s["id"],
+                "source_name": s["name"],
+                "duration_s": float(s.get("duration") or 0),
+            }
+            for s in reel["sources"]
+            if s.get("asset_id")
+        }
+        try:
+            ranked = self._queries.highlights(project_id, None)
+        except NotFoundError:
+            ranked = []
+        _deaths, kills, parries = found or ({}, {}, {})
+        return plan_boss_moments(
+            project_id,
+            sources,
+            kills,
+            parries,
+            ranked,
+            seed=int(reel.get("seed") or 0),
+        )
+
     def regenerate(self, reel_id: str) -> dict[str, Any]:
         with self._lock:
             reel = self._load(reel_id)
             if not reel["moments"]:
-                raise SphuraError("Analyse the videos first")
+                detail = "Find the boss fights first" if reel.get("kind") == "boss" else (
+                    "Analyse the videos first"
+                )
+                raise SphuraError(detail)
             reel["seed"] += 1
             reel["status"] = "picking"
             self._repo.save(reel)
@@ -500,6 +670,25 @@ class ReelService:
 
     def _regenerate_worker(self, reel_id: str, cancel: threading.Event) -> None:
         reel = self._load(reel_id)
+        if reel.get("kind") == "boss":
+            # Also picks up a boss-bar/parry scan that finished after the first plan
+            found = self._boss_events(str(reel.get("project_id") or ""), cancel)
+            moments = self._boss_moments(reel, found)
+            with self._lock:
+                reel = self._load(reel_id)
+                reel["moments"] = [m.to_dict() for m in moments]
+                if moments:
+                    self._choose(reel, moments, again=True)
+                else:
+                    reel["picks"] = []
+                    reel["story"] = "No boss fights found in this project."
+                if found is None and moments:
+                    reel["story"] += (
+                        " The boss-bar scan is still running; press Regenerate again shortly."
+                    )
+                reel["status"] = "review"
+                self._repo.save(reel)
+            return
         moments = [Moment.from_dict(m) for m in reel["moments"]]
         with self._lock:
             reel = self._load(reel_id)
@@ -609,6 +798,8 @@ class ReelService:
         picks = [Pick(**p) for p in reel["picks"] if p["include"] and p["moment_id"] in by_id]
         moments = [by_id[p.moment_id] for p in picks]
         judged = self._judgements({m.project_id for m in moments})
+        # Boss moments are synthetic or prefixed; point them at the judge's own verdict
+        judged = {**judged, **{f"boss-{k}": v for k, v in judged.items()}}
         shutil.rmtree(work, ignore_errors=True)
         work.mkdir(parents=True, exist_ok=True)
 
@@ -927,6 +1118,8 @@ class ReelService:
         reel = self._repo.get(reel_id)
         if reel is None:
             raise NotFoundError("highlight reel not found")
+        reel.setdefault("kind", "reel")
+        reel.setdefault("project_id", None)
         return reel
 
     @staticmethod
@@ -960,6 +1153,8 @@ class ReelService:
             "clip_cap_s": clip_cap(float(reel["settings"]["target_s"])),
             "presets": {k: v["label"] for k, v in PRESETS.items()},
             "ai": self._llm.info.name if self._llm else None,
+            "kind": reel.get("kind") or "reel",
+            "project_id": reel.get("project_id"),
         }
 
 

@@ -292,6 +292,73 @@ class LoreService:
         self._thumbs = data_dir / "lore" / "thumbs"
         self._lock = threading.Lock()
         self._runs: dict[str, dict[str, Any]] = {}  # game -> discovery run
+        # Games added in Lore Studio, and which game each video is (when you said so)
+        self._games_file = data_dir / "lore" / "games.json"
+        self._assigned: dict[str, str] = {}
+        self._load_games()
+
+    # ---------- games ----------
+
+    def _load_games(self) -> None:
+        try:
+            data = json.loads(self._games_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        for g in data.get("games", []):
+            if g.get("key") and g.get("name") and g["key"] not in L.GAMES:
+                L.register(str(g["key"]), str(g["name"]), g.get("wiki"))
+        self._assigned = {str(k): str(v) for k, v in (data.get("assigned") or {}).items()}
+
+    def _save_games(self) -> None:
+        games = [
+            {"key": k, "name": g["name"], "wiki": g["wiki"][0] if g.get("wiki") else None}
+            for k, g in L.GAMES.items()
+            if g.get("custom")
+        ]
+        self._games_file.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self._games_file.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"games": games, "assigned": self._assigned}), encoding="utf-8")
+        tmp.replace(self._games_file)
+
+    def _game_for(self, project_id: str | None, name: str) -> str | None:
+        g = self._assigned.get(project_id or "")
+        return g if g in L.GAMES else L.game_of(name)
+
+    def add_game(self, name: str, wiki: str | None = None) -> dict[str, Any]:
+        """A game Lore Studio didn't know: lore comes from Wikipedia, plus its community
+        wiki when you give one."""
+        name = " ".join(name.split())[:80]
+        if len(name) < 2:
+            raise SphuraError("Give the game's name")
+        api = L.wiki_api(wiki) if wiki and wiki.strip() else None
+        if wiki and wiki.strip() and api is None:
+            raise SphuraError("That wiki link doesn't look like a web address")
+        with self._lock:
+            for k, g in L.GAMES.items():  # the same game again: reuse it
+                if L.plain(g["name"]) == L.plain(name):
+                    if api and g.get("custom"):
+                        L.register(k, g["name"], api)
+                        self._save_games()
+                    return {"key": k, "name": g["name"]}
+            key = L.game_key(name)
+            while key in L.GAMES:
+                key += "-2"
+            L.register(key, name, api)
+            self._save_games()
+        return {"key": key, "name": name}
+
+    def assign(self, key: str, game: str) -> dict[str, Any]:
+        """Says which game a video is. Indexed scenes follow, so discovery finds them."""
+        if game not in L.GAMES:
+            raise NotFoundError("unknown game")
+        kind, _, ident = key.partition(":")
+        project_id = self._downloads.link(ident) if kind == "d" else ident
+        with self._lock:
+            self._assigned[project_id] = game
+            self._save_games()
+        for a in self._assets.list_for_project(project_id):
+            self._repo.set_game(a.id, game)
+        return {"project_id": project_id, "game": game}
 
     # ---------- library ----------
 
@@ -312,6 +379,7 @@ class LoreService:
             if d:
                 linked.add(d.id)
             out.append(self._item(p.name, p.id, a, states.get(a.id), d.id if d else None))
+            out[-1]["game"] = self._game_for(p.id, p.name)
         for d in self._downloads.completed():
             if d.id in linked or d.project_id:
                 continue
@@ -415,7 +483,7 @@ class LoreService:
                 Job(
                     type=JobType.LORE_INDEX,
                     project_id=project_id,
-                    payload={"asset_id": a.id, "game": L.game_of(name)},
+                    payload={"asset_id": a.id, "game": self._game_for(project_id, name)},
                 )
             )
             started.append(project_id)
@@ -472,6 +540,7 @@ class LoreService:
         other = [v for v in lib if v["game"] is None]
         return {
             "games": games,
+            "known": [{"key": k, "name": g["name"]} for k, g in L.GAMES.items()],
             "other_videos": len(other),
             "ai": None if self._llm else "Start Ollama, then restart SPHURA, to index footage",
             "ai_local": bool(self._llm and self._llm.info.runs_locally),

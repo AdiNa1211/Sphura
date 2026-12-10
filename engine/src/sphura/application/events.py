@@ -21,6 +21,7 @@ from sphura.pipeline.events import (
     Death,
     Kill,
     Parry,
+    bar_left,
     bar_level,
     burst_level,
     detect_deaths,
@@ -28,6 +29,7 @@ from sphura.pipeline.events import (
     detect_parries,
     frame_stats,
     merge,
+    merge_kills,
     strip_level,
 )
 from sphura.ports.media import MediaDecoder
@@ -35,7 +37,9 @@ from sphura.ports.repositories import MediaAssetRepository
 from sphura.ports.storage import StorageProvider
 
 log = logging.getLogger(__name__)
-EVENTS_VERSION = 5  # bump when the detector changes, so saved results are redone
+EVENTS_VERSION = (
+    6  # bump when the detector changes, so saved results are redone (v6: kill at zero HP)
+)
 SCAN_WORKERS = 3  # stretches decoded at once
 PAD_S = 20.0  # look this far around a moment: a death can come after the window ends
 VERTICAL, LANDSCAPE = (180, 320), (320, 180)  # tall enough to see the thin boss bar
@@ -73,7 +77,13 @@ class EventService:
                 return None
             found: Found = (
                 {a: [Death.from_dict(x) for x in xs] for a, xs in d["deaths"].items()},
-                {a: [Kill.from_dict(x) for x in xs] for a, xs in d["kills"].items()},
+                {
+                    a: merge_kills(
+                        [Kill.from_dict(x) for x in xs],  # scans saved before the
+                        [Death.from_dict(y) for y in d["deaths"].get(a, [])],
+                    )  # phase fix
+                    for a, xs in d["kills"].items()
+                },
                 {a: [Parry.from_dict(x) for x in xs] for a, xs in d["parries"].items()},
             )
             self._memo[project_id] = (stamp, found)
@@ -150,6 +160,7 @@ class EventService:
             luma: list[np.ndarray[Any, Any]] = []
             red: list[np.ndarray[Any, Any]] = []
             bar: list[np.ndarray[Any, Any]] = []
+            left: list[np.ndarray[Any, Any]] = []
             burst: list[np.ndarray[Any, Any]] = []
             for batch in self._decoder.iter_proxy_frames(asset.source_uri, a, b - a, FPS, w, h, 32):
                 rgb = np.frombuffer(batch.rgb, np.uint8).reshape(-1, h, w, 3)
@@ -157,11 +168,12 @@ class EventService:
                 luma.append(lu)
                 red.append(rd)
                 bar.append(bar_level(rgb, vertical))
+                left.append(bar_left(rgb, vertical))
                 burst.append(burst_level(rgb, vertical))
             if not luma:
                 return [], [], []
             found = detect_deaths(a, np.concatenate(luma), np.concatenate(red), dies)
-            kills = detect_kills(a, np.concatenate(bar), found)
+            kills = detect_kills(a, np.concatenate(bar), found, left=np.concatenate(left))
             if not vertical:
                 kills += detect_kills(a, self._strip(asset.source_uri, a, b), found,
                                       STRIP_MIN_PEAK)  # fmt: skip
@@ -176,7 +188,8 @@ class EventService:
                 deaths += found
                 kills += k
                 parries += p
-        return merge(deaths), kills, _once(parries)
+        deaths = merge(deaths)
+        return deaths, merge_kills(kills, deaths), _once(parries)
 
 
 def _once(parries: list[Parry]) -> list[Parry]:

@@ -83,3 +83,71 @@ def test_long_hook_shrinks_to_fit_but_not_below_the_floor() -> None:
 def test_accent_depth_follows_impact_strength() -> None:
     assert _accent_zoom(2.0) == 1.05
     assert _accent_zoom(10.0) == PUNCH_ZOOM
+
+
+def test_boss_phase_across_scan_stretches_is_one_kill() -> None:
+    from sphura.pipeline.events import Death, Kill, merge_kills
+
+    # Onimusha Rasho-gan: phase 1's bar went at 11738, phase 2's came back 28 s later
+    ks = [Kill(11680.5, 11738.0), Kill(11765.88, 11806.75)]
+    assert merge_kills(ks, []) == [Kill(11680.5, 11806.75)]
+    # A death in between: two separate attempts, two kills stay apart
+    died = [Death(11745.0, 11752.0, 7.0)]
+    assert len(merge_kills(ks, died)) == 2
+    # Far apart: two different bosses
+    assert len(merge_kills([Kill(0, 60), Kill(200, 260)], [])) == 2
+
+
+def test_kill_lands_when_the_last_sliver_of_health_goes() -> None:
+    import numpy as np
+
+    from sphura.pipeline.events import FPS, detect_kills
+
+    # 20 s full bar draining to a thin sliver (under the "showing" level), 6 s of sliver,
+    # then empty: the kill is when the sliver goes, not when the bar first looks thin
+    bar = np.concatenate([
+        np.linspace(0.16, 0.03, int(20 * FPS)), np.full(int(6 * FPS), 0.012),
+        np.zeros(int(10 * FPS)),
+    ]).astype(np.float32)  # fmt: skip
+    (k,) = detect_kills(0.0, bar, [])
+    assert abs(k.end_s - 26.0) < 0.3
+
+
+def test_cutscene_gold_off_the_bar_line_is_not_a_bar() -> None:
+    import numpy as np
+
+    from sphura.pipeline.events import FPS, detect_kills
+
+    n_fight, n_cut = int(20 * FPS), int(10 * FPS)
+    gap, tail = int(2 * FPS), int(10 * FPS)
+    bar = np.concatenate(
+        [np.linspace(0.16, 0.0, n_fight), np.zeros(gap), np.full(n_cut, 0.15), np.zeros(tail)]
+    ).astype(np.float32)
+    left = np.concatenate(
+        [np.full(n_fight, 0.22), np.full(gap, -1.0), np.full(n_cut, 0.07), np.full(tail, -1.0)]
+    ).astype(np.float32)
+    (k,) = detect_kills(0.0, bar, [], left=left)
+    assert k.end_s < 21.0  # the cutscene's gold isn't a second phase of the fight
+
+
+def test_finale_jumps_to_the_judged_kill_in_the_cutscene() -> None:
+    from types import SimpleNamespace
+
+    from sphura.pipeline.events import Kill
+    from sphura.pipeline.playbooks import finale_parts
+
+    # Onimusha Rasho-gan: the bar empties at 11746, the boss dies in the cutscene at 11796.5
+    c = SimpleNamespace(
+        judgement=SimpleNamespace(
+            payoff_seen=True,
+            payoff_s=11796.5,
+            tags=[],
+            what_happens="A final clash, resulting in the enemy's defeat.",
+        )
+    )
+    k = Kill(11680.5, 11746.1)
+    parts = finale_parts(k, [], [c])  # type: ignore[list-item]
+    assert len(parts) == 2
+    assert parts[0].start_s < 11740 and parts[0].end_s > 11746.1 + 3  # last blows, bar to zero
+    assert parts[1].start_s <= 11796.5 <= parts[1].end_s  # the kill in the cutscene
+    assert finale_parts(k, [], [])[0].end_s == k.end_s + 7.0  # nothing judged: plain finale

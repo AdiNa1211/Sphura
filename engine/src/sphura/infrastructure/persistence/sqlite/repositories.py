@@ -466,6 +466,13 @@ class SqliteClipRepository:
                 return clip
         return None
 
+    def with_text(self, text: str) -> list[Clip]:
+        """Clips whose edit list mentions `text` (an id): a cheap pre-filter, callers check."""
+        rows = self._db.conn.execute(
+            "SELECT edl FROM clips WHERE instr(edl, ?) > 0", (text,)
+        ).fetchall()
+        return [clip_from_dict(json.loads(r["edl"])) for r in rows]
+
     def set_output(self, clip_id: str, path: str) -> None:
         self._db.conn.execute(
             "UPDATE clips SET output_path = ?, rendered_at = ? WHERE id = ?",

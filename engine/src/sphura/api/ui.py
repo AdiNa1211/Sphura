@@ -3,6 +3,7 @@ whose Host isn't this machine, so web pages can't drive it via DNS rebinding."""
 
 from __future__ import annotations
 
+import io
 import json
 import logging
 import math
@@ -22,6 +23,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
 
+from sphura.application import assistant
 from sphura.application.clips import final_fresh, shorts_folder
 from sphura.application.library import recent_videos
 from sphura.application.screens import sanitize as sanitize_screens
@@ -38,6 +40,7 @@ from sphura.domain.models import (
 )
 from sphura.infrastructure.ai.ollama import OllamaProvider
 from sphura.infrastructure.media.ffmpeg.strip import strip_frames
+from sphura.pipeline import looks, sfx
 from sphura.pipeline.styles import STYLES
 
 log = logging.getLogger(__name__)
@@ -60,6 +63,16 @@ class LoreIndexRequest(BaseModel):
 
 class LoreCancel(BaseModel):
     project_id: str
+
+
+class LoreGameNew(BaseModel):
+    name: str = Field(min_length=2, max_length=80)
+    wiki: str | None = Field(default=None, max_length=300)
+
+
+class LoreAssign(BaseModel):
+    key: str = Field(min_length=3, max_length=80)  # p:<project> or d:<download>
+    game: str = Field(min_length=1, max_length=60)
 
 
 class LoreDiscover(BaseModel):
@@ -167,6 +180,7 @@ class EditorSave(BaseModel):
     full: bool = False  # draft at full quality instead of the fast preview
     speed: list[dict[str, Any]] | None = None  # speed pieces on the pre-speed timeline
     segment_audio: list[dict[str, Any]] | None = None  # per part: gain_db, mute
+    tracks: list[dict[str, Any]] | None = None  # imported audio pieces on the timeline
     markers: list[dict[str, Any]] | None = None  # in recording time: src_s, label
     captions: list[dict[str, Any]] | None = None  # dialogue: start, end, speaker, text
     narration: list[dict[str, Any]] | None = None  # narration captions shown: i, text
@@ -180,6 +194,10 @@ class EditorSave(BaseModel):
     split: dict[str, Any] | None = None  # a second video stacked under the Short
     stickers: list[dict[str, Any]] | None = None  # images placed on the Short
     screens: dict[str, Any] | None = None  # start / end screen chosen: {"start": {"id"}, ...}
+    sounds: list[dict[str, Any]] | None = None  # death / kill sound clips (recording time)
+    color: dict[str, Any] | None = None  # colour grade: preset, amount, sliders
+    enhance: dict[str, Any] | None = None  # game audio clean-up and loudness target
+    motion: dict[str, Any] | None = None  # keyframes: {prop: [{t, v, ease}]}
     solo: str | None = None  # preview only: "game", "music" or "voice" alone
 
 
@@ -433,9 +451,40 @@ def build_router(dependencies: list[Any]) -> APIRouter:
     def storage_js(request: Request) -> Response:
         return _web_file("storage.js", "text/javascript", request)
 
+    @r.get("/sounds.js", include_in_schema=False)
+    def sounds_js(request: Request) -> Response:
+        return _web_file("sounds.js", "text/javascript", request)
+
+    @r.get("/v1/sounds/{kind}.wav", dependencies=dependencies)
+    def sound_wav(kind: str) -> Response:
+        if kind not in sfx.SOUNDS:
+            raise HTTPException(404, "no such sound")
+        buf = io.BytesIO()
+        sfx.write_wav(buf, sfx.sound(kind))
+        return Response(buf.getvalue(), media_type="audio/wav",
+                        headers={"cache-control": "max-age=86400"})  # fmt: skip
+
     @r.get("/screens.js", include_in_schema=False)
     def screens_js(request: Request) -> Response:
         return _web_file("screens.js", "text/javascript", request)
+
+    @r.get("/fonts/{name}", include_in_schema=False)
+    def font_file(name: str) -> Response:
+        # Only the fonts SPHURA ships (text looks), so the preview draws what exports do
+        from sphura.pipeline.textlook import FONTS as LOOK_FONTS
+
+        if name not in {v[2] for v in LOOK_FONTS.values() if v[2]}:
+            raise HTTPException(404, "no such font")
+        path = Path(__file__).resolve().parents[1] / "assets" / "fonts" / name
+        return FileResponse(path, media_type="font/ttf", headers={"Cache-Control": "max-age=86400"})
+
+    @r.get("/textlook.js", include_in_schema=False)
+    def textlook_js(request: Request) -> Response:
+        return _web_file("textlook.js", "text/javascript", request)
+
+    @r.get("/transitions.js", include_in_schema=False)
+    def transitions_js(request: Request) -> Response:
+        return _web_file("transitions.js", "text/javascript", request)
 
     @r.get("/stickers.js", include_in_schema=False)
     def stickers_js(request: Request) -> Response:
@@ -1231,6 +1280,37 @@ def build_router(dependencies: list[Any]) -> APIRouter:
         _reveal(engine.settings.music_dir)
         return {"ok": True}
 
+    @r.post("/v1/clips/{clip_id}/audio", dependencies=dependencies)
+    async def upload_clip_audio(
+        request: Request, clip_id: str, name: str, engine: Engine
+    ) -> dict[str, Any]:
+        """Raw audio body, saved onto this Short's timeline (MP3, WAV, M4A, AAC…)."""
+        safe = Path(name).name.strip()
+        if Path(safe).suffix.lower() not in MUSIC_EXT:
+            raise HTTPException(400, f"audio must be one of {', '.join(sorted(MUSIC_EXT))}")
+        if int(request.headers.get("content-length") or 0) > MAX_UPLOAD:
+            raise HTTPException(413, "file too large (max 60 MB)")
+        data = await request.body()
+        if len(data) > MAX_UPLOAD:
+            raise HTTPException(413, "file too large (max 60 MB)")
+        try:
+            return engine.clips.import_audio(clip_id, safe, data=data)
+        except SphuraError as e:
+            raise HTTPException(400, str(e)) from e
+
+    @r.post("/v1/clips/{clip_id}/audio/library", dependencies=dependencies)
+    def add_clip_audio(
+        clip_id: str, body: dict[str, Any], engine: Engine
+    ) -> dict[str, Any]:
+        """Use a track already on disk (your music folder) without copying it."""
+        path = str(body.get("path") or "").strip()
+        if not path:
+            raise HTTPException(400, "path is required")
+        try:
+            return engine.clips.import_audio(clip_id, Path(path).name, path=path)
+        except SphuraError as e:
+            raise HTTPException(400, str(e)) from e
+
     @r.patch("/v1/clips/{clip_id}/music", dependencies=dependencies)
     def set_music(clip_id: str, body: MusicChoice, engine: Engine) -> dict[str, Any]:
         if music_work.get(clip_id, {}).get("busy"):
@@ -1310,7 +1390,8 @@ def build_router(dependencies: list[Any]) -> APIRouter:
             clip_id, body.segments, body.overlays, body.fx_off, body.caption_bar,
             plan=body.render != "none", base_version=body.base_version,
             speed=body.speed, segment_audio=body.segment_audio, markers=body.markers,
-            captions=body.captions, narration=body.narration, caption_style=body.caption_style,
+            captions=body.captions, tracks=body.tracks,
+            narration=body.narration, caption_style=body.caption_style,
             export_preset=body.export_preset, mix=body.mix, quiet=body.quiet, fx=body.fx,
             cover=body.cover, canvas=body.canvas, split=body.split,
             stickers=None
@@ -1319,6 +1400,8 @@ def build_router(dependencies: list[Any]) -> APIRouter:
             screens=None
             if body.screens is None
             else sanitize_screens(body.screens, engine.screens),
+            color=body.color, enhance_=body.enhance, motion=body.motion,
+            sounds=body.sounds,
         )  # fmt: skip
         if body.render == "none":
             return {"job_id": None, "version": clip.version}
@@ -1439,6 +1522,46 @@ def build_router(dependencies: list[Any]) -> APIRouter:
             path, media_type="image/jpeg", headers={"Cache-Control": "max-age=604800"}
         )
 
+    @r.get("/v1/clips/{clip_id}/graded.jpg", dependencies=dependencies)
+    def graded_frame(clip_id: str, t: float, engine: Engine, c: str = "{}") -> Response:
+        """A frame of the recording with a colour grade applied by the export's own
+        filters: the Colour tab's exact before/after, without rendering the Short."""
+        try:
+            grade = looks.clean(json.loads(c))
+        except ValueError as e:
+            raise HTTPException(400, "c must be JSON") from e
+        path, uri, at = engine.clips.frame_slot(clip_id, t, 640)
+        if not path.is_file():
+            try:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(engine.sampler.sample(uri, [at], 640)[0])
+            except Exception as e:
+                raise HTTPException(404, "no frame there") from e
+        vf = ",".join(looks.filters(grade)) or "null"
+        res = subprocess.run(
+            [engine.toolchain.ffmpeg, "-v", "error", "-i", str(path), "-vf", vf,
+             "-frames:v", "1", "-q:v", "3", "-f", "image2pipe", "-vcodec", "mjpeg", "-"],
+            capture_output=True, timeout=20, check=False,
+        )  # fmt: skip
+        if res.returncode or not res.stdout:
+            raise HTTPException(500, res.stderr.decode(errors="replace")[-300:] or "grade failed")
+        return Response(res.stdout, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+    @r.post("/v1/clips/{clip_id}/assistant", dependencies=dependencies)
+    def edit_assistant(clip_id: str, body: dict[str, Any], engine: Engine) -> dict[str, Any]:
+        """Turns a request into timeline edits; the editor applies them as one undo step."""
+        engine.clips.get(clip_id)  # 404 for an unknown Short
+        timeline = body.get("timeline") if isinstance(body.get("timeline"), dict) else {}
+        return assistant.plan(engine.llm, timeline, str(body.get("request") or ""))
+
+    @r.get("/assist.js", include_in_schema=False)
+    def assist_js(request: Request) -> Response:
+        return _web_file("assist.js", "text/javascript", request)
+
+    @r.get("/color.js", include_in_schema=False)
+    def color_js(request: Request) -> Response:
+        return _web_file("color.js", "text/javascript", request)
+
     @r.get("/v1/clips/{clip_id}/source", dependencies=dependencies)
     def source_video(clip_id: str, engine: Engine) -> FileResponse:
         path = engine.clips.source_path(clip_id)
@@ -1487,7 +1610,9 @@ def build_router(dependencies: list[Any]) -> APIRouter:
 
     @r.put("/v1/screens/{screen_id}", dependencies=dependencies)
     def screens_update(screen_id: str, body: dict[str, Any], engine: Engine) -> dict[str, Any]:
-        return engine.screens.update(screen_id, body)
+        view = engine.screens.update(screen_id, body)
+        engine.clips.sync_screen(engine.screens.get(screen_id))  # Shorts using it follow
+        return view
 
     @r.get("/v1/screens/{screen_id}/{what}", dependencies=dependencies)
     def screens_file(screen_id: str, what: str, engine: Engine) -> FileResponse:
@@ -1556,6 +1681,14 @@ def build_router(dependencies: list[Any]) -> APIRouter:
 
     # ---------- AI highlight reels ----------
 
+    @r.get("/v1/projects/{project_id}/boss-reels", dependencies=dependencies)
+    def boss_reels(project_id: str, engine: Engine) -> list[dict[str, Any]]:
+        return engine.reels.boss_reels(project_id)
+
+    @r.post("/v1/projects/{project_id}/boss-reels", dependencies=dependencies)
+    def new_boss_reel(project_id: str, engine: Engine) -> dict[str, Any]:
+        return engine.reels.create_boss(project_id)
+
     @r.get("/v1/reels", dependencies=dependencies)
     def reels(engine: Engine) -> list[dict[str, Any]]:
         return engine.reels.all()
@@ -1584,6 +1717,14 @@ def build_router(dependencies: list[Any]) -> APIRouter:
     def lore_cancel(body: LoreCancel, engine: Engine) -> dict[str, bool]:
         engine.lore.cancel(body.project_id)
         return {"ok": True}
+
+    @r.post("/v1/lore/games", dependencies=dependencies)
+    def lore_game_new(body: LoreGameNew, engine: Engine) -> dict[str, Any]:
+        return engine.lore.add_game(body.name, body.wiki)
+
+    @r.post("/v1/lore/assign", dependencies=dependencies)
+    def lore_assign(body: LoreAssign, engine: Engine) -> dict[str, Any]:
+        return engine.lore.assign(body.key, body.game)
 
     @r.get("/v1/lore/videos/{asset_id}/scenes", dependencies=dependencies)
     def lore_scenes(asset_id: str, engine: Engine) -> list[dict[str, Any]]:

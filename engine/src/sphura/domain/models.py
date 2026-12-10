@@ -330,6 +330,7 @@ class TextOverlay:
     color: str = ""  # "#RRGGBB"; "" = the style's own colours
     owner: str = "ai"  # ai (planned, may be re-planned) | user (made or edited by hand)
     words: tuple[tuple[str, float, float], ...] = ()  # (word, start, end): lights up as spoken
+    look: dict[str, Any] = field(default_factory=dict)  # font, outline, box, animation (textlook)
 
 
 @dataclass(slots=True)
@@ -363,6 +364,8 @@ class Clip:
     id: str = field(default_factory=new_id)
     # Per-part game audio set in the editor, parallel to segments: {"gain_db", "mute"}
     segment_audio: list[dict[str, Any]] = field(default_factory=list)
+    # Imported music/sound pieces on the Short's timeline (see ClipService._clean_tracks)
+    audio_tracks: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def duration_s(self) -> float:
@@ -395,6 +398,17 @@ class Clip:
     def output_duration_s(self) -> float:
         """Length of the finished video, including the teaser and speed changes."""
         return self.to_output_time(sum(s.duration_s for s in self.render_segments()))
+
+    def from_source_time(self, src_s: float) -> float:
+        """A recording time -> the clip timeline (teaser included). A time in a removed
+        stretch lands on the start of the next kept part."""
+        lead = self.render_segments()[: -len(self.segments)] if self.segments else []
+        acc = sum(t.duration_s for t in lead)
+        for seg in self.segments:
+            if src_s <= seg.end_s:
+                return acc + max(0.0, src_s - seg.start_s)
+            acc += seg.duration_s
+        return acc
 
     def to_source_time(self, clip_t: float) -> float:
         """Map a time in the edited clip back to the original recording."""

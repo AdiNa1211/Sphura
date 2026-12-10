@@ -227,7 +227,7 @@ class ReelService:
             "project_id": project_id,
         }
         self._repo.save(reel)
-        self._spawn(reel["id"], self._boss_worker)
+        self._spawn(str(reel["id"]), self._boss_worker)
         return self._view(reel)
 
     def _boss_source(self, project_id: str, asset: Any) -> dict[str, Any]:

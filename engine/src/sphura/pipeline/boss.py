@@ -114,7 +114,8 @@ def choose_boss(moments: list[Moment], target_s: float, seed: int = 0) -> list[P
         return [m for m in ms if _phase(m) in ("entrance", "finisher")]
 
     def cost(ms: list[Moment]) -> float:
-        return sum(_fit(m, cap, target_s)[1] - _fit(m, cap, target_s)[0] for m in ms)
+        spans = (_fit(m, cap, target_s) for m in ms)
+        return sum(s[1] - s[0] for s in spans if s)
 
     ordered = sorted(groups.values(), key=lambda ms: min(m.start_s for m in ms))
     ranked_groups = sorted(ordered, key=lambda ms: -max(value(m) for m in ms))
@@ -182,14 +183,14 @@ def choose_boss(moments: list[Moment], target_s: float, seed: int = 0) -> list[P
             (m for m in ms if _phase(m) == "mid" and m.id in ids and m.id != hook_id),
             key=lambda m: m.start_s,
         )
-        for m in [entrance, *mids, finisher]:
-            p = next((x for x in picks if x.moment_id == (m.id if m else "")), None)
+        for cand in [entrance, *mids, finisher]:
+            p = next((x for x in picks if x.moment_id == (cand.id if cand else "")), None)
             if p is not None and p not in sequence:
                 sequence.append(p)
     sequence += [p for p in picks if p not in sequence]  # safety: never lose a pick
-    finishers = [p for p in sequence if _phase(_by(p.moment_id, moments)) == "finisher"]
-    if finishers and sequence[-1] is not finishers[-1]:
-        last = finishers[-1]
+    ending = [p for p in sequence if _phase(_by(p.moment_id, moments)) == "finisher"]
+    if ending and sequence[-1] is not ending[-1]:
+        last = ending[-1]
         sequence = [p for p in sequence if p is not last] + [last]
     return sequence
 

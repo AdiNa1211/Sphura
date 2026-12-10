@@ -1551,7 +1551,8 @@ def build_router(dependencies: list[Any]) -> APIRouter:
     def edit_assistant(clip_id: str, body: dict[str, Any], engine: Engine) -> dict[str, Any]:
         """Turns a request into timeline edits; the editor applies them as one undo step."""
         engine.clips.get(clip_id)  # 404 for an unknown Short
-        timeline = body.get("timeline") if isinstance(body.get("timeline"), dict) else {}
+        raw = body.get("timeline")
+        timeline: dict[str, Any] = raw if isinstance(raw, dict) else {}
         return assistant.plan(engine.llm, timeline, str(body.get("request") or ""))
 
     @r.get("/assist.js", include_in_schema=False)

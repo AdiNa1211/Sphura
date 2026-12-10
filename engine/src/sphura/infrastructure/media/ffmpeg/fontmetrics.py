@@ -64,7 +64,7 @@ class Metrics:
             self._adv[min(self._cmap[ord(ch)], last)] if ord(ch) in self._cmap else self._avg
             for ch in text
         )
-        return units * size / self.em
+        return float(units * size / self.em)
 
 
 @lru_cache(maxsize=8)

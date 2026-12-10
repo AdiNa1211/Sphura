@@ -70,7 +70,7 @@ def clip_from_dict(d: dict[str, Any]) -> Clip:
         captions=[CaptionWord(*w) for w in d.get("captions", [])],
         caption_style=d.get("caption_style", "bold_pop"),
         overlays=[
-            TextOverlay(*o[:8], look=dict(o[8]) if len(o) > 8 and isinstance(o[8], dict) else {})
+            TextOverlay(*o[:8], look=dict(o[8]) if len(o) > 8 and isinstance(o[8], dict) else {})  # type: ignore[misc]
             for o in d.get("overlays", [])
         ],
         audio=AudioMix(**d.get("audio", {})),

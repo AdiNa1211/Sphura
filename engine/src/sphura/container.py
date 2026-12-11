@@ -26,6 +26,7 @@ from sphura.application.shortcheck import ShortCheckService
 from sphura.application.stickers import StickerService
 from sphura.application.storage import StorageService, build_references
 from sphura.application.trending import TrendingService
+from sphura.application.viral import ViralIntelService
 from sphura.application.voice_bench import VoiceBenchService
 from sphura.application.voice_intel import VoiceIntelService
 from sphura.application.voice_qa import VoiceQAService
@@ -117,6 +118,7 @@ class LocalEngine:
     ai_music: AceStep
     reels: ReelService
     research: ResearchService
+    viral: ViralIntelService
     stickers: StickerService
     screens: ScreenService
     trending: TrendingService
@@ -184,12 +186,13 @@ def build_local_engine(settings: Settings) -> LocalEngine:
     )
     extract_stage = ExtractAudioStage(FFmpegAudioExtractor(toolchain), storage)
     transcribe_stage = TranscribeStage(whisper, storage)
+    signals_stage = SignalsStage(FFmpegFrameDecoder(toolchain), storage)
     analyze_handler = AnalyzeHandler(
         assets,
         storage,
         extract_stage,
         transcribe_stage,
-        SignalsStage(FFmpegFrameDecoder(toolchain), storage),
+        signals_stage,
         judge,
         CompareStage(llm, sampler, storage),
         candidates,
@@ -257,6 +260,17 @@ def build_local_engine(settings: Settings) -> LocalEngine:
         settings.data_dir,
         lambda uri, times, width: sampler.sample(uri, times, width),
     )
+    viral = ViralIntelService(
+        settings.data_dir,
+        storage,
+        probe,
+        extract_stage,
+        transcribe_stage,
+        signals_stage,
+        FFmpegFrameDecoder(toolchain),
+        downloads,
+    )
+    clips.viral = viral.targets_for
     lore_repo = SqliteLoreRepository(db)
     queue.register(
         JobType.LORE_INDEX,
@@ -395,6 +409,7 @@ def build_local_engine(settings: Settings) -> LocalEngine:
         reviews=review_repo,
         workflow=workflow,
         research=research,
+        viral=viral,
         stickers=StickerService(settings.data_dir),
         screens=ScreenService(
             settings.data_dir,

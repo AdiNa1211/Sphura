@@ -1806,6 +1806,35 @@ def build_router(dependencies: list[Any]) -> APIRouter:
     def lore_sources(game: str, engine: Engine) -> dict[str, Any]:
         return engine.lore.sources(game)
 
+    @r.get("/v1/viral", dependencies=dependencies)
+    def viral_overview(engine: Engine) -> dict[str, Any]:
+        return engine.viral.overview()
+
+    @r.post("/v1/viral/files", dependencies=dependencies)
+    def viral_add_files(body: dict[str, Any], engine: Engine) -> dict[str, Any]:
+        paths = [str(p) for p in body.get("paths") or []]
+        return engine.viral.add_files(paths, str(body.get("game") or ""))
+
+    @r.post("/v1/viral/choose", dependencies=dependencies)
+    def viral_choose() -> dict[str, list[str]]:
+        videos = Path.home() / "Videos"
+        return {"paths": _pick_many(str(videos if videos.is_dir() else Path.home()))}
+
+    @r.post("/v1/viral/links", dependencies=dependencies)
+    def viral_add_links(body: dict[str, Any], engine: Engine) -> dict[str, Any]:
+        urls = [u for u in str(body.get("urls") or "").split() if u]
+        return engine.viral.add_links(urls, str(body.get("game") or ""))
+
+    @r.post("/v1/viral/{ref_id}/retry", dependencies=dependencies)
+    def viral_retry(ref_id: str, engine: Engine) -> dict[str, bool]:
+        engine.viral.retry(ref_id)
+        return {"ok": True}
+
+    @r.delete("/v1/viral/{ref_id}", dependencies=dependencies)
+    def viral_remove(ref_id: str, engine: Engine) -> dict[str, bool]:
+        engine.viral.remove(ref_id)
+        return {"ok": True}
+
     @r.get("/v1/research", dependencies=dependencies)
     def research_overview(engine: Engine) -> dict[str, Any]:
         return engine.research.overview()
@@ -1923,6 +1952,10 @@ def build_router(dependencies: list[Any]) -> APIRouter:
     @r.post("/v1/reels/{reel_id}/regenerate", dependencies=dependencies)
     def regenerate_reel(reel_id: str, engine: Engine) -> dict[str, Any]:
         return engine.reels.regenerate(reel_id)
+
+    @r.post("/v1/reels/{reel_id}/clip", dependencies=dependencies)
+    def reel_to_clip(reel_id: str, engine: Engine) -> dict[str, str]:
+        return {"clip_id": engine.reels.to_clip(reel_id)}
 
     @r.post("/v1/reels/{reel_id}/generate", dependencies=dependencies)
     def generate_reel(reel_id: str, engine: Engine) -> dict[str, Any]:

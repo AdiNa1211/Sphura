@@ -21,6 +21,7 @@ import numpy as np
 from sphura.domain.models import Clip, TimeRange
 from sphura.pipeline.fx_context import apply_context, freeze
 from sphura.pipeline.timeline import SignalTimeline
+from sphura.pipeline.viral import ViralTargets, accent_pace, cut_sound_wanted
 from sphura.pipeline.wav import WavFile
 
 STYLE_VERSION = 5  # bump to re-plan clips made with an older style (v5: accents scaled to the hit)
@@ -86,17 +87,19 @@ def key_moment(clip: Clip, peak_s: float, tl: SignalTimeline | None, wav: WavFil
 
 def plan_effects(
     clip: Clip, peak_s: float, tl: SignalTimeline | None, wav: WavFile | None,
-    kind: str = "action", teaser: bool = True,
+    kind: str = "action", teaser: bool = True, pace: ViralTargets | None = None,
 ) -> list[dict[str, Any]]:  # fmt: skip
     """Base plan for the style, reshaped for what the moment is (fx_context). `teaser`
     False keeps the payoff in place (no cold open) for a moment that wouldn't make sense
-    out of order."""
+    out of order. `pace` (what the reference Shorts of the game do) sets how many punch-ins
+    there are and puts a whoosh on cuts when theirs land on hits."""
     if clip.style == "meme":
         return _plan_meme(clip, peak_s, tl, wav)
     if clip.style == "cinematic":
         fx = _plan_cinematic(clip, peak_s, tl, wav)
     else:
-        fx = _plan_hype(clip, peak_s, tl, wav, teaser)
+        fx = _plan_hype(clip, peak_s, tl, wav, teaser, pace)
+        fx += _join_whooshes(clip, fx, pace)
     lead = next((e["end_s"] - e["start_s"] for e in fx if e["type"] == "cold_open"), 0.0)
     return apply_context(fx, kind, clip.style, lead + clip.duration_s)
 
@@ -115,7 +118,7 @@ def _plan_meme(
 
 def _plan_hype(
     clip: Clip, peak_s: float, tl: SignalTimeline | None, wav: WavFile | None,
-    teaser: bool = True,
+    teaser: bool = True, pace: ViralTargets | None = None,
 ) -> list[dict[str, Any]]:  # fmt: skip
     impacts = _impacts(clip, tl, wav)  # source times, strongest first
     key = min(impacts[:3], key=lambda t: abs(t - peak_s)) if impacts else _refine(peak_s, wav)
@@ -153,7 +156,8 @@ def _plan_hype(
 
     # Secondary accents: few, and sized to how hard the game actually hits. A punch on
     # every sound reads as a template; a creator saves the big moves for the big hits.
-    limit = min(MAX_PUNCHES, max(1, int(clip.duration_s / ACCENT_EVERY_S)))
+    every, most = accent_pace(pace, clip.duration_s, ACCENT_EVERY_S, MAX_PUNCHES)
+    limit = min(most, max(1, int(clip.duration_s / every)))
     for t, z in _impacts_scored(clip, tl, wav):
         if len(accents) > limit:
             break
@@ -166,6 +170,24 @@ def _plan_hype(
 
     fx.extend(sfx)
     return fx
+
+
+def _join_whooshes(
+    clip: Clip, fx: list[dict[str, Any]], pace: ViralTargets | None
+) -> list[dict[str, Any]]:
+    """A soft whoosh on the cuts between pieces, when the reference Shorts cut on sounds."""
+    if len(clip.segments) < 2 or not cut_sound_wanted(pace):
+        return []
+    lead = next((e["end_s"] - e["start_s"] for e in fx if e["type"] == "cold_open"), 0.0)
+    taken = [e["t_s"] for e in fx if e["type"] == "sfx"]
+    slow = [(e["start_s"], e["end_s"]) for e in fx if e["type"] == "speed"]
+    out: list[dict[str, Any]] = []
+    t = lead
+    for seg in clip.segments[:-1]:
+        t += seg.end_s - seg.start_s
+        if all(abs(t - x) > 0.4 for x in taken) and not any(a - 0.2 <= t <= b for a, b in slow):
+            out.append(_sfx("whoosh", t - 0.05, -12))
+    return out[:4]
 
 
 def _accent_zoom(z: float) -> float:

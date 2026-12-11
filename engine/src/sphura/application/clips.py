@@ -41,7 +41,7 @@ from sphura.domain.models import (
 from sphura.pipeline import enhance, fxspec, keyframes, looks, reframe, sfx, textlook, transitions
 from sphura.pipeline.candidates import FINALE
 from sphura.pipeline.captions import CAPTION_PRESETS, apply_known, caption_preset
-from sphura.pipeline.clips import build_clip, dead_air_ok, snap_to_sentences
+from sphura.pipeline.clips import build_clip, cut_dead_time, dead_air_ok, snap_to_sentences
 from sphura.pipeline.copywriter import COPY_VERSION, on_screen_text, render_txt, write_copy
 from sphura.pipeline.effects import (
     STYLE_VERSION,
@@ -63,6 +63,7 @@ from sphura.pipeline.planner import FORMATS as PLAN_FORMATS
 from sphura.pipeline.planner import (
     PLAN_VERSION,
     VARIANTS,
+    Cut,
     Plan,
     beat_plans,
     budget,
@@ -72,13 +73,13 @@ from sphura.pipeline.planner import (
 )
 from sphura.pipeline.planner import cut as cut_plan
 from sphura.pipeline.playbooks import TITLE_STYLE, overlap, playbook_plans
-from sphura.pipeline.sounds import from_events as sounds_from_events
-from sphura.pipeline.sounds import sanitize as sanitize_sounds
 from sphura.pipeline.preferences import TasteModel
 from sphura.pipeline.ranking import RankedHighlight, shortlist, shortlist_explained, tier_reason
 from sphura.pipeline.reframe import plan_reframe
 from sphura.pipeline.score import MOODS, ScorePlan, base_bpm, compose, fit_bpm, mood_for
 from sphura.pipeline.score import write_wav as write_score
+from sphura.pipeline.sounds import from_events as sounds_from_events
+from sphura.pipeline.sounds import sanitize as sanitize_sounds
 from sphura.pipeline.styles import (
     CUT_VERSION,
     ensure_span,
@@ -90,6 +91,7 @@ from sphura.pipeline.styles import (
     window_after,
 )
 from sphura.pipeline.tracks import choose_mix_track
+from sphura.pipeline.viral import ViralTargets, plan_factor, tail_after_key
 from sphura.pipeline.wav import WavFile
 from sphura.ports.ai import ImageInput, LLMProvider
 from sphura.ports.media import MediaDecoder, PeopleDetector, VideoRenderer
@@ -185,6 +187,8 @@ class ClipService:
         self._recent_moods: dict[str, list[str]] = {}  # per project: vary music between clips
         self._ctx: tuple[Any, Any] = (None, None)  # (judgement, transcript) of the clip in hand
         self.on_replan: Callable[[Clip], Any] | None = None  # set by the container (voice-over)
+        self.viral: Callable[[str], ViralTargets | None] | None = None  # set by the container
+        self._pace: ViralTargets | None = None  # reference-Short targets while one Short is planned
 
     def select(
         self, project_id: str, top: int = 4, include_maybe: bool = False
@@ -377,7 +381,33 @@ class ClipService:
                                  others=[(i, d) for i, d in others])  # fmt: skip
         found = [p for p in found if not any(
             p.beat and q.beat and overlap(p.beat, q.beat) > 0.3 for q in special)]  # fmt: skip
-        return found + special
+        return self._viral_rank(found + special, moments, tl, game)
+
+    def _viral_rank(self, plans: list[Plan], moments: list[Any], tl: Any, game: str) -> list[Plan]:
+        """Nudge each idea by how much it looks like the best Shorts of the game (at most
+        15 %, scaled by how many references there are). Nothing is dropped."""
+        t = self.viral(game) if self.viral else None
+        if t is None:
+            return plans
+        by_id = {m.id: m.range for m in moments}
+        for p in plans:
+            spans = p.segments or (
+                [p.beat] if p.beat else [by_id[i] for i in p.moments if i in by_id]
+            )
+            if not spans:
+                continue
+            dur = sum(r.end_s - r.start_s for r in spans)
+            factor, fit = plan_factor(
+                t, dur, tl, min(r.start_s for r in spans), max(r.end_s for r in spans)
+            )
+            p.score *= factor
+            if fit >= 0.65:
+                p.reason = (
+                    f"{p.reason}; matches top {game} Shorts"
+                    if p.reason
+                    else f"Matches top {game} Shorts"
+                )
+        return plans
 
     def make_plan(
         self, project_id: str, plan: Plan, variant: str, game: str | None, titles: str = ""
@@ -393,6 +423,8 @@ class ClipService:
         tl = self._optional(self._queries.signals, project_id)
         transcript = self._optional(self._queries.transcript, project_id)
         c = cut_plan(plan, variant, moments, tl, transcript)
+        self._pace = self.viral(game) if self.viral and game else None
+        c = self._shape_tail(c)
         key = f"{plan.key}:{variant}"
         src = self._assets.get(first.candidate.asset_id)
         v0 = src.media_info.primary_video if src and src.media_info else None
@@ -464,6 +496,7 @@ class ClipService:
             clip.effects = [{"type": "style", "version": STYLE_VERSION}]
         else:
             self._plan(clip, c.key_s, tl, wav)
+        self._pace = None
         clip.effects = budget(clip.effects, variant, judgement)
         if old is not None:  # an approved narration survives a re-cut
             clip.effects += [e for e in old.effects if e["type"] == "voiceover"]
@@ -477,6 +510,37 @@ class ClipService:
                 clip.effects[i] = tune_music(e, variant, bool(subs))
         clip.effects.append({"type": "subs", "lines": _out_lines(clip, subs), **self._subs_y(clip)})
         clip.overlays = self._plan_text(clip, variant)
+        self._clips.save(clip)
+        return clip
+
+    def boss_short(
+        self,
+        project_id: str,
+        asset_id: str,
+        title: str,
+        game: str,
+        spans: list[TimeRange],
+        kill_s: float | None,
+    ) -> Clip:
+        """A boss montage as an ordinary Short, so every part opens in the timeline editor."""
+        tl = self._optional(self._queries.signals, project_id)
+        transcript = self._optional(self._queries.transcript, project_id)
+        segs = [s for span in spans for s in cut_dead_time(span, tl, transcript, None)]
+        clip = Clip(
+            project_id=project_id,
+            asset_id=asset_id,
+            title=title,
+            segments=segs,
+            aspect=AspectRatio.VERTICAL,
+            layout="crop",
+            style="hype",
+        )
+        copy = write_copy(None, None, game or None)
+        clip.publish = {**copy, "title": title, "boss": True}
+        if kill_s is not None:
+            clip.publish["sounds"] = sounds_from_events([{"role": "kill", "src_s": kill_s}])
+        subs = subtitle_lines(clip.render_segments(), transcript, [])
+        clip.effects.append({"type": "subs", "lines": _out_lines(clip, subs), **self._subs_y(clip)})
         self._clips.save(clip)
         return clip
 
@@ -554,10 +618,24 @@ class ClipService:
             {**ln, "speaker": who.get(ln["text"], ln.get("speaker", ""))}
             for ln in _out_lines(clip, lines)]}  # fmt: skip
 
+    def _shape_tail(self, c: Cut) -> Cut:
+        """End soon after the payoff when the reference Shorts do: a long tail loses viewers."""
+        last = c.segments[-1] if c.segments else None
+        if last is None or not last.start_s <= c.key_s <= last.end_s:
+            return c
+        keep = tail_after_key(self._pace, last.end_s - c.key_s)
+        if keep is None:
+            return c
+        end = c.key_s + keep
+        if end - last.start_s < 1.0:
+            return c
+        c.segments = [*c.segments[:-1], TimeRange(last.start_s, end)]
+        return c
+
     def _plan(self, clip: Clip, peak_s: float, tl: Any, wav: WavFile | None) -> None:
         """Effects for the moment's kind, minus the ones switched off in the editor."""
         kind = classify(self._ctx[0])
-        fx = plan_effects(clip, peak_s, tl, wav, kind, teaser_safe(self._ctx[0]))
+        fx = plan_effects(clip, peak_s, tl, wav, kind, teaser_safe(self._ctx[0]), self._pace)
         voice = [e for e in clip.effects if e["type"] == "voiceover"]  # narration stays
         subs = next((e for e in clip.effects if e["type"] == "subs"), None)
         off = list(clip.publish.get("fx_off") or [])

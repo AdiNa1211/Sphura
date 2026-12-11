@@ -90,7 +90,7 @@ def plan_boss_moments(
 
 
 def choose_boss(moments: list[Moment], target_s: float, seed: int = 0) -> list[Pick]:
-    """A paced boss montage: a short skill hook, then each fight's entrance, exchanges and
+    """A paced montage of one boss fight: a short skill hook, then its entrance, exchanges and
     finisher, always ending on the best finisher that fits the target."""
     if not moments:
         return []
@@ -98,6 +98,10 @@ def choose_boss(moments: list[Moment], target_s: float, seed: int = 0) -> list[P
     for m in moments:
         key = next((t[7:] for t in m.tags if t.startswith("fight:")), "fight")
         groups.setdefault(key, []).append(m)
+    # One boss per montage; Regenerate (a new seed) moves on to the next best fight
+    best_first = sorted(groups.values(), key=lambda ms: -max(m.score for m in ms))
+    moments = best_first[seed % len(best_first)]
+    groups = {"fight": moments}
     if not any(_phase(m) == "entrance" for m in moments):
         # No readable bar structure: use the normal quality-first selector, which still
         # fills the target and ends on the strongest payoff (fallback moments are all

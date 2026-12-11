@@ -654,6 +654,35 @@ class ReelService:
             seed=int(reel.get("seed") or 0),
         )
 
+    def to_clip(self, reel_id: str) -> str:
+        """The montage as a Short in the timeline editor. Made once: later calls reopen it,
+        so edits are never replaced."""
+        with self._lock:
+            reel = self._load(reel_id)
+            if reel.get("kind") != "boss":
+                raise SphuraError("Only boss montages open in the timeline editor")
+            self._editable(reel)
+            if (cid := reel.get("clip_id")) and self._clips.get(cid) is not None:
+                return str(cid)
+            by_id = {m["id"]: m for m in reel["moments"]}
+            picks = [p for p in reel["picks"] if p["include"] and p["moment_id"] in by_id]
+            if not picks:
+                raise SphuraError("Include at least one moment")
+            asset_id = by_id[picks[0]["moment_id"]]["asset_id"]
+            picks = [p for p in picks if by_id[p["moment_id"]]["asset_id"] == asset_id]
+            finale = [by_id[p["moment_id"]] for p in picks if by_id[p["moment_id"]].get("finale")]
+            clip = self._clips.boss_short(
+                str(reel["project_id"]),
+                str(asset_id),
+                str(reel["name"]),
+                str(reel["settings"].get("game") or ""),
+                [TimeRange(p["start_s"], p["end_s"]) for p in picks],
+                float(finale[-1]["peak_s"]) if finale else None,
+            )
+            reel["clip_id"] = clip.id
+            self._repo.save(reel)
+            return clip.id
+
     def regenerate(self, reel_id: str) -> dict[str, Any]:
         with self._lock:
             reel = self._load(reel_id)

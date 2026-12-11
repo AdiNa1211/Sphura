@@ -2451,6 +2451,7 @@ function rlArrange(el) {
       <div class="card rlopt" id="rlbrand"><div class="row"><h2 class="grow" style="margin:0">Branding</h2>${check("branding", "Use on this reel", "")}</div>
         <div class="small muted">Shared by all your reels. Leave empty for none.</div><div id="rlbrandf" class="small muted">Loading…</div></div>
       <button class="primary" style="width:100%;padding:12px" ${seq.length ? "" : "disabled"} onclick="rlGenerate(this)">Generate video ▶</button>
+      ${rlIsBoss() ? `<button style="width:100%;padding:12px;margin-top:8px" ${seq.length ? "" : "disabled"} onclick="rlEdit(this)" title="Open this montage as a Short in the timeline editor">${ic("scissors")} Edit in timeline</button>` : ""}
     </div></div>`;
   rlBrandForm();
 }
@@ -2466,6 +2467,14 @@ async function rlBrand(v) { try { await api("/v1/reels/branding", { method: "PUT
 async function rlBrandPick(k) {
   try { const r = await api(`/v1/reels/branding/choose?kind=${k === "watermark_logo" ? "logo" : "video"}`, { method: "POST" }); if (r.path) rlBrand({ [k]: r.path }); }
   catch (e) { toast(e.message); }
+}
+async function rlEdit(btn) {
+  btn.disabled = true;
+  try {
+    await rlSavePicks(false);
+    const r = await api(`/v1/reels/${RL.r.id}/clip`, { method: "POST" });
+    RL.r = null; rlStop(); openEditor(r.clip_id);
+  } catch (e) { toast(e.message); btn.disabled = false; }
 }
 async function rlGenerate(btn) { btn.disabled = true; await rlSavePicks(false); if (await rlCall("/generate")) { RL.step = 5; rlRender(); rlPoll(); } else btn.disabled = false; }
 
@@ -2752,8 +2761,8 @@ async function siPoll() {
 }
 function siRender() {
   const d = SI.data, last = d.last_run, run = d.running;
-  if (!d.key.set) SI.tab = "setup";
-  const tabs = [["overview", "Overview"], ...Object.entries(SI_GAMES), ["setup", "Setup & history"]];
+  if (!d.key.set && SI.tab !== "viral") SI.tab = "setup";
+  const tabs = [["overview", "Overview"], ...Object.entries(SI_GAMES), ["viral", "Reference Shorts"], ["setup", "Setup & history"]];
   const status = run
     ? `<div class="rlbar" style="margin-top:8px"><i style="width:${Math.round(run.progress * 100)}%"></i></div><div class="small muted">${esc(run.step)} · ${run.quota_used} quota units used</div>`
     : last && last.status === "failed" ? `<div class="small" style="color:var(--accent2)">Last refresh failed: ${esc(last.error)}</div>` : "";
@@ -2765,7 +2774,7 @@ function siRender() {
     ${status}
     <div class="tabs">${tabs.map(([k, l]) => `<div class="tab ${SI.tab === k ? "active" : ""}" onclick="siTab('${k}')">${esc(l)}${SI_GAMES[k] ? ` <span class="muted small">${d.games[k].count}</span>` : ""}</div>`).join("")}</div>
     <div id="sibody"></div>`;
-  if (SI.tab === "overview") siOverview(); else if (SI.tab === "setup") siSetup(); else siGame(SI.tab);
+  if (SI.tab === "overview") siOverview(); else if (SI.tab === "setup") siSetup(); else if (SI.tab === "viral") siViral(); else siGame(SI.tab);
 }
 function siTab(t) { SI.tab = t; SI.cat = ""; history.replaceState(null, "", "#intel/" + t); siRender(); }
 async function siRefresh() {
@@ -2785,6 +2794,80 @@ function siOverview() {
         ${siPatterns(d.games[k].patterns)}</div>`).join("")}
     <div class="card small muted"><b style="color:var(--text)">How OPS (Observed Performance Score) works</b><br>
       0–100, relative to the other Shorts of the same game: 40% views compared with the channel's subscriber count, 40% views adjusted for how long the Short has been up (views ÷ √days), 20% likes and comments per view. Hidden likes or subscriber counts drop that part. Creative scores (SSPI: hook, story, editing…) are a separate score and arrive in the next phase; the two are never combined.</div>`;
+}
+// Reference Shorts: your own downloaded viral Shorts, analysed by SPHURA's own analysis
+const RF = { data: null, timer: null };
+const RF_STATUS = { queued: "Waiting", analysing: "Analysing…", downloading: "Downloading…", done: "Analysed", failed: "Failed" };
+async function siViral() {
+  if (!$("#rflist")) {
+    $("#sibody").innerHTML = `<div class="card"><h2 style="margin-top:0">Learn from viral Shorts</h2>
+      <div class="small muted" style="margin-bottom:8px">Import Shorts you downloaded (or paste links to download). SPHURA analyses their video and audio the way it analyses your recordings and learns the editing: cut timing, hook, zooms, hits, endings. It never copies footage; the numbers steer which moments are picked and how the cut is paced. Everything it makes stays editable in the timeline.</div>
+      <div class="row"><input id="rfgame" class="grow" placeholder="Game, e.g. Onimusha: Way of the Sword" value="${esc(localStorage.getItem("cf_viral_game") || "")}">
+        <button class="primary" onclick="rfChoose()">Choose video files…</button></div>
+      <textarea id="rflinks" rows="3" style="width:100%;margin-top:8px" placeholder="Or paste YouTube Shorts links, one per line"></textarea>
+      <div class="row" style="margin-top:6px"><div class="grow small muted">Links are downloaded with SPHURA's downloader, then analysed.</div><button onclick="rfLinks()">Download & analyse</button></div></div>
+      <div id="rflist"></div>`;
+  }
+  try { RF.data = await api("/v1/viral"); } catch (e) { $("#rflist").innerHTML = `<div class="card">${esc(e.message)}</div>`; return; }
+  rfRender();
+  clearTimeout(RF.timer);
+  if (RF.data.references.some(r => ["queued", "analysing", "downloading"].includes(r.status)))
+    RF.timer = pollLater(() => { if (SI.tab === "viral" && location.hash.startsWith("#intel")) siViral(); }, 3000);
+}
+function rfGame() {
+  const g = $("#rfgame").value.trim();
+  if (!g) { toast("Say which game these Shorts are from"); return null; }
+  localStorage.setItem("cf_viral_game", g); return g;
+}
+async function rfChoose() {
+  const game = rfGame(); if (!game) return;
+  try {
+    const { paths } = await api("/v1/viral/choose", { method: "POST" });
+    if (!paths.length) return;
+    const r = await api("/v1/viral/files", { method: "POST", body: { game, paths } });
+    toast(`Added ${r.added}` + (r.skipped.length ? `, ${r.skipped.length} already imported` : ""));
+  } catch (e) { toast(e.message); }
+  siViral();
+}
+async function rfLinks() {
+  const game = rfGame(); if (!game) return;
+  try {
+    const r = await api("/v1/viral/links", { method: "POST", body: { game, urls: $("#rflinks").value } });
+    toast(`Downloading ${r.added}` + (r.problems.length ? ` · ${r.problems[0]}` : "")); $("#rflinks").value = "";
+  } catch (e) { toast(e.message); }
+  siViral();
+}
+async function rfDo(id, act) {
+  try { await api(`/v1/viral/${id}` + (act === "retry" ? "/retry" : ""), { method: act === "retry" ? "POST" : "DELETE" }); } catch (e) { toast(e.message); }
+  siViral();
+}
+function rfTargets(t, label) {
+  const f = (v, u) => v == null ? "—" : v + (u || "");
+  const rows = [
+    ["Typical length", f(Math.round(t.length_s), " s")], ["Median shot", f(t.shot_s, " s")], ["Cuts per 10 s", f(t.cuts_per_10s)],
+    ["First cut at", f(t.first_cut_s, " s")], ["Strongest moment in first 5 s", Math.round(t.starts_on_payoff * 100) + "% of Shorts"],
+    ["Zoom punch-ins per 10 s", f(t.punch_per_10s)], ["Hits per 10 s", f(t.hits_per_10s)],
+    ["Cuts landing on hits", t.cut_hit_lift >= 1.5 ? "yes (" + t.cut_hit_lift + "× chance)" : "no clear sync"],
+    ["Ends", t.ending + ", " + f(t.after_peak_s, " s after the peak")], ["Speech", Math.round(t.speech_share * 100) + "% of the time"],
+  ];
+  return `<div class="card"><div class="row"><h2 class="grow" style="margin:0">${esc(label)}</h2>
+      <span class="small muted">${t.n} Shorts · ${t.basis === "game" ? "this game" : "all games (too few of this one)"} · ${Math.round(t.confidence * 100)}% confidence</span></div>
+    <div class="si-stats" style="margin-top:8px">${rows.map(([k, v]) => `<div class="si-stat"><span class="small muted">${esc(k)}</span><b style="font-size:15px">${esc(String(v))}</b></div>`).join("")}</div>
+    <div class="small muted" style="margin-top:6px">${t.confidence >= 0.5 ? "Applied to ranking, cut length and effects for this game." : "Too few references to change much: ranking moves by at most a few percent. Import more."} Burned-in caption text isn't measured (no OCR); zoom detection can also read a game's own forward camera as a zoom.</div></div>`;
+}
+function rfRender() {
+  const d = RF.data;
+  const targets = Object.entries(d.targets).map(([k, t]) => rfTargets(t, d.labels[k] || k)).join("");
+  const rows = d.references.map(r => {
+    const s = r.summary;
+    const line = s ? `${Math.round(s.duration_s)} s · ${s.cuts} cuts · shot ${s.shot_s} s · ${s.punch_ins} punch-ins · ends ${esc(s.ending)}` : "";
+    return `<div class="row" style="padding:6px 0"><div class="grow"><b>${esc(r.title || r.id)}</b> <span class="small muted">${esc(r.game)}</span>
+      <div class="small ${r.status === "failed" ? "" : "muted"}" ${r.status === "failed" ? `style="color:var(--accent2)"` : ""}>${esc(r.error || line)}</div></div>
+      <span class="badge">${esc(RF_STATUS[r.status] || r.status)}</span>
+      ${r.status === "failed" ? `<button onclick="rfDo('${r.id}','retry')">Retry</button>` : ""}<button onclick="rfDo('${r.id}','del')">Remove</button></div>`;
+  }).join("");
+  $("#rflist").innerHTML = (d.analysed ? "" : `<div class="card">Nothing analysed yet, so nothing is applied: SPHURA picks and cuts exactly as before.</div>`) + targets +
+    (rows ? `<div class="card"><h2 style="margin-top:0">References (${d.references.length})</h2>${rows}</div>` : "");
 }
 function siBrief(v) {
   return `<div class="row" style="padding:6px 0"><img src="${esc(v.thumbnail || "")}" style="width:72px;height:40px;object-fit:cover;border-radius:4px" loading="lazy">

@@ -101,6 +101,7 @@ class AnalyzeRequest(BaseModel):
     language: str | None = Field(
         default=None, description="ISO code like 'en' or 'hi'; omit to auto-detect"
     )
+    restart: bool = Field(default=False, description="Discard finished steps and start over")
 
 
 class IngestResponse(BaseModel):

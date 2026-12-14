@@ -10,6 +10,7 @@ from sphura.application.analytics import AnalyticsService
 from sphura.application.analyze import AnalysisService, AnalyzeHandler
 from sphura.application.automake import AutoMakeService
 from sphura.application.clips import ClipService, RenderHandler
+from sphura.application.channel_watch import ChannelWatcher
 from sphura.application.downloads import DownloadManager
 from sphura.application.events import EventService
 from sphura.application.feedback import FeedbackService
@@ -115,6 +116,7 @@ class LocalEngine:
     storage: LocalWorkspaceStorage
     music: MusicLibrary
     downloads: DownloadManager
+    channel_watch: ChannelWatcher
     ai_music: AceStep
     reels: ReelService
     research: ResearchService
@@ -139,6 +141,7 @@ class LocalEngine:
     def start(self) -> None:
         self.queue.start()
         self.downloads.start()
+        self.channel_watch.start()
         self.reels.start()
         self.publish.start()
         self.analytics.start()
@@ -153,6 +156,7 @@ class LocalEngine:
         self.publish.stop()
         self.analytics.stop()
         self.reels.stop()
+        self.channel_watch.stop()
         self.downloads.stop()
         self.ai_music.stop()
         self.voiceover.stop()
@@ -218,8 +222,9 @@ def build_local_engine(settings: Settings) -> LocalEngine:
     music = MusicLibrary(settings.music_dir, toolchain, settings.data_dir / "music_cache.json")
     ai_music = AceStep(default_acestep_root())
     ingest = IngestService(projects, assets, reader, storage, MagicBytesSniffer(), probe, queue)
-    analysis = AnalysisService(projects, assets, jobs, queue)
+    analysis = AnalysisService(projects, assets, jobs, queue, storage)
     screen_events = EventService(assets, storage, FFmpegFrameDecoder(toolchain), queries.candidates)
+    queries.events_stats = screen_events.stats_of
     clips = ClipService(
         queries,
         clip_repo,
@@ -401,6 +406,7 @@ def build_local_engine(settings: Settings) -> LocalEngine:
         music=music,
         ai_music=ai_music,
         downloads=downloads,
+        channel_watch=ChannelWatcher(downloads, settings.data_dir),
         reels=reels,
         publish=publish,
         analytics=AnalyticsService(publish, clips),

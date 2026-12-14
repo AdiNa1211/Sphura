@@ -177,7 +177,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/v1/projects/{project_id}/analyze", response_model=JobOut, dependencies=v1)
     def analyze(project_id: str, body: AnalyzeRequest, engine: Engine) -> JobOut:
-        return JobOut.of(engine.analysis.start(project_id, body.language))
+        return JobOut.of(engine.analysis.start(project_id, body.language, body.restart))
 
     @app.get("/v1/projects/{project_id}/transcript", dependencies=v1)
     def transcript(project_id: str, engine: Engine) -> dict[str, Any]:

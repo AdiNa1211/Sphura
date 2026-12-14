@@ -391,6 +391,14 @@ class DownloadManager:
             self._repo.update(d, project_id=r.project.id)
         return r.project.id
 
+    def state_of(self, video_id: str) -> dict[str, Any] | None:
+        """Status and progress of the download of one video, for other screens."""
+        found = self._repo.by_video(video_id)
+        if not found:
+            return None
+        d = found[0]
+        return {"status": d.status, "progress": d.progress, "error": d.error}
+
     def completed(self) -> list[Download]:
         return [d for d in self._repo.all() if d.status == "completed" and d.file_path]
 

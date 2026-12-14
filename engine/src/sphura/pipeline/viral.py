@@ -31,10 +31,12 @@ from sphura.pipeline.timeline import SignalTimeline
 from sphura.pipeline.wav import WavFile
 from sphura.ports.media import MediaDecoder
 
-PROFILE_VERSION = 1
+PROFILE_VERSION = 2
 FINE_FPS = 12.0
 MAX_ANALYSED_S = 90.0  # Shorts are under 3 minutes; the first minute and a half tells the style
 SYNC_TOL_S = 0.12
+CUT_FLOOR = 0.03  # histogram distance of a cut in game footage; film cuts read far higher
+CUT_PEAK_RATIO = 3.0  # a cut stands this far above the frames around it
 PUNCH_MIN_GAIN = 0.035  # a quick 3.5 % scale-up is a punch-in, not camera drift
 ZOOM_LAG = 6  # frames (0.5 s): one step is under a pixel, half a second is measurable
 
@@ -127,22 +129,31 @@ def _robust(x: Arr) -> tuple[float, float]:
 
 
 def cuts_and_transitions(v: FineVisual) -> tuple[list[float], list[str]]:
-    """Cut times and how each one is made: hard cut, flash, dip to dark, or dissolve."""
+    """Cut times and how each one is made: hard cut, flash, dip to dark, or dissolve.
+
+    Game footage barely changes its colour histogram across a cut (0.05 to 0.1 where a
+    film cut reads 0.5), so a cut is a sharp peak against its own surroundings, not a
+    fixed level."""
     if v.t.size < 4:
         return [], []
-    med, mad = _robust(v.cut)
-    hard_thr = max(0.3, med + 8 * mad)
-    soft_thr = med + 3 * mad
-    is_hard = v.cut > hard_thr
+    cut = v.cut
+    med, mad = _robust(cut)
+    floor = max(CUT_FLOOR, med + 8 * mad)
+    n = cut.size
     times: list[float] = []
     kinds: list[str] = []
     gap = int(0.25 * FINE_FPS)  # one cut per quarter second
     last = -10 * gap
     b = v.brightness
-    for i in map(int, np.flatnonzero(is_hard)):
-        if i - last < gap:
+    hard_idx: list[int] = []
+    for i in range(n):
+        if cut[i] < floor or i - last < gap:
             continue
+        near = np.concatenate([cut[max(0, i - 4) : i], cut[i + 1 : i + 5]])
+        if near.size and cut[i] < CUT_PEAK_RATIO * max(float(near.mean()), 0.004):
+            continue  # sustained change (fast motion), not a single jump
         last = i
+        hard_idx.append(i)
         before = float(np.mean(b[max(0, i - 3) : i])) if i > 0 else float(b[i])
         after = b[i : i + 3]
         around = b[max(0, i - 2) : i + 3]
@@ -154,21 +165,24 @@ def cuts_and_transitions(v: FineVisual) -> tuple[list[float], list[str]]:
             kind = "hard"
         times.append(float(v.t[i]))
         kinds.append(kind)
-    # Dissolves: a run of moderate changes with no single hard jump
-    soft = (v.cut > soft_thr) & ~is_hard
+    # Dissolves: a steady run of small changes, calm motion, no single jump inside it
+    soft_thr = max(0.012, med + 4 * mad)
+    soft = (cut > soft_thr) & (cut < floor)
+    mot_med = float(np.median(v.motion))
     i = 0
-    while i < soft.size:
-        if soft[i]:
-            j = i
-            while j < soft.size and soft[j]:
-                j += 1
-            near_hard = bool(is_hard[max(0, i - 2) : j + 2].any())
-            if 3 <= j - i <= 10 and not near_hard and float(v.cut[i:j].sum()) > 0.6:
-                times.append(float(v.t[(i + j) // 2]))
-                kinds.append("dissolve")
-            i = j
-        else:
+    while i < n:
+        if not soft[i]:
             i += 1
+            continue
+        j = i
+        while j < n and soft[j]:
+            j += 1
+        near_hard = any(i - 2 <= h <= j + 2 for h in hard_idx)
+        calm = float(np.median(v.motion[i:j])) <= 1.5 * mot_med + 0.003
+        if 4 <= j - i <= 12 and not near_hard and calm and float(cut[i:j].sum()) > 0.15:
+            times.append(float(v.t[(i + j) // 2]))
+            kinds.append("dissolve")
+        i = j
     order = np.argsort(times)
     return [times[k] for k in order], [kinds[k] for k in order]
 

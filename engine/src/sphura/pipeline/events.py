@@ -48,7 +48,7 @@ class Death:
     start_s: float  # when the death effect begins: the last second of the fight is just before
     end_s: float  # when the picture is back from the black screen
     screen_s: float  # how long the red and black screens lasted
-    source: str = "screen"  # screen: red then black seen | dark: black screen only
+    source: str = "screen"  # screen: red then black | dark: black only | reset: any dim and back
 
     def to_dict(self) -> dict[str, Any]:
         return {"start_s": round(self.start_s, 2), "end_s": round(self.end_s, 2),
@@ -85,18 +85,31 @@ class Kill:
         return cls(float(d["start_s"]), float(d["end_s"]))
 
 
-def bar_level(rgb: npt.NDArray[np.uint8], vertical: bool) -> Curve:
-    """Gold share of the boss-bar strip per frame; zeros when the layout has no known strip."""
+def _bar_mask(strip: npt.NDArray[np.int16], colour: str) -> npt.NDArray[np.bool_]:
+    """Pixels of the boss bar's colour. Games draw it gold, red, white or green; the scan
+    tries the others only where the AI judge saw a boss and no gold bar explains it."""
+    r, g, b = strip[..., 0], strip[..., 1], strip[..., 2]
+    if colour == "red":
+        return (r > 150) & (g < 70) & (b < 70)
+    if colour == "white":
+        return (r > 200) & (g > 200) & (b > 200) & (np.abs(r - b) < 35)
+    if colour == "green":
+        return (g > 150) & (r < 110) & (b < 110)
+    return (r > 150) & (g > 100) & (b < 90)
+
+
+def bar_level(rgb: npt.NDArray[np.uint8], vertical: bool, colour: str = "gold") -> Curve:
+    """Share of the boss-bar strip in the bar's colour per frame; zeros when the layout has
+    no known strip."""
     n = rgb.shape[0]
     if not vertical:
         return np.zeros(n, np.float32)
     h = rgb.shape[1]
     strip = rgb[:, int(BAR_ROWS[0] * h) : int(BAR_ROWS[1] * h) + 1].astype(np.int16)
-    gold = (strip[..., 0] > 150) & (strip[..., 1] > 100) & (strip[..., 2] < 90)
-    return gold.mean(axis=(1, 2)).astype(np.float32)
+    return _bar_mask(strip, colour).mean(axis=(1, 2)).astype(np.float32)
 
 
-def bar_left(rgb: npt.NDArray[np.uint8], vertical: bool) -> Curve:
+def bar_left(rgb: npt.NDArray[np.uint8], vertical: bool, colour: str = "gold") -> Curve:
     """Left end of the gold in the boss-bar strip per frame, as a share of the width (-1: no
     gold). A real health bar always fills from the same left end; a cutscene's gold doesn't."""
     n = rgb.shape[0]
@@ -104,7 +117,7 @@ def bar_left(rgb: npt.NDArray[np.uint8], vertical: bool) -> Curve:
         return np.full(n, -1.0, np.float32)
     h, w = rgb.shape[1], rgb.shape[2]
     strip = rgb[:, int(BAR_ROWS[0] * h) : int(BAR_ROWS[1] * h) + 1].astype(np.int16)
-    gold = ((strip[..., 0] > 150) & (strip[..., 1] > 100) & (strip[..., 2] < 90)).any(axis=1)
+    gold = _bar_mask(strip, colour).any(axis=1)
     first = np.argmax(gold, axis=1).astype(np.float32) / w
     return np.where(gold.any(axis=1), first, -1.0).astype(np.float32)
 
@@ -151,6 +164,21 @@ def frame_stats(rgb: npt.NDArray[np.uint8], vertical: bool) -> tuple[Curve, Curv
     return luma.astype(np.float32), red.astype(np.float32)
 
 
+SIG_GRID = 4  # brightness grid per frame: tells "the same place again" from "elsewhere"
+
+
+def frame_sig(rgb: npt.NDArray[np.uint8], vertical: bool) -> npt.NDArray[np.float32]:
+    """Coarse brightness grid per frame over the game part of the picture, (n, 16)."""
+    n, h, w = rgb.shape[:3]
+    if vertical:
+        rgb = rgb[:, int(GAME_ROWS_VERTICAL[0] * h) : int(GAME_ROWS_VERTICAL[1] * h)]
+        h = rgb.shape[1]
+    g = SIG_GRID
+    luma = (rgb[:, : h - h % g, : w - w % g].astype(np.float32) @ [0.299, 0.587, 0.114]) / 255
+    cells = luma.reshape(n, g, luma.shape[1] // g, g, luma.shape[2] // g).mean(axis=(2, 4))
+    return cells.reshape(n, g * g).astype(np.float32)
+
+
 def _episodes(mask: npt.NDArray[np.bool_], min_s: float) -> list[tuple[int, int]]:
     out: list[tuple[int, int]] = []
     i, n = 0, len(mask)
@@ -191,6 +219,42 @@ def detect_deaths(t0: float, luma: Curve, red: Curve, dark_only: bool = False) -
             if k not in used and (d - c) / FPS >= 3.0:
                 found.append(Death(t0 + c / FPS, t0 + d / FPS, (d - c) / FPS, "dark"))
     return sorted(found, key=lambda x: x.start_s)
+
+
+RESET_DIM = 0.3  # a dimmed screen: under this share of the brightness just before
+RESET_S = (1.5, 10.0)  # how long it lasts: a blink is shorter, a loading screen longer
+RESET_SAME = 0.7  # the picture after matches the one before this well: the fight again
+RESET_LOOK_S = 2.0  # compared over this long before the dim and after it
+
+
+def detect_resets(t0: float, luma: Curve, sig: npt.NDArray[np.float32], dies: bool) -> list[Death]:
+    """A death or retry in a game whose death screen isn't red and black: the picture dims
+    for a few seconds and comes back. In a stretch where the judge saw the player die any
+    such dim counts; otherwise only one that returns to the same place (a retry), which a
+    cutscene fade or a loading screen does not."""
+    n, look = len(luma), int(RESET_LOOK_S * FPS)
+    if n < 2 * look + 4 or sig.shape[0] != n:
+        return []
+    out: list[Death] = []
+    i = look
+    while i < n - look:
+        base = float(np.median(luma[i - look : i]))
+        if base < 0.06 or luma[i] > RESET_DIM * base:
+            i += 1
+            continue
+        j = i
+        while j < n and luma[j] <= max(RESET_DIM * base, 0.02) * 1.5:
+            j += 1
+        span_s = (j - i) / FPS
+        if RESET_S[0] <= span_s <= RESET_S[1] and j + look <= n:
+            before, after = sig[i - look : i].mean(axis=0), sig[j : j + look].mean(axis=0)
+            a, b = before - before.mean(), after - after.mean()
+            denom = float(np.linalg.norm(a) * np.linalg.norm(b))
+            same = float(a @ b) / denom if denom > 1e-6 else 0.0
+            if float(np.median(luma[j : j + look])) >= 0.6 * base and (dies or same >= RESET_SAME):
+                out.append(Death(t0 + i / FPS, t0 + j / FPS, span_s, "reset"))
+        i = max(j, i + 1)
+    return out
 
 
 def merge(deaths: list[Death], gap_s: float = 3.0) -> list[Death]:

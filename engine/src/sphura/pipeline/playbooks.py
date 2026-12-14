@@ -450,6 +450,30 @@ def versus_plans(
     return out
 
 
+def judged_kills(
+    moments: list[HighlightCandidate],
+    deaths: dict[str, list[Death]],
+    kills: dict[str, list[Kill]],
+) -> dict[str, list[Kill]]:
+    """Kills for a game with no boss bar to read (or one the scan couldn't): the judge saw a
+    boss or giant fall with the outcome in the frame. Only where the player died at least
+    COMEBACK_DEATHS[0] times just before, so this adds comebacks and nothing else."""
+    out = {a: list(ks) for a, ks in kills.items()}
+    for c in sorted(moments, key=lambda c: c.range.start_s):
+        j = c.judgement
+        if j is None or not j.payoff_seen or not {"finisher", "boss/giant"} <= set(j.tags):
+            continue
+        have = out.setdefault(c.asset_id, [])
+        end = j.payoff_s if j.payoff_s is not None else c.range.end_s
+        if any(k.start_s <= end <= k.end_s + 2.0 for k in have):
+            continue
+        first = max(c.range.start_s - COMEBACK_LOOKBACK_S, 0.0)
+        before = [d for d in deaths.get(c.asset_id, []) if first <= d.start_s < c.range.start_s]
+        if len(before) >= COMEBACK_DEATHS[0]:
+            have.append(Kill(c.range.start_s, end))
+    return {a: ks for a, ks in out.items() if ks}
+
+
 def comeback_plans(
     moments: list[HighlightCandidate],
     deaths: dict[str, list[Death]],
@@ -504,7 +528,10 @@ def playbook_plans(
     limit: int = 2,
     others: list[tuple[str, dict[str, list[Parry]]]] | None = None,
 ) -> list[Plan]:
-    back = _no_dupes(comeback_plans(moments, deaths or {}, kills or {}), limit)
+    back = _no_dupes(
+        comeback_plans(moments, deaths or {}, judged_kills(moments, deaths or {}, kills or {})),
+        limit,
+    )
     finales = [
         p
         for p in kill_plans(

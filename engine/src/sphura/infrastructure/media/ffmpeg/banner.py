@@ -12,7 +12,7 @@ TINT, STATIC_TINT = 0.32, 0.45  # opacity of the blue-purple grade
 STATIC_DARK = 0.25
 FADE = 0.28  # the fade-in's height, as a share of the banner's own height
 BLUE, PURPLE = "0x1b2a8f", "0x7a2fb0"
-MODES = ("live", "cinematic", "static")
+MODES = ("live", "cinematic", "static", "media")
 
 
 def banner_params(cv: dict[str, Any]) -> tuple[str, float, float]:
@@ -37,8 +37,42 @@ def _glow(n: int) -> str:
     return f"nullsrc=s=64x{n}:r=30,format=gbrp,geq=r='{ch(0)}':g='{ch(1)}':b='{ch(2)}'"
 
 
+def n_ramp(hb: int, fh: int) -> tuple[int, int]:
+    n = max(hb // 8, 8)
+    return n, max(round(n * fh / hb), 1)
+
+
+def _media_chain(
+    idx: int, w: int, hb: int, dark: float, y0: int, ramp: tuple[int, int], ass_name: str | None,
+    cv: dict[str, Any],
+) -> list[str]:
+    """Your image or GIF fills the banner (cover-fitted), darkened a little, with the same
+    fade-in from the game above. Branding text is drawn by the caption pass as usual."""
+    n, r = ramp
+    k = 1 - dark
+    zoom = min(max(float(cv.get("zoom", 1.0)), 1.0), 4.0)  # size and position set in the editor
+    px, py = (min(max(float(cv.get(a, 0.5)), 0.0), 1.0) for a in ("px", "py"))
+    zw, zh = round(w * zoom) // 2 * 2, round(hb * zoom) // 2 * 2
+    if cv.get("fit"):  # the whole picture, letterboxed in black
+        place = (f"scale={w}:{hb}:force_original_aspect_ratio=decrease,"
+                 f"pad={w}:{hb}:(ow-iw)/2:(oh-ih)/2:color=black")  # fmt: skip
+    else:
+        place = (f"scale={zw}:{zh}:force_original_aspect_ratio=increase,"
+                 f"crop={w}:{hb}:(iw-{w})*{px:.4f}:(ih-{hb})*{py:.4f}")  # fmt: skip
+    return [
+        f"[{idx}:v:0]fps=30,{place},setsar=1,lutrgb=r='val*{k:.3f}':g='val*{k:.3f}':b='val*{k:.3f}',"
+        f"format=yuva420p[mm]",
+        f"nullsrc=s=4x{n}:r=30,format=gray,geq=lum='min(255,255*Y/{r})',"
+        f"scale={w}:{hb}:flags=bilinear[mk]",
+        "[mm][mk]alphamerge[bn]",
+        f"[vcv][bn]overlay=0:{y0}:shortest=1:format=auto[vcv2]",
+        f"[vcv2]ass={ass_name}[vf]" if ass_name else "[vcv2]null[vf]",
+    ]
+
+
 def banner_chain(
-    cv: dict[str, Any], w: int, h: int, ass_name: str | None, gradients: bool
+    cv: dict[str, Any], w: int, h: int, ass_name: str | None, gradients: bool,
+    media_in: int | None = None,
 ) -> list[str]:
     """[vcv] (footage w x h) -> [vf] with the banner over its bottom part."""
     mode, sigma, dark = banner_params(cv)
@@ -55,6 +89,8 @@ def banner_chain(
         else f"color=c={PURPLE}:s={w}x{hb}:r=30"
     )
     static = mode == "static"
+    if mode == "media" and media_in is not None:
+        return _media_chain(media_in, w, hb, dark, y0, n_ramp(hb, fh), ass_name, cv)
     # blend weighs the first input by all_opacity, so the video keeps 1 - tint
     keep = 1 - (STATIC_TINT if static else TINT)
     k = 1 - (STATIC_DARK if static else dark)

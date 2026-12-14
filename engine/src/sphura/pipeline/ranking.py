@@ -16,6 +16,7 @@ import re
 from collections import Counter
 from dataclasses import dataclass
 from difflib import SequenceMatcher
+from functools import lru_cache
 
 from sphura.config import selection_v2
 from sphura.domain.models import (
@@ -127,13 +128,19 @@ def arc_keys(c: HighlightCandidate, common: set[str] | frozenset[str] = frozense
     return _hud_keys(j) | (_title_keys(j) - set(common))
 
 
+@lru_cache(maxsize=200_000)
+def _text_ratio(x: str, y: str) -> float:
+    # Pair ratios repeat on every highlights request; the memo keeps that endpoint fast.
+    return SequenceMatcher(None, x, y).ratio()
+
+
 def _copy_similarity(a: HighlightCandidate, b: HighlightCandidate) -> float:
     ja, jb = a.judgement, b.judgement
     if ja is None or jb is None:
         return 0.0
     return max(
-        SequenceMatcher(None, ja.title.lower(), jb.title.lower()).ratio(),
-        SequenceMatcher(None, ja.what_happens.lower(), jb.what_happens.lower()).ratio(),
+        _text_ratio(ja.title.lower(), jb.title.lower()),
+        _text_ratio(ja.what_happens.lower(), jb.what_happens.lower()),
     )
 
 
@@ -210,7 +217,7 @@ def _game_adjust(c: HighlightCandidate, j: AIJudgement, game: str) -> float:
         return 0.0
     bias = GAME_BIAS.get(game, {})
     add = _GAME_BIAS_SCALE * max((bias.get(f, 0.0) for f in j.formats), default=0.0)
-    if _generic_title(j) and game in ("gow", "pbz"):
+    if _generic_title(j) and (game in ("gow", "pbz") or game.startswith("genre:")):
         add += _GAME_GENERIC_EXTRA
     if game == "gow":
         add += _GAME_EMOTION_SCALE * _field(j, "emotion", 0.0)

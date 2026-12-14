@@ -85,7 +85,10 @@ def cover_of(clip: Clip) -> dict[str, Any] | None:
     c = clip.publish.get("cam_cover")
     if not isinstance(c, dict) or not c.get("on") or clip.aspect == AspectRatio.LANDSCAPE:
         return None
-    return {"top": 0.66, "mode": "live", "blur": 30, "dim": 35, "brand": True, "live": True, **c}
+    out = {"top": 0.66, "mode": "live", "blur": 30, "dim": 35, "brand": True, "live": True, **c}
+    if out["mode"] == "media" and not Path(str(c.get("path") or "")).is_file():
+        out["mode"] = "live"  # the image is gone: fall back to the game frames
+    return out
 
 
 def canvas_of(clip: Clip) -> list[dict[str, Any]]:
@@ -128,10 +131,19 @@ def screens_of(clip: Clip) -> dict[str, dict[str, Any]]:
 
 
 def _screens_join(
-    screens: dict[str, dict[str, Any]], first: int, w: int, h: int, fps: float
+    screens: dict[str, dict[str, Any]], first: int, w: int, h: int, fps: float,
+    total: float = 0.0, tail: float = 0.0,
 ) -> list[str]:
-    """Joins the start/end screen videos to [vmain][amain]: -> [vout][aout]."""
-    parts, order = [], []
+    """Joins the start/end screen videos to [vmain][amain]: -> [vout][aout].
+    With tail > 0, [amain] runs tail seconds past the Short: that part plays over the end screen."""
+    parts, order, main = [], [], "[amain]"
+    if tail > 0:
+        main = "[amain0]"
+        parts += [
+            "[amain]asplit=2[am1][am2]",
+            f"[am1]atrim=end={total:.3f},asetpts=PTS-STARTPTS{main}",
+            f"[am2]atrim=start={total:.3f}:end={total + tail:.3f},asetpts=PTS-STARTPTS[atail]",
+        ]
     k = first
     for slot in ("start", "main", "end"):
         if slot == "main":
@@ -143,9 +155,13 @@ def _screens_join(
             f"[{k}:v:0]scale={w}:{h}:flags=lanczos,setsar=1,fps={fps:g},format=yuv420p[sv{k}]",
             f"[{k}:a:0]aresample=48000,aformat=channel_layouts=stereo[sa{k}]",
         ]
-        order.append(f"[sv{k}][sa{k}]")
+        if slot == "end" and tail > 0:
+            parts.append(f"[sa{k}][atail]amix=inputs=2:duration=first:normalize=0[sa{k}m]")
+            order.append(f"[sv{k}][sa{k}m]")
+        else:
+            order.append(f"[sv{k}][sa{k}]")
         k += 1
-    parts.append("[amain]aformat=channel_layouts=stereo[amain2]")
+    parts.append(f"{main}aformat=channel_layouts=stereo[amain2]")
     joined = "".join(o.replace("[amain]", "[amain2]") for o in order)
     return [*parts, f"{joined}concat=n={len(order)}:v=1:a=1[vout][aout]"]
 
@@ -414,7 +430,14 @@ class FFmpegRenderer:
             cmd += ["-loop", "1", "-t", f"{clip.output_duration_s + 1:.3f}", "-i", st["path"]]
         landscape = clip.aspect == AspectRatio.LANDSCAPE
         scr = {} if draft or landscape else screens_of(clip)  # the editor plays them itself
-        scr_in = nxt + (1 if sp else 0) + len(stk)
+        cv = None if draft else cover_of(clip)
+        media = cv is not None and cv["mode"] == "media"
+        media_in = nxt + (1 if sp else 0) + len(stk)
+        if media and cv:
+            still = Path(str(cv["path"])).suffix.lower() in (".png", ".jpg", ".jpeg", ".webp")
+            loop = ["-loop", "1"] if still else ["-stream_loop", "-1"]  # a GIF plays on repeat
+            cmd += [*loop, "-t", f"{clip.output_duration_s + 1:.3f}", "-i", str(cv["path"])]
+        scr_in = media_in + (1 if media else 0)
         for slot in scr:
             cmd += ["-i", str(scr[slot]["path"])]
         # Vertical/square crop a slice of the frame, so keep source detail until the crop
@@ -457,20 +480,24 @@ class FFmpegRenderer:
         if sp and parts[-1].endswith("[vf]"):
             parts[-1] = parts[-1][: -len("[vf]")] + "[vsm]"
             parts += _split_chain(sp, nxt, g.out_w, g.video_h)
-        if (cv := None if draft else cover_of(clip)) and parts[-1].endswith("[vf]"):
+        if cv and parts[-1].endswith("[vf]"):
             # Exports only: the editor preview draws the banner live from the playing video
             parts[-1] = parts[-1][: -len("[vf]")] + "[vcv]"
             parts += banner_chain(
-                cv, g.out_w, g.video_h, cover_file, self._tc.has_filter("gradients")
+                cv, g.out_w, g.video_h, cover_file, self._tc.has_filter("gradients"),
+                media_in if media else None,
             )
         parts += _effects_chain(
             clip, g.out_w, g.video_h, text_file, g.bar_h, post_fps, stk, nxt + (1 if sp else 0),
             motion=not draft,  # the editor moves the preview itself (CSS transform)
         )
-        parts += _audio_mix(clip, sfx_in, music_in, music, voice_in, draft, tracks)
+        tail = float(scr["end"].get("duration_s") or 0.0) if "end" in scr else 0.0
+        parts += _audio_mix(clip, sfx_in, music_in, music, voice_in, draft, tracks, tail)
         if scr:
             parts = [p.replace("[vout]", "[vmain]").replace("[aout]", "[amain]") for p in parts]
-            parts += _screens_join(scr, scr_in, g.out_w, g.out_h, min(v.fps, cap))
+            parts += _screens_join(
+                scr, scr_in, g.out_w, g.out_h, min(v.fps, cap), clip.output_duration_s, tail
+            )
         cmd += [
             "-filter_complex", ";".join(parts),
             "-map", "[vout]", "-map", "[aout]",
@@ -602,13 +629,26 @@ def _audio_parts(clip: Clip, segments: list[Any], audio_stream: int | None) -> l
             if audio_stream is not None
             else f"anullsrc=r=48000:cl=stereo,atrim=duration={s.duration_s:.3f},"
         )
+        tempo = _part_tempo(clip, i - lead, s.duration_s, audio_stream)
         # Short fades at every join stop clicks at the jump cuts
         parts.append(
-            f"{src}aresample=48000,aformat=channel_layouts=stereo,"
+            f"{src}aresample=48000,aformat=channel_layouts=stereo{tempo},"
             f"afade=t=in:d=0.03,afade=t=out:st={fade_out:.3f}:d=0.05"
             f"{_part_volume(clip, i - lead)}[a{i}]"
         )
     return parts
+
+
+def _fast_tempo(k: float) -> str:
+    """Sound sped up with the picture (same pitch), so it stays as long as the video."""
+    if k <= 1.001:
+        return ""
+    steps = []
+    while k > 2.0:
+        steps.append("atempo=2")
+        k /= 2.0
+    steps.append(f"atempo={k:.4f}")
+    return "," + ",".join(steps)
 
 
 def _speed_audio(clip: Clip) -> list[str]:
@@ -624,7 +664,7 @@ def _speed_audio(clip: Clip) -> list[str]:
         slow = (
             f",asetrate={round(48000 * k)},aresample=48000,lowpass=f=2500,volume=0.7"
             if k < 1
-            else ""
+            else _fast_tempo(k)
         )
         parts.append(f"[a{x}]atrim={rng},asetpts=PTS-STARTPTS{slow}[{x}a]")
     parts.append(f"{''.join(f'[{x}a]' for x in labels)}concat=n={n}:v=0:a=1[as]")
@@ -739,7 +779,7 @@ def _effects_chain(
             slow = (
                 f",asetrate={round(48000 * k)},aresample=48000,lowpass=f=2500,volume=0.7"
                 if k < 1
-                else ""
+                else _fast_tempo(k)
             )
             parts.append(f"[a{x}]atrim={rng},asetpts=PTS-STARTPTS{slow}[{x}a]")
             vo += f"[{x}v]"
@@ -763,6 +803,21 @@ def _effects_chain(
     return parts
 
 
+def _part_tempo(clip: Clip, i: int, dur: float, audio_stream: int | None) -> str:
+    """The part's own audio speed: the sound speeds up or slows down on its own, then is
+    padded or cut to the part's length so it stays in step with the picture."""
+    f = _audio_speed(clip, i)
+    if audio_stream is None or f == 1.0:
+        return ""
+    return f",atempo={f:g},apad=whole_dur={dur:.3f},atrim=duration={dur:.3f}"
+
+
+def _audio_speed(clip: Clip, i: int) -> float:
+    if 0 <= i < len(clip.segment_audio):
+        return float(clip.segment_audio[i].get("speed") or 1.0)
+    return 1.0
+
+
 def _part_volume(clip: Clip, i: int) -> str:
     """Volume set for one part in the editor; nothing when it's untouched."""
     if i < 0 or i >= len(clip.segment_audio):
@@ -771,7 +826,20 @@ def _part_volume(clip: Clip, i: int) -> str:
     if a.get("mute"):
         return ",volume=0"
     db = float(a.get("gain_db") or 0.0)
-    return f",volume={10 ** (db / 20):.4f}" if abs(db) >= 0.05 else ""
+    out = f",volume={10 ** (db / 20):.4f}" if abs(db) >= 0.05 else ""
+    start, end = clip.segments[i].start_s, clip.segments[i].end_s
+    f0 = _audio_speed(clip, i)
+    if a.get("cut_a") is not None and float(a["cut_a"]) - start >= 0.03:  # sound trimmed: start
+        out += f",volume=enable='lt(t,{(float(a['cut_a']) - start) / f0:.3f})':volume=0"
+    if a.get("cut_b") is not None and end - float(a["cut_b"]) >= 0.03:  # ...and at the end
+        out += f",volume=enable='gt(t,{(float(a['cut_b']) - start) / f0:.3f})':volume=0"
+    for z in a.get("zones") or []:  # a stretch of the part with its own volume
+        f = _audio_speed(clip, i)  # stretches follow the sound when its speed changes
+        za, zb = (max(float(z["a"]), start) - start) / f, (min(float(z["b"]), end) - start) / f
+        if zb - za >= 0.05:
+            gain = 10 ** (float(z["db"]) / 20)
+            out += f",volume=enable='between(t,{za:.3f},{zb:.3f})':volume={gain:.4f}"
+    return out
 
 
 def _speed_plan(clip: Clip) -> list[tuple[float, float | None, float]]:
@@ -801,6 +869,7 @@ def _audio_mix(
     voice_in: int | None = None,
     draft: bool = False,
     audio_tracks: list[tuple[int, dict[str, Any]]] | None = None,
+    tail: float = 0.0,
 ) -> list[str]:
     """[as] game audio (+ generated SFX, + music and imported tracks ducked under the game,
     + narration with everything else ducked under it) -> [aout]. Previews and exports both
@@ -814,18 +883,19 @@ def _audio_mix(
         t
         for _, t in (audio_tracks or [])
         if float(t.get("src_out_s", 0)) - float(t.get("src_in_s", 0)) >= 0.05
-        and float(t.get("start_s", 0)) < clip.output_duration_s
+        and float(t.get("start_s", 0)) < clip.output_duration_s + tail
     ]
     ducked = any(t.get("duck", True) for t in tracks)
     duck_music = bool(music_in is not None and music is not None and music.get("duck", True))
     # The game track is the sidechain key for every ducked bed; each consumer needs its
     # own split, or ffmpeg rejects the graph as a label used twice.
     n_sc = int(duck_music) + int(ducked)
+    pad = f",apad=whole_dur={clip.output_duration_s + tail:.3f}" if tail > 0 else ""
     if n_sc:
         keys = "".join(f"[gsc{i}]" for i in range(n_sc))
-        parts = [f"[as]{enh}volume={game:.3f}{dip},asplit={1 + n_sc}[g0]{keys}"]
+        parts = [f"[as]{enh}volume={game:.3f}{dip}{pad},asplit={1 + n_sc}[g0]{keys}"]
     else:
-        parts = [f"[as]{enh}volume={game:.3f}{dip}[g0]"]
+        parts = [f"[as]{enh}volume={game:.3f}{dip}{pad}[g0]"]
     mix = ["[g0]"]
     if music_in is not None and music is not None:
         dur = clip.output_duration_s
@@ -852,7 +922,7 @@ def _audio_mix(
             start = max(0.0, float(t.get("start_s") or 0.0))
             a = max(0.0, float(t.get("src_in_s") or 0.0))
             b = max(a, float(t.get("src_out_s") or a))
-            dur = min(b - a, clip.output_duration_s - start)
+            dur = min(b - a, clip.output_duration_s + tail - start)
             if dur <= 0.05:
                 continue
             gain = 10 ** ((float(t.get("gain_db") or 0.0) + um["music_db"]) / 20)
@@ -901,7 +971,7 @@ def _audio_mix(
     end = clip.output_duration_s
     fade = (
         f"afade=t=out:st={end - END_FADE_S:.3f}:d={END_FADE_S},"
-        if end > END_FADE_S * 4 else ""
+        if end > END_FADE_S * 4 and tail <= 0 else ""
     )  # fmt: skip
     # Previews are loudness-matched like exports, so what you hear is what gets published
     tail = fade + (

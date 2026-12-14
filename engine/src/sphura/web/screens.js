@@ -3,7 +3,7 @@
 // ed.st.screens ({start, end}); exports join the screen videos to the Short.
 const edScr = { items: { start: [], end: [] }, sel: { start: null, end: null }, busy: { start: false, end: false }, err: "", clip: null, t: {}, play: null };
 const SCR_THEMES = { crimson: "#E23B35", ember: "#F26B21", gold: "#F2B84B", ice: "#6CC8F5", violet: "#9B5CFF", bone: "#F1ECE2" };
-const SCR_STYLES = { start: { versus: "Versus split", impact: "Brush statement", question: "Question headline", poster: "Key-art poster", cinematic: "Film still" }, end: { brand: "Brand card", banner: "Painted banner", thanks: "Sign-off", spotlight: "Stacked wordmark" } };
+const SCR_STYLES = { start: { versus: "Versus split", impact: "Brush statement", question: "Question headline", poster: "Key-art poster", cinematic: "Film still" }, end: { channel: "NodzZone card", brand: "Brand card", banner: "Painted banner", thanks: "Sign-off", spotlight: "Stacked wordmark" } };
 // Designs made before the redesign are drawn with their closest new layout
 const SCR_OLD = { start: { banner: "question", panel: "cinematic" }, end: { lower: "thanks", poster: "spotlight" } };
 const SCR_SLOTS = { start: ["Start screen", "Plays before the Short"], end: ["End screen", "Plays after the Short, with the Subscribe message"] };
@@ -99,7 +99,21 @@ function edScrPlayUsed(kind) {
   const el = document.createElement("video");
   el.className = "edscrov"; el.src = u.video; el.autoplay = true; el.playsInline = true; el.muted = true; el.onended = edScrStop; el.onclick = edScrStop;
   fr.appendChild(el); edScr.play = el; el.play().catch(() => {});
+  if (kind === "end") edScrTracks();
   edScrHead(kind, el);
+}
+// Imported audio that runs on past the Short plays under the end screen
+function edScrTracks() {
+  const total = edTotal(), end = total + (+ed.st.screens?.end?.duration_s || 0);
+  edScr.snd = (ed.st.tracks || []).filter(t => !t.mute && t.start_s < end && t.start_s + (t.src_out_s - t.src_in_s) > total).map(t => {
+    const a = new Audio(`/v1/clips/${ed.st.id}/track/${t.id}`), lead = t.start_s - total;
+    a.volume = Math.min(1, 10 ** ((t.gain_db || 0) / 20));
+    a.currentTime = t.src_in_s + Math.max(0, -lead);
+    a.tid = lead > 0 ? setTimeout(() => a.play().catch(() => {}), lead * 1000) : 0;
+    if (lead <= 0) a.play().catch(() => {});
+    a.tend = setTimeout(() => a.pause(), (lead + t.src_out_s - t.src_in_s) * 1000);
+    return a;
+  });
 }
 // Walk the playhead across the screen's block while it plays
 function edScrHead(kind, el) {
@@ -112,7 +126,14 @@ function edScrHead(kind, el) {
   };
   tick();
 }
-function edScrStop() { edScr.play?.remove(); edScr.play = null; }
+function edScrStop() {
+  edScr.play?.remove(); edScr.play = null;
+  (edScr.snd || []).forEach(a => { clearTimeout(a.tid); clearTimeout(a.tend); a.pause(); }); edScr.snd = [];
+}
+function edScrEditText(kind) {  // double-click a screen on the timeline: straight to its text
+  edScrFocus(kind);
+  setTimeout(() => { const t = $('#edinspector input[aria-label="Main text"]') || $('#edinspector input[aria-label="Second line"]'); t?.focus(); t?.select(); }, 60);
+}
 function edScrFocus(kind) {
   edScr.sel[kind] = ed.st.screens?.[kind]?.id || edScr.sel[kind];
   ed.sel = { kind: "scr", i: kind }; ed.multi = []; edMarkSel(); edInspector(); edToolbar();
@@ -162,10 +183,12 @@ function edScrBox(kind, focus = false) {
   const dur = kind === "start" ? [1, 5] : [1.5, 8];
   const edit = it ? `<div class="scredit">
       <div class="edrow"><label>Design</label><select aria-label="Design" onchange="edScrEdit('${kind}',{style:this.value});edInspector()">${Object.entries(SCR_STYLES[kind]).filter(([k]) => k !== "versus" || it.style === "versus").map(([k, l]) => `<option value="${k}" ${(SCR_OLD[kind][it.style] || it.style) === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
-      <div class="edrow"><label>${kind === "end" ? "Channel" : "Title"}</label><input type="text" class="grow" maxlength="48" aria-label="Main text" value="${esc(it.title)}" oninput="edScrEdit('${kind}',{title:this.value})"></div>
+      ${it.style === "channel" ? `<div class="edhint" style="margin:0 0 6px">The NodzZone wordmark is the picture itself. Edit the message below.</div>` : `      <div class="edrow"><label>${kind === "end" ? "Channel" : "Title"}</label><input type="text" class="grow" maxlength="48" aria-label="Main text" value="${esc(it.title)}" oninput="edScrEdit('${kind}',{title:this.value})"></div>
       ${kind === "start" ? `<div class="edhint" style="margin:-2px 0 6px">Wrap a word in *stars* to paint it in the accent colour.</div>` : ""}
+`}
       <div class="edrow"><label>${kind === "end" ? "Message" : "Second line"}</label><input type="text" class="grow" maxlength="60" aria-label="Second line" value="${esc(it.sub)}" oninput="edScrEdit('${kind}',{sub:this.value})"></div>
-      <div class="edrow"><label>${kind === "end" ? "Kicker" : "Game tag"}</label><input type="text" class="grow" maxlength="60" aria-label="Small label" value="${esc(it.tag)}" oninput="edScrEdit('${kind}',{tag:this.value})"></div>
+      ${it.style === "channel" ? "" : `      <div class="edrow"><label>${kind === "end" ? "Kicker" : "Game tag"}</label><input type="text" class="grow" maxlength="60" aria-label="Small label" value="${esc(it.tag)}" oninput="edScrEdit('${kind}',{tag:this.value})"></div>
+`}
       <div class="edrow"><label>Colours</label><span class="scrsws">${sw}<input type="color" aria-label="Own accent colour" value="#${esc(it.accent || (SCR_THEMES[it.theme] || "#F26B21").slice(1))}" onchange="edScrEdit('${kind}',{accent:this.value.slice(1)});edInspector()"></span></div>
       <div class="edrow"><label>Text size</label><input type="range" min="60" max="150" step="5" aria-label="Text size" value="${Math.round((it.scale || 1) * 100)}" oninput="this.nextElementSibling.textContent=this.value+'%';edScrEdit('${kind}',{scale:this.value/100})"><span class="val">${Math.round((it.scale || 1) * 100)}%</span></div>
       <div class="edrow"><label>Length</label><input type="range" min="${dur[0] * 10}" max="${dur[1] * 10}" step="1" aria-label="Length in seconds" value="${Math.round(it.duration_s * 10)}" oninput="this.nextElementSibling.textContent=(this.value/10).toFixed(1)+' s';edScrEdit('${kind}',{duration_s:this.value/10})"><span class="val">${it.duration_s.toFixed(1)} s</span></div>
@@ -198,7 +221,7 @@ function edScrTail() { return ed && !ed.orig ? +ed.st.screens?.end?.duration_s |
 function edSpan() { return edTotal() + edScrOff() + edScrTail(); }
 function edScrBlocks(total, pps) {
   const s = ed.st.screens || {};
-  const chip = k => s[k] ? `<button class="edblk scr ${k} ${edIsSel("scr", k) ? "on" : ""}" data-scr="${k}" style="transform:translateX(${edScrX(k, total, pps)}px);width:${Math.max(24, s[k].duration_s * pps)}px" title="${SCR_SLOTS[k][0]}: ${esc(s[k].title)} · ${(+s[k].duration_s).toFixed(1)} s. ${k === "start" ? "The Short begins right after it." : "Plays right after the Short."}"><span>${SCR_SLOTS[k][0]} · ${(+s[k].duration_s).toFixed(1)} s</span><i class="edscrh" title="Drag to change length"></i></button>` : "";
+  const chip = k => s[k] ? `<button class="edblk scr ${k} ${edIsSel("scr", k) ? "on" : ""}" data-scr="${k}" style="transform:translateX(${edScrX(k, total, pps)}px);width:${Math.max(24, s[k].duration_s * pps)}px" title="${SCR_SLOTS[k][0]}: ${esc(s[k].title)} · ${(+s[k].duration_s).toFixed(1)} s. ${k === "start" ? "The Short begins right after it." : "Plays right after the Short."}"><span>${esc(String(s[k].title || SCR_SLOTS[k][0]).slice(0, 40))} · ${(+s[k].duration_s).toFixed(1)} s</span><i class="edscrh" title="Drag to change length"></i></button>` : "";
   return chip("start") + chip("end") || `<span class="ednone">No start or end screen: add one from the Screens tab</span>`;
 }
 // Timeline x of a screen: the start sits at 0, the end right after the Short.

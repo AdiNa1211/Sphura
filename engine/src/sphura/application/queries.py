@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from datetime import datetime
 
 from sphura.domain.errors import NotFoundError
@@ -13,6 +14,7 @@ from sphura.domain.models import (
     Project,
 )
 from sphura.domain.transcript import Transcript
+from sphura.pipeline.gameid import GameProfile, profile_for
 from sphura.pipeline.preferences import TasteModel, learn
 from sphura.pipeline.ranking import RankedHighlight, rank
 from sphura.pipeline.stages import read_text_any
@@ -49,6 +51,9 @@ class QueryService:
         self._candidates = candidates
         self._clips = clips
         self._feedback = feedback
+        # Set by the container: deaths, boss bars and parries already found in a project
+        self.events_stats: Callable[[str], dict[str, float]] | None = None
+        self._profiles: dict[str, tuple[tuple[object, ...], GameProfile]] = {}
 
     def list_projects(self, limit: int = 100) -> list[Project]:
         return self._projects.list(limit)
@@ -106,9 +111,47 @@ class QueryService:
         found = self.candidates(project_id)
         if not found:
             raise NotFoundError("no highlights yet; run analyze first")
-        # Plan 5.8: the project's game gets its small ranking defaults
-        game = detect_game(project.name) or ""
+        # Plan 5.8: the project's game (or, for a game SPHURA has no entry for, its genre)
+        # gets small ranking defaults
+        game = self._profile(project, found).key
         return rank(found, mode or project.mode, limit, self.taste(), game)
+
+    def game_profile(self, project_id: str) -> GameProfile:
+        """Which game this is and what kind of game: from the titles, what the AI judge saw
+        and the events in the picture. Works for any game; unclear means no defaults."""
+        project = self.project(project_id)
+        return self._profile(project, self.candidates(project_id) if self._has(project_id) else [])
+
+    def set_game(self, project_id: str, name: str | None, genre: str | None) -> GameProfile:
+        """The person corrects the guess; kept beside the analysis."""
+        self.project(project_id)
+        path = self._storage.artifact_path(project_id, "analysis", "game.json")
+        path.write_text(json.dumps({"name": name or "", "genre": genre or ""}), encoding="utf-8")
+        self._profiles.pop(project_id, None)
+        return self.game_profile(project_id)
+
+    def _has(self, project_id: str) -> bool:
+        return bool(self._candidates.list_for_project(project_id))
+
+    def _profile(self, project: Project, found: list[HighlightCandidate]) -> GameProfile:
+        path = self._storage.artifact_path(project.id, "analysis", "game.json")
+        try:
+            stamp: object = path.stat().st_mtime_ns
+        except OSError:
+            stamp = 0
+        stats = self.events_stats(project.id) if self.events_stats else {}
+        sig = (project.name, len(found), stamp, tuple(sorted(stats.items())))
+        if (hit := self._profiles.get(project.id)) and hit[0] == sig:
+            return hit[1]
+        try:
+            over = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            over = {}
+        library = [p.name for p in self._projects.list(200) if p.id != project.id]
+        prof = profile_for(project.name, library, found, stats, detect_game(project.name) or "",
+                           {k: v for k, v in over.items() if isinstance(v, str) and v})  # fmt: skip
+        self._profiles[project.id] = (sig, prof)
+        return prof
 
     def candidates(self, project_id: str) -> list[HighlightCandidate]:
         """Stored moments with names spelled the same way across the whole video."""

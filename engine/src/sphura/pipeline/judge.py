@@ -47,6 +47,8 @@ HUD_BOX = (0.15, 0.0, 0.85, 0.13)  # boss name bars
 FORMATS = ("story", "combat", "boss", "unexpected", "lore", "discovery")
 MIN_REFINED_S = MIN_CLIP_S
 _HOPELESS_AFTER = 3
+JUDGE_PER_MIN = 0.3  # new moments judged per minute of video, strongest signals first
+JUDGE_MIN = 45  # a short video is always judged in full
 
 StageProgress = Callable[[float, str | None], None]
 
@@ -724,6 +726,7 @@ class JudgeReport:
     judged: int = 0
     cached: int = 0
     failed: int = 0
+    skipped: int = 0  # weakest moments left out of a long video
     input_tokens: int = 0
     output_tokens: int = 0
     provider: str | None = None
@@ -783,6 +786,19 @@ class JudgeStage:
                 report.cached += 1
             else:
                 todo.append((i, key))
+        # The model answers one moment at a time, so a long stream is judged strongest first
+        # and the weakest signals are dropped. Already-judged moments always stay.
+        duration_s = asset.media_info.duration_s if asset.media_info else 0.0
+        budget = max(JUDGE_MIN, round(duration_s / 60 * JUDGE_PER_MIN))
+        if len(todo) > budget:
+            todo.sort(key=lambda t: -windows[t[0]].signal_score)
+            dropped = {i for i, _ in todo[budget:]}
+            keep = [i for i in range(len(windows)) if i not in dropped]
+            remap = {old: new for new, old in enumerate(keep)}
+            todo = sorted((remap[i], k) for i, k in todo[:budget])
+            windows = [windows[i] for i in keep]
+            candidates = [candidates[i] for i in keep]
+            report.skipped = len(dropped)
 
         done = report.cached
         progress(done / len(windows), f"judging {len(todo)} moment(s) with {llm.info.name}")

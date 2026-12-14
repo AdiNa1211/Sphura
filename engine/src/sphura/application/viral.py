@@ -6,6 +6,7 @@ Only videos that were imported and analysed count. Without references nothing ch
 
 from __future__ import annotations
 
+import gc
 import json
 import logging
 import os
@@ -40,10 +41,16 @@ class Downloads(Protocol):
         self, items: list[dict[str, Any]], quality: str | None, playlist_title: str | None
     ) -> dict[str, Any]: ...
     def completed(self) -> list[Any]: ...
+    def state_of(self, video_id: str) -> dict[str, Any] | None: ...
 
 
 def plain(text: str) -> str:
     return re.sub(r"[^a-z0-9]", "", text.lower())
+
+
+def video_id_of(url: str) -> str | None:
+    m = re.search(r"(?:shorts/|youtu\.be/|[?&]v=|embed/)([\w-]{6,20})", url)
+    return m.group(1) if m else None
 
 
 def game_key(label: str) -> str:
@@ -102,7 +109,9 @@ class ViralIntelService:
         with self._lock:
             refs = self._load()
             for r in refs:
-                if r["id"] == ref_id:
+                if r["id"] == ref_id and not (
+                    r.get("status") == "removed" and changes.get("status") != "removed"
+                ):
                     r.update(changes)
             self._save(refs)
 
@@ -111,7 +120,11 @@ class ViralIntelService:
     def overview(self) -> dict[str, Any]:
         self._sync_downloads()
         self._resume()
-        refs = self._load()
+        everything = self._load()
+        refs = [r for r in everything if r.get("status") != "removed"]
+        given: dict[str, int] = {}
+        for r in everything:
+            given[r["game"]] = given.get(r["game"], 0) + 1
         done = [r for r in refs if r.get("profile")]
         keys = sorted({r["key"] for r in refs})
         everyone = [r["profile"] for r in done]
@@ -121,11 +134,25 @@ class ViralIntelService:
             if t is not None:
                 targets[k] = t.to_dict()
         return {
-            "references": [_brief(r) for r in refs],
+            "references": [self._brief(r) for r in refs],
             "analysed": len(done),
+            "given": {
+                "total": len(everything),
+                "removed": len(everything) - len(refs),
+                "by_game": given,
+            },
             "targets": targets,
             "labels": {k: next(r["game"] for r in refs if r["key"] == k) for k in keys},
         }
+
+    def _brief(self, r: dict[str, Any]) -> dict[str, Any]:
+        live = None
+        if r.get("status") == "downloading" and self._downloads is not None:
+            live = self._downloads.state_of(r.get("video_id") or "")
+            if live and live["status"] in ("failed", "cancelled"):
+                self._update(r["id"], status="failed", error=live["error"] or "Download " + live["status"])
+                r = {**r, "status": "failed", "error": live["error"] or "Download " + live["status"]}
+        return _brief_of(r, live)
 
     def add_files(self, paths: list[str], game: str) -> dict[str, Any]:
         label = game.strip()
@@ -143,11 +170,12 @@ class ViralIntelService:
         added, skipped = 0, []
         with self._lock:
             refs = self._load()
-            known = {r.get("path") for r in refs}
+            known = {r.get("path") for r in refs if r.get("status") != "removed"}
             for f in files:
                 if str(f) in known:
                     skipped.append(f.name)
                     continue
+                refs = [r for r in refs if not (r.get("status") == "removed" and r.get("path") == str(f))]
                 refs.append(_new_ref(label, path=str(f), title=f.stem))
                 added += 1
             self._save(refs)
@@ -155,51 +183,68 @@ class ViralIntelService:
         return {"added": added, "skipped": skipped}
 
     def add_links(self, urls: list[str], game: str) -> dict[str, Any]:
-        """Downloads them with SPHURA's downloader; each is analysed when it finishes."""
+        """Lists the links at once; the slow lookup and download start run in the
+        background and each Short is analysed when its download finishes."""
         label = game.strip()
         if not label:
             raise SphuraError("Say which game these Shorts are from")
         if self._downloads is None:
             raise SphuraError("Downloading isn't available; import the files instead")
-        added, problems = 0, []
-        for url in urls:
-            url = url.strip()
-            if not url:
-                continue
+        added, problems, fresh = 0, [], []
+        with self._lock:
+            refs = self._load()
+            known = {r.get("video_id") for r in refs if r.get("status") != "removed"}
+            for url in (u.strip() for u in urls):
+                vid = video_id_of(url)
+                if not url:
+                    continue
+                if vid is None:
+                    problems.append(f"{url}: not a YouTube video link")
+                elif vid in known:
+                    problems.append(f"{url}: already imported")
+                else:
+                    known.add(vid)
+                    refs = [
+                        r for r in refs if not (r.get("status") == "removed" and r.get("video_id") == vid)
+                    ]
+                    ref = _new_ref(label, video_id=vid, title=url, status="preparing")
+                    refs.append(ref)
+                    fresh.append((ref["id"], url))
+                    added += 1
+            self._save(refs)
+        if fresh:
+            threading.Thread(target=self._begin, args=(fresh,), name="viral-dl", daemon=True).start()
+        return {"added": added, "problems": problems}
+
+    def _begin(self, fresh: list[tuple[str, str]]) -> None:
+        assert self._downloads is not None
+        for ref_id, url in fresh:
             try:
                 info = self._downloads.preview(url, False)
                 if info.get("kind") != "video" or info.get("problem"):
-                    problems.append(f"{url}: {info.get('problem') or 'not a single video'}")
-                    continue
-                with self._lock:
-                    refs = self._load()
-                    if any(r.get("video_id") == info["id"] for r in refs):
-                        problems.append(f"{url}: already imported")
-                        continue
-                    item = {
-                        k: info.get(k)
-                        for k in ("id", "title", "channel", "duration_s", "thumbnail")
-                    }
-                    res = self._downloads.add([item], DOWNLOAD_QUALITY, None)
-                    if res.get("skipped") and not res.get("added"):
-                        reason = res["skipped"][0]["reason"]
-                        if "queue" not in reason:  # already queued is fine: wait for it
-                            problems.append(f"{url}: {reason}")
-                            continue
-                    refs.append(_new_ref(label, video_id=info["id"], title=info["title"],
-                                         status="downloading"))  # fmt: skip
-                    self._save(refs)
-                added += 1
-            except SphuraError as e:
-                problems.append(f"{url}: {e}")
-        return {"added": added, "problems": problems}
+                    raise SphuraError(info.get("problem") or "not a single video")
+                item = {
+                    k: info.get(k) for k in ("id", "title", "channel", "duration_s", "thumbnail")
+                }
+                res = self._downloads.add([item], DOWNLOAD_QUALITY, None)
+                if res.get("skipped") and not res.get("added"):
+                    reason = res["skipped"][0]["reason"]
+                    if "queue" not in reason:  # already queued is fine: wait for it
+                        raise SphuraError(reason)
+                self._update(ref_id, status="downloading", title=info["title"], video_id=info["id"])
+            except Exception as e:
+                log.warning("reference link %s not started", url, exc_info=True)
+                self._update(ref_id, status="failed", error=str(e) or type(e).__name__)
 
     def remove(self, ref_id: str) -> None:
         with self._lock:
             refs = self._load()
             if not any(r["id"] == ref_id for r in refs):
                 raise NotFoundError("reference not found")
-            self._save([r for r in refs if r["id"] != ref_id])
+            for r in refs:
+                if r["id"] == ref_id:  # kept as a record so the count of references given stays true
+                    r.update(status="removed", profile=None, removed_at=utcnow().isoformat())
+            self._save(refs)
 
     def retry(self, ref_id: str) -> None:
         self._update(ref_id, status="queued", error=None, profile=None)
@@ -243,6 +288,9 @@ class ViralIntelService:
         if changed:
             self._start()
 
+    def _starting(self) -> bool:
+        return any(t.name == "viral-dl" and t.is_alive() for t in threading.enumerate())
+
     def _resume(self) -> None:
         """After a restart, work that was running is queued again."""
         with self._lock:
@@ -251,6 +299,11 @@ class ViralIntelService:
                 alive = self._worker is not None and self._worker.is_alive()
                 if r.get("status") == "analysing" and not alive:
                     r["status"] = "queued"
+                if r.get("status") == "preparing" and not alive and not self._starting():
+                    r.update(status="failed", error="Interrupted; remove it and paste the link again")
+                stale = (r.get("profile") or {}).get("version") != V.PROFILE_VERSION
+                if r.get("status") == "done" and stale and Path(r.get("path") or "").is_file():
+                    r.update(status="queued", profile=None)  # the analysis was improved: redo it
             self._save(refs)
             if any(r.get("status") == "queued" for r in refs):
                 self._start()
@@ -318,10 +371,16 @@ class ViralIntelService:
             fv = V.fine_visual(self._decoder, str(path), info.duration_s)
             wav = WavFile(wav_path) if wav_path else None
             profile = V.analyse_reference(info.duration_s, fv, wav, tl, transcript)
+            del wav  # the memory map must close before the scratch folder can be deleted
+            gc.collect()
             profile["speech"]["read"] = transcript is not None
             return profile
         finally:
-            self._storage.delete_project(pid)  # the numbers are kept, the scratch is not
+            gc.collect()
+            try:
+                self._storage.delete_project(pid)  # the numbers are kept, the scratch is not
+            except OSError:
+                log.warning("scratch of reference %s not removed", ref_id)
 
 
 def _new_ref(game: str, **fields: Any) -> dict[str, Any]:
@@ -331,9 +390,10 @@ def _new_ref(game: str, **fields: Any) -> dict[str, Any]:
     }  # fmt: skip
 
 
-def _brief(r: dict[str, Any]) -> dict[str, Any]:
+def _brief_of(r: dict[str, Any], download: dict[str, Any] | None) -> dict[str, Any]:
     p = r.get("profile") or {}
     return {
+        "download": download,
         "id": r["id"], "game": r["game"], "key": r["key"], "title": r.get("title") or "",
         "status": r.get("status"), "error": r.get("error"),
         "summary": _summary(p) if p else None,

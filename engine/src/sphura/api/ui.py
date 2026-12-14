@@ -29,7 +29,7 @@ from sphura.application.library import recent_videos
 from sphura.application.screens import sanitize as sanitize_screens
 from sphura.application.stickers import sanitize as sanitize_stickers
 from sphura.container import LocalEngine
-from sphura.domain.errors import SphuraError
+from sphura.domain.errors import NotFoundError, SphuraError
 from sphura.domain.models import (
     AspectRatio,
     EditingMode,
@@ -586,6 +586,15 @@ def build_router(dependencies: list[Any]) -> APIRouter:
     def ratings(project_id: str, engine: Engine) -> dict[str, bool]:
         return engine.feedback.ratings(project_id)
 
+    @r.get("/v1/projects/{project_id}/game", dependencies=dependencies)
+    def game_of(project_id: str, engine: Engine) -> dict[str, Any]:
+        return engine.queries.game_profile(project_id).to_dict()
+
+    @r.post("/v1/projects/{project_id}/game", dependencies=dependencies)
+    def set_game(project_id: str, body: dict[str, Any], engine: Engine) -> dict[str, Any]:
+        name, genre = str(body.get("name") or ""), str(body.get("genre") or "")
+        return engine.queries.set_game(project_id, name, genre).to_dict()
+
     @r.post("/v1/projects/{project_id}/shorts", dependencies=dependencies)
     def make_shorts(project_id: str, body: ShortsRequest, engine: Engine) -> dict[str, Any]:
         styles = [s for s in body.styles if s in STYLES]
@@ -1108,6 +1117,23 @@ def build_router(dependencies: list[Any]) -> APIRouter:
         job = engine.clips.rerender(clip_id) if body.render else None
         return {"text": _overlay_text(clip), "job_id": job.id if job else None}
 
+    @r.get("/v1/channel-watch", dependencies=dependencies)
+    def channel_watch(engine: Engine) -> dict[str, Any]:
+        return engine.channel_watch.status()
+
+    @r.post("/v1/channel-watch", dependencies=dependencies)
+    def channel_watch_set(body: dict[str, Any], engine: Engine) -> dict[str, Any]:
+        url = body.get("url")
+        enabled = body.get("enabled")
+        return engine.channel_watch.configure(
+            None if url is None else str(url), None if enabled is None else bool(enabled)
+        )
+
+    @r.post("/v1/channel-watch/run", dependencies=dependencies)
+    def channel_watch_run(engine: Engine) -> dict[str, bool]:
+        engine.channel_watch.run_now()
+        return {"ok": True}
+
     @r.get("/v1/downloads", dependencies=dependencies)
     def downloads(engine: Engine) -> dict[str, Any]:
         dm = engine.downloads
@@ -1211,6 +1237,25 @@ def build_router(dependencies: list[Any]) -> APIRouter:
     def choose_file() -> dict[str, Any]:
         videos = Path.home() / "Videos"
         return {"path": _choose_video(str(videos if videos.is_dir() else Path.home()))}
+
+    @r.post("/v1/editor/open", dependencies=dependencies)
+    def open_in_editor(body: dict[str, Any], engine: Engine) -> dict[str, Any]:
+        """Any video on this PC, opened whole in the timeline editor. The file stays where it
+        is and is only read; reopening it returns the same edit."""
+        path = str(body.get("path") or "").strip().strip('"')
+        if not path:
+            raise HTTPException(400, "choose a video first")
+        try:
+            res = engine.ingest.ingest_local_file(path)
+            clip, existing = engine.clips.open_video(
+                res.asset.id, Path(path).stem[:80] or "My video", bool(body.get("fresh"))
+            )
+        except SphuraError as e:
+            raise HTTPException(400, str(e)) from e
+        info = res.asset.media_info
+        return {"clip_id": clip.id, "project_id": clip.project_id, "title": clip.title,
+                "existing": existing, "duration_s": info.duration_s if info else 0.0,
+                "size_mb": round(res.asset.size_bytes / 1e6)}  # fmt: skip
 
     @r.get("/v1/music", dependencies=dependencies)
     def music(engine: Engine) -> dict[str, Any]:
@@ -1393,7 +1438,7 @@ def build_router(dependencies: list[Any]) -> APIRouter:
             captions=body.captions, tracks=body.tracks,
             narration=body.narration, caption_style=body.caption_style,
             export_preset=body.export_preset, mix=body.mix, quiet=body.quiet, fx=body.fx,
-            cover=body.cover, canvas=body.canvas, split=body.split,
+            cover=_cover_media(body.cover, engine), canvas=body.canvas, split=body.split,
             stickers=None
             if body.stickers is None
             else sanitize_stickers(body.stickers, engine.stickers),
@@ -1577,6 +1622,14 @@ def build_router(dependencies: list[Any]) -> APIRouter:
             raise HTTPException(404, "not rendered yet")
         return FileResponse(path, media_type="video/mp4")
 
+    @r.get("/v1/clips/{clip_id}/track/{track_id}", dependencies=dependencies)
+    def track_audio(clip_id: str, track_id: str, engine: Engine) -> FileResponse:
+        """An imported audio file of this Short, for the editor to play over the end screen."""
+        for t in engine.clips.get(clip_id).audio_tracks:
+            if t.get("id") == track_id and Path(str(t.get("path") or "")).is_file():
+                return FileResponse(str(t["path"]))
+        raise HTTPException(404, "that audio file is gone")
+
     @r.get("/v1/clips/{clip_id}/poster.jpg", dependencies=dependencies)
     def video_poster(clip_id: str, engine: Engine) -> FileResponse:
         """One still of the rendered Short for its card. The cards show this instead of
@@ -1622,6 +1675,36 @@ def build_router(dependencies: list[Any]) -> APIRouter:
         return FileResponse(
             engine.screens.path(screen_id, what), headers={"cache-control": "max-age=3600"}
         )
+
+    @r.post("/v1/clips/{clip_id}/screens/clip/choose", dependencies=dependencies)
+    def screens_choose_clip(clip_id: str, engine: Engine) -> dict[str, Any]:
+        """Opens the picker for one of your own videos; returns its name and length."""
+        start = Path.home() / "Videos"
+        path = _pick(
+            "askopenfilename(initialdir=sys.argv[1], title='Choose a video clip', "
+            "filetypes=[('Videos', '*.mp4 *.mov *.mkv *.webm *.avi *.m4v'), ('All files', '*.*')])",
+            str(start if start.is_dir() else Path.home()),
+        )
+        if not path:
+            return {"path": None}
+        try:
+            return engine.screens.probe_clip(path)
+        except SphuraError as e:
+            raise HTTPException(400, str(e)) from e
+
+    @r.post("/v1/clips/{clip_id}/screens/clip", dependencies=dependencies)
+    def screens_add_clip(clip_id: str, body: dict[str, Any], engine: Engine) -> dict[str, Any]:
+        """Your own video, the part between start_s and end_s, as the start or end screen."""
+        try:
+            return engine.screens.add_clip(
+                clip_id,
+                str(body.get("kind") or "end"),
+                str(body.get("path") or ""),
+                float(body.get("start_s") or 0.0),
+                float(body.get("end_s") or 0.0),
+            )
+        except SphuraError as e:
+            raise HTTPException(400, str(e)) from e
 
     @r.delete("/v1/screens/{screen_id}", dependencies=dependencies)
     def screens_remove(screen_id: str, engine: Engine) -> dict[str, Any]:
@@ -2198,6 +2281,16 @@ def _choose_video(start: str) -> str | None:
         "('Videos', '*.mp4 *.mkv *.mov *.webm *.avi *.flv *.ts *.m4v'), ('All files', '*.*')])",
         start,
     )
+
+
+def _cover_media(cover: dict[str, Any] | None, engine: Engine) -> dict[str, Any] | None:
+    """The banner's own image or GIF: the library id becomes the file the export reads."""
+    if not cover or not cover.get("media"):
+        return cover
+    try:
+        return {**cover, "path": str(engine.stickers.path(str(cover["media"])))}
+    except NotFoundError:
+        return {**cover, "media": "", "path": "", "mode": "live"}
 
 
 def _pick(dialog: str, start: str) -> str | None:

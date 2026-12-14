@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import subprocess
 import threading
 import time
 import uuid
@@ -19,8 +20,11 @@ from typing import Any
 from sphura.domain.errors import InvalidMediaError, NotFoundError
 from sphura.infrastructure.media.ffmpeg.screens import (
     END_STYLES,
+    FPS,
     START_STYLES,
     THEME_NAMES,
+    H,
+    W,
     render_screen,
 )
 from sphura.infrastructure.media.ffmpeg.toolchain import FFmpegToolchain
@@ -31,6 +35,8 @@ log = logging.getLogger(__name__)
 CHANNEL = "NodzZone"
 KEEP = 12  # per Short and kind; older ones are cleared
 DURATION = {"start": (2.2, 1.0, 5.0), "end": (3.0, 1.5, 8.0)}  # default, min, max seconds
+AUDIO_PART = ";[0:a:0]aresample=48000,aformat=channel_layouts=stereo[a0]"
+CLIP_MAX_S = 60.0  # your own video clip, used as a start or end screen
 _CTA = re.compile(
     r"subscri|\bfollow (us|me)\b|\bhit (the )?(like|bell)\b|\bsmash\b|nodz", re.IGNORECASE
 )
@@ -78,15 +84,16 @@ SCHEMA = {
     "required": ["options"],
 }
 START_ORDER = ("impact", "question", "poster", "cinematic")
-END_ORDER = ("brand", "banner", "thanks", "spotlight")
+END_ORDER = ("channel", "brand", "banner", "thanks", "spotlight")
 # the angle each design is drawn for: an idea goes to the design that suits its angle
 ANGLE = {"impact": "statement", "question": "question", "poster": "contrast",
          "cinematic": "observation", "versus": "contrast"}  # fmt: skip
 # one house colour (red) with a second voice on some designs; options differ in layout first
 DEFAULT_THEME = {"versus": "crimson", "impact": "crimson", "question": "crimson",
-                 "poster": "crimson", "cinematic": "gold", "brand": "crimson",
+                 "poster": "crimson", "cinematic": "gold", "brand": "crimson", "channel": "crimson",
                  "banner": "violet", "thanks": "crimson", "spotlight": "gold"}  # fmt: skip
 END_TEXTS = {
+    "channel": ("", "Like and subscribe for more"),
     "brand": ("GAMING · SHORTS · MORE", "New {game} Shorts every day"),
     "banner": ("JOIN THE ZONE", "For more {game} content"),
     "thanks": ("THANKS FOR WATCHING!", "The next one drops soon"),
@@ -321,7 +328,81 @@ class ScreenService:
         p.write_bytes(jpeg)
         return p
 
+    def probe_clip(self, path: str) -> dict[str, Any]:
+        """Name and length of a video the user picked, to choose which part to use."""
+        src = Path(path)
+        if not src.is_file():
+            raise NotFoundError("that video was moved or deleted")
+        return {"path": str(src), "name": src.name, "duration_s": self._length(src)}
+
+    def _length(self, src: Path) -> float:
+        cmd = [self._tc.ffprobe, "-v", "error", "-show_entries", "format=duration",
+               "-of", "csv=p=0", str(src)]  # fmt: skip
+        try:
+            out = subprocess.run(cmd, capture_output=True, text=True, timeout=30, check=False)
+            return float(out.stdout.strip())
+        except (OSError, ValueError, subprocess.TimeoutExpired) as e:
+            raise InvalidMediaError("SPHURA couldn't read that video") from e
+
+    def add_clip(
+        self, clip_id: str, kind: str, path: str, start_s: float, end_s: float
+    ) -> dict[str, Any]:
+        """Your own video as a start or end screen: the chosen part, fitted to the Short's
+        frame on a blurred copy of itself, with its own sound."""
+        if kind not in DURATION:
+            raise InvalidMediaError("kind must be start or end")
+        src = Path(path)
+        total = self.probe_clip(path)["duration_s"]
+        a = min(max(float(start_s), 0.0), max(total - 0.5, 0.0))
+        b = min(max(float(end_s), a + 0.5), total, a + CLIP_MAX_S)
+        sid = uuid.uuid4().hex[:10]
+        self._dir.mkdir(parents=True, exist_ok=True)
+        out, thumb = self._dir / f"{sid}.mp4", self._dir / f"{sid}.jpg"
+        d = b - a
+        fit = f"scale={W}:{H}:force_original_aspect_ratio=decrease:flags=lanczos"
+        cover = f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},gblur=sigma=24"
+        graph = (
+            f"[0:v]fps={FPS},split[a][b];[a]{cover},eq=brightness=-0.1[bg];[b]{fit}[fg];"
+            "[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1,format=yuv420p[v]"
+        )
+        cmd = [self._tc.ffmpeg, "-hide_banner", "-v", "error", "-y", "-nostdin",
+               "-ss", f"{a:.3f}", "-t", f"{d:.3f}", "-i", str(src),
+               "-f", "lavfi", "-t", f"{d:.3f}", "-i", "anullsrc=r=48000:cl=stereo",
+               "-filter_complex", graph + AUDIO_PART,
+               "-map", "[v]", "-map", "[a0]", "-shortest", "-c:v", "libx264", "-preset", "veryfast",
+               "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k",
+               "-movflags", "+faststart", str(out)]  # fmt: skip
+        if not self._run_clip(cmd, out):  # no sound in the file: use silence
+            cmd[cmd.index("-filter_complex") + 1] = graph
+            cmd[cmd.index("[a0]")] = "1:a"
+            if not self._run_clip(cmd, out):
+                raise InvalidMediaError("SPHURA couldn't use that video")
+        mid = f"{d / 2:.2f}"
+        self._run_clip([self._tc.ffmpeg, "-hide_banner", "-v", "error", "-y", "-nostdin",
+                        "-ss", mid, "-i", str(out), "-frames:v", "1", "-vf", "scale=270:-2",
+                        str(thumb)], thumb)  # fmt: skip
+        item = {"id": sid, "clip_id": clip_id, "kind": kind, "style": "clip",
+                "title": src.stem[:48], "sub": "", "tag": "", "theme": "crimson", "accent": None,
+                "scale": 1.0, "duration_s": round(d, 1), "created": time.time(), "rev": 1,
+                "clip": True}  # fmt: skip
+        with self._lock:
+            items = self._load()
+            items[sid] = item
+            self._save(items)
+        return self.view(item)
+
+    @staticmethod
+    def _run_clip(cmd: list[str], out: Path) -> bool:
+        try:
+            p = subprocess.run(cmd, capture_output=True, timeout=900, check=False,
+                               stdin=subprocess.DEVNULL)  # fmt: skip
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        return p.returncode == 0 and out.is_file()
+
     def _render(self, item: dict[str, Any]) -> None:
+        if item.get("clip"):
+            return  # your own video is not redrawn
         with self._lock:
             mine = self._busy.setdefault(item["id"], threading.Lock())
         with mine:
@@ -379,7 +460,11 @@ class ScreenService:
             items = self._load()
             items.update({m["id"]: m for m in made})
             mine = sorted(
-                (i for i in items.values() if i["clip_id"] == clip_id and i["kind"] == kind),
+                (
+                    i
+                    for i in items.values()
+                    if i["clip_id"] == clip_id and i["kind"] == kind and not i.get("clip")
+                ),
                 key=lambda i: i["created"],
             )
             drop = mine[:-KEEP] if len(mine) > KEEP else []
@@ -399,6 +484,14 @@ class ScreenService:
 
     def _update(self, screen_id: str, patch: dict[str, Any]) -> dict[str, Any]:
         item = dict(self.get(screen_id))
+        if item.get("clip"):  # your own video: only its name can change
+            if "title" in patch:
+                item["title"] = _line(patch["title"], 48)
+                with self._lock:
+                    items = self._load()
+                    items[screen_id] = item
+                    self._save(items)
+            return self.view(item)
         for k in _TEXT:
             if k in patch:
                 item[k] = _line(patch[k], 60 if k != "title" else 48)

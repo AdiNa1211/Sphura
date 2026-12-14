@@ -72,7 +72,13 @@ class MusicLibrary:
 
     def analyze(self, path: Path, **meta: str) -> MusicTrack:
         """Beat grid, drop and loudness of one file (e.g. AI-generated music)."""
-        a = self._analyze(path)
+        try:
+            a = self._analyze(path)
+        except ValueError:  # a short sound effect has no beats: only its length matters
+            raw = run_bytes([self._tc.ffmpeg, "-v", "error", "-i", str(path), "-vn", "-ac", "1",
+                             "-ar", str(RATE), "-f", "s16le", "-"], timeout_s=120)  # fmt: skip
+            a = {"length_s": round(len(raw) / 2 / RATE, 2), "drop_s": 0.0, "energy": 0.0,
+                 "beat_s": 0.0, "beat0_s": 0.0, "brightness": 0.0, "dynamics_db": 0.0}
         return MusicTrack(
             str(path), a["length_s"], a["drop_s"], a["energy"], a["beat_s"], a["beat0_s"],
             a["brightness"], a["dynamics_db"],

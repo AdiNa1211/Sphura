@@ -2,30 +2,6 @@
 
 The full development history of SPHURA, phase by phase. This was the project README until the docs were reorganised; the new [README](README.md) covers setup and usage.
 
-## 2026-12-07
-
-- **Boss kill Shorts:** the kill finale runs 13 s before and 7 s after the boss bar goes, so the boss's fall is shown, and never runs into a death screen. Bosses with several phases are one fight: a bar that returns within 30 s with no death between is the next phase, and the kill is the end of the last one. Saved event results are redone (detector version 5).
-- **Combo Shorts:** the 30 s window no longer slides into a death screen.
-- **Editor:** copy, cut, paste and trim of split parts, select all, Q / W / arrow keys; a CapCut-style Effects gallery with animated previews and descriptions; a Stickers tab (emoji, memes, your own images) with a Stickers track, rendered into the export.
-- **Shorts tab:** sorted by time created; a delete button that also removes the rendered file.
-- **PBZ:** boss kills detected from the health-bar strip.
-
-## 2026-12-02
-
-- **Editor captions (M3):** a Captions track for dialogue and narration captions: edit text, speaker and timing, add and delete; "Fix a name everywhere" with suggestions from the Voice Intelligence dictionary and a preview of every change; re-transcribe one part; caption looks (Classic, Bold yellow, Boxed, Minimal). Captions are drawn live in the preview. Fixed: captions disappeared after a re-cut.
-- **Editor audio and voice-over (M4):** a Voice-over track (drag a line to move it; change its words, mood or take; delete; place lines that didn't fit; quality warnings per line; undo), a mixer (game, music, voice) and music in the editor (change the song, move it by beats).
-- **Script Studio (M5):** narration-free moments (marked or suggested; new narration stays out of them; they follow re-cuts), a coverage bar, pacing checks per line (too fast, over dialogue, no breathing room, on the key hit, past the end) and AI rewrites of one line with 3 versions that fit its spot.
-- **Editor AI suggestions (M6):** dead air, an earlier hook, cuts on the beat, music under dialogue and narration over dialogue, each with Show, Apply (one undo step) and Skip; new title and description written from the edited cut; a note saying what the automatic re-plan changed.
-- **Editor framing and export (M7):** per-part framing (Auto, Left, Centre, Right, Custom position, or drag the 9:16 window on the preview); export quality 1080p up to 60 fps, 1080p 30 fps or 720p (fastest); time left while exporting.
-
-## 2026-12-01
-
-- **Lore scripts:** a story idea becomes a cited narration script in one of 6 styles. Facts need a source, theories must be hedged, quotes must be in the footage, and an AI pass checks each line against its sources. Lines can be edited, rewritten by the AI or kept after review; a script must be approved before it's voiced.
-- **Lore Shorts:** an approved script becomes a 9:16 Short cut from one recording: lines voiced first and footage cut to their length, quotes played from the game's audio, game sound lowered under the narrator, captions, music and a description with source credits. It opens in the timeline editor.
-- **Lore long videos:** 16:9 videos of about 3, 5 or 8 minutes, written chapter by chapter from an outline, with chapter title cards and YouTube chapters in the description.
-- **Storage Manager (step 1):** a read-only scan of SPHURA's data, exports and download folders, grouped by category, with which project uses each file.
-- **Voices:** a stress test for the Qwen engines (29 clips, checked by listening back), clearing a rating, one preview playing at a time, choosing the default narrator voice, and an in-app confirm dialog.
-
 ## 2026-11-22
 
 - **Shorts Intelligence (phase 1):** a new section that researches public YouTube Shorts for God of War Ragnarök, Phantom Blade Zero and similar action games through the official YouTube Data API (your own free key). Every refresh stores public metrics as a snapshot, so changes are tracked; Shorts are never duplicated. Each Short gets an Observed Performance Score (reach vs channel size, age-adjusted views, engagement), categories (viral, trending, small creator, consistent) with the reason, and metadata patterns of the top quarter. See section 20 of the architecture doc.

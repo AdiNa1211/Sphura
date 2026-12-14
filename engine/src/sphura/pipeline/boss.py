@@ -58,6 +58,7 @@ ROUTINE_TITLES = (
     "grunts",
     "minions",
 )
+MIN_REAL_FIGHT_S = 20.0  # a boss bar shorter than this on a long stream is a misread
 MAX_MIDDLE = 3  # exchanges kept per fight; the review screen can add more by hand
 
 
@@ -84,8 +85,11 @@ def plan_boss_moments(
     moments: list[Moment] = []
     for fight in fights:
         moments += _fight_moments(project_id, fight, sources[fight.asset_id], ranked, parries)
-    if not moments:  # no readable boss bar: trust the judge's boss/giant verdicts
-        moments = _fallback_moments(project_id, sources, ranked, parries)
+    short_bars = bool(fights) and all(f.end_s - f.start_s < MIN_REAL_FIGHT_S for f in fights)
+    if not moments or short_bars:  # no readable boss bar: trust the judge's boss/giant verdicts
+        judged = _fallback_moments(project_id, sources, ranked, parries)
+        if judged and (not moments or len(judged) >= 3):
+            moments = judged
     return _dedupe(moments, seed)
 
 
@@ -347,6 +351,12 @@ def _fallback_moments(
 ) -> list[Moment]:
     """No boss bar read: keep judged boss/giant exchanges, never cutscenes or defeats."""
     out: list[Moment] = []
+    seen = [r.candidate.judgement for r in ranked if r.candidate.judgement is not None]
+    counts: dict[str, int] = {}
+    for j in seen:
+        for k in {_name_key(n) for n in j.names}:
+            counts[k] = counts.get(k, 0) + 1
+    common = {k for k, n in counts.items() if n > len(seen) / 2}  # the game's title, not a boss
     for r in ranked:
         c, j = r.candidate, r.candidate.judgement
         if j is None or c.asset_id not in sources:
@@ -363,11 +373,11 @@ def _fallback_moments(
         phase = "finisher" if "finisher" in j.tags else "mid"
         m.finale = phase == "finisher"
         m.score = min(100, m.score + (6 if skill else 0))
-        m.tags += ["boss", f"phase:{phase}", f"fight:fallback:{c.asset_id}:{round(m.start_s)}"]
-        for name in j.names:
-            key = _name_key(name)
-            if len(key) >= 4:
-                m.tags.append(f"name:{key}")
+        keys = [k for k in (_name_key(n) for n in j.names) if len(k) >= 4 and k not in common]
+        # One group per named boss, so a montage is that boss's whole story
+        who = keys[0] if keys else f"{c.asset_id}:{round(m.start_s)}"
+        m.tags += ["boss", f"phase:{phase}", f"fight:fallback:{who}"]
+        m.tags += [f"name:{k}" for k in keys]
         out.append(m)
         out += _parries_near(project_id, src, parries.get(c.asset_id, []), m)
     return out

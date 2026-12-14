@@ -25,6 +25,9 @@ TITLE_FONT, BODY_FONT = (
     "Arial",
 )  # Anton (OFL) is bundled in assets/fonts so every PC draws the same
 FONTS = Path(__file__).resolve().parents[3] / "assets" / "fonts"
+CHANNEL_GIF = FONTS.parent / "nodzzone_end.gif"  # the channel's own wordmark animation
+CHANNEL_BG = "090808"  # its background colour, so the picture melts into the card
+CHANNEL_Y = 520  # top of the picture on the card
 # accent (RGB hex), dark tint used when there is no footage
 THEMES: dict[str, tuple[str, str]] = {
     "ember": ("F26B21", "1A0A02"),
@@ -43,6 +46,7 @@ START_STYLES = {
     "cinematic": "Film still",
 }
 END_STYLES = {
+    "channel": "NodzZone card",
     "brand": "Brand card",
     "banner": "Painted banner",
     "thanks": "Sign-off",
@@ -81,7 +85,9 @@ def style_of(item: dict[str, Any]) -> str:
     s = str(item.get("style") or "")
     s = OLD_STYLES["end" if end else "start"].get(s, s)
     pool = END_STYLES if end else START_STYLES
-    return s if s in pool else ("brand" if end else "impact")
+    if end and s == "channel" and not CHANNEL_GIF.is_file():
+        return "brand"
+    return s if s in pool else ("channel" if end and CHANNEL_GIF.is_file() else "brand" if end else "impact")
 
 
 # --- text layout ----------------------------------------------------------------------
@@ -772,6 +778,51 @@ def _end_spotlight(item: dict[str, Any], acc: str, rgb: str) -> tuple[list[str],
                 "vignette=angle=PI/3"]  # fmt: skip
 
 
+def _thumb(cx: float, cy: float, s: float) -> str:
+    """A thumbs-up, `s` = height in pixels."""
+    k = s / 56
+
+    def p(x: float, y: float) -> str:
+        return f"{cx + x * k:.0f} {cy + y * k:.0f}"
+
+    return (
+        f"m {p(-24, 0)} l {p(-12, 0)} l {p(-12, 24)} l {p(-24, 24)} l {p(-24, 0)} "
+        f"m {p(-7, 24)} l {p(-7, -1)} l {p(3, -21)} b {p(9, -28)} {p(19, -19)} {p(15, -7)} "
+        f"l {p(25, -7)} b {p(32, -7)} {p(32, 2)} {p(29, 7)} l {p(27, 18)} "
+        f"b {p(26, 24)} {p(21, 24)} {p(15, 24)} l {p(-7, 24)}"
+    )
+
+
+def _like(cx: float, cy: float, w: float, h: float, t0: int = 150) -> list[str]:
+    """The Like pill: cream, like the NODZ half of the wordmark, with a thumbs-up."""
+    path = _rrect(cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2, h / 2)
+    pop = rf"\fad({t0 // 2},0)\fscx85\fscy85\t({t0},{t0 + 260},\fscx100\fscy100)"
+    size = round(h * 0.48)
+    lw = _width("LIKE", size, COND, 4)
+    iw = h * 0.42
+    gx = cx - (iw + h * 0.2 + lw) / 2
+    return [
+        _shape(_rrect(cx - w / 2 + 6, cy - h / 2 + 14, cx + w / 2 + 6, cy + h / 2 + 14, h / 2),
+               "000000", 0.55, rf"\blur14\fad({t0},0)", 5),
+        _shape(path, "E9EFF4", 1, pop, 6),  # &HBBGGRR: cream F4EFE9
+        _shape(_thumb(gx + iw / 2, cy - 2, iw), "1A0E0E", 1, pop, 7),
+        *_tx(gx + iw + h * 0.2, cy + 2, "LIKE", size, COND, "1A0E0E", 4, sp=4, layer=8,
+             halo=0, t0=t0),
+    ]
+
+
+def _end_channel(item: dict[str, Any], acc: str, rgb: str) -> tuple[list[str], list[str]]:
+    """The channel card: the NodzZone animation as drawn, with Like and Subscribe under it."""
+    sub, _ = _texts(item)
+    gh = round(W * 320 / 800)  # the picture is 800 x 320, shown full width
+    cy = CHANNEL_Y + gh + 190
+    ev = _like(60 + 190, cy, 380, 134)
+    ev += _subscribe(60 + 380 + 40 + 280, cy, 560, 134)
+    if sub:
+        ev += _tx(540, cy + 130, sub.upper(), 44, COND, "D9D2CC", sp=5, t0=500)
+    return ev, []
+
+
 STYLE_FN = {
     "start": {
         "impact": _start_impact,
@@ -781,6 +832,7 @@ STYLE_FN = {
         "versus": _start_versus,
     },
     "end": {
+        "channel": _end_channel,
         "brand": _end_brand,
         "banner": _end_banner,
         "thanks": _end_thanks,
@@ -847,9 +899,18 @@ def render_screen(
     for f in FONTS.glob("*.ttf"):
         if not (fonts / f.name).is_file():
             (fonts / f.name).write_bytes(f.read_bytes())
-    use = bgs[: 2 if style == "versus" else 1]
+    use = [] if style == "channel" else bgs[: 2 if style == "versus" else 1]
     g = ",".join(grade)
-    if not use:
+    if style == "channel":
+        inputs = ["-f", "lavfi", "-i", f"color=c=0x{CHANNEL_BG}:s={W}x{H}:r={FPS}:d={d:.3f}",
+                  "-stream_loop", "-1", "-i", str(CHANNEL_GIF)]
+        nv = 2
+        gh = round(W * 320 / 800) // 2 * 2
+        base = (f"[1:v]fps={FPS},scale={W}:{gh},format=yuva420p,"
+                f"geq=lum='p(X,Y)':cb='p(X,Y)':cr='p(X,Y)':a='255*min(1,min(Y,{gh}-Y)/50)'[gf];"
+                f"[0:v]format=yuv420p[bg];[bg][gf]overlay=0:{CHANNEL_Y}:shortest=1:format=auto,"
+                "format=yuv420p")  # fmt: skip
+    elif not use:
         inputs = ["-f", "lavfi", "-i", f"color=c=0x{tint}:s={W}x{H}:r={FPS}:d={d:.3f}"]
         base, nv = f"[0:v]format=yuv420p,{g}", 1
     else:

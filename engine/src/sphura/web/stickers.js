@@ -76,7 +76,7 @@ function edStkHtml(t) {
     if (t < o.start_s || t > o.end_s) return "";
     const on = edIsSel("stk", i);
     return `<div class="edstk ${on ? "on" : ""}" data-s="${i}" style="left:${o.x * 100}%;top:${o.y * 100}%;width:${o.w * 100}%;opacity:${o.opacity ?? 1};transform:translate(-50%,-50%) rotate(${o.rot || 0}deg)">
-      <img src="${esc(o.url)}" alt="" draggable="false">${on ? `<i class="edsz" title="Drag to resize"></i>` : ""}</div>`;
+      <img src="${esc(o.url)}" alt="" draggable="false">${on ? ["tl", "tr", "bl", "br"].map(c => `<i class="edsz ${c}" title="Drag a corner to resize"></i>`).join("") : ""}</div>`;
   }).join("");
 }
 function edStkBind(box) {
@@ -155,9 +155,10 @@ function edStkInspector(i) {
     <div class="stkprev"><img src="${esc(o.url)}" alt="${esc(o.name)}"></div>
     <div class="edrow"><label>Shows</label><input type="text" inputmode="decimal" class="edtc" spellcheck="false" aria-label="Starts at" value="${edTC(o.start_s)}" onchange="edStkTime(${i},'start_s',edParseTC(this.value))"> to <input type="text" inputmode="decimal" class="edtc" spellcheck="false" aria-label="Ends at" value="${edTC(o.end_s)}" onchange="edStkTime(${i},'end_s',edParseTC(this.value))"></div>
     ${sl("w", "Size", 3, 150, Math.round(o.w * 100), "%")}
+    ${sl("x", "Left–right", 0, 100, Math.round(o.x * 100), "%")}${sl("y", "Up–down", 0, 100, Math.round(o.y * 100), "%")}
     ${sl("rot", "Turn", -180, 180, Math.round(o.rot || 0), "°")}
     ${sl("opacity", "Opacity", 5, 100, Math.round((o.opacity ?? 1) * 100), "%")}
-    <div class="edhint">Drag it on the preview to move it, drag the corner handle to resize, or scroll over it.</div>
+    <div class="edhint">Drag it on the preview to move it, drag a corner handle to resize, or scroll over it.</div>
     <div class="row" style="margin-top:10px"><button onclick="edStkDuplicate(${i})">${ic("copy")} Duplicate<kbd>D</kbd></button><button onclick="edStkSet(${i},'rot',0);edStkSet(${i},'opacity',1)">Reset look</button><div class="grow"></div><button onclick="edDelete()">${ic("trash")} Delete<kbd>Del</kbd></button></div>`;
 }
 function edStkTime(i, k, v) {

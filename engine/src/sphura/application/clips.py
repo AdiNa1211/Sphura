@@ -369,7 +369,9 @@ class ClipService:
         moments = [r.candidate for r in self._queries.highlights(project_id)]
         tl = self._optional(self._queries.signals, project_id)
         transcript = self._optional(self._queries.transcript, project_id)
-        found = beat_plans(moments, transcript, tl, game)
+        # A game with its own entry keeps it; any other game gets its genre's defaults
+        bias = game or self._queries.game_profile(project_id).key
+        found = beat_plans(moments, transcript, tl, bias)
         # A playbook is the more specific idea: it replaces a generic plan on the same beat
         deaths, kills, parries = self._events(project_id) if self._events else ({}, {}, {})
         others = [
@@ -377,7 +379,7 @@ class ClipService:
             for p in self._queries.list_projects()
             if p.id != project_id and self._events_cached and (f := self._events_cached(p.id))
         ]  # only scans already done: other games' parries for the split-screen Short
-        special = playbook_plans(moments, transcript, tl, game, deaths, kills, parries,
+        special = playbook_plans(moments, transcript, tl, bias, deaths, kills, parries,
                                  others=[(i, d) for i, d in others])  # fmt: skip
         found = [p for p in found if not any(
             p.beat and q.beat and overlap(p.beat, q.beat) > 0.3 for q in special)]  # fmt: skip
@@ -543,6 +545,37 @@ class ClipService:
         clip.effects.append({"type": "subs", "lines": _out_lines(clip, subs), **self._subs_y(clip)})
         self._clips.save(clip)
         return clip
+
+    def open_video(self, asset_id: str, title: str, fresh: bool = False) -> tuple[Clip, bool]:
+        """A video you opened in the editor, whole and uncut. Opening it again returns the
+        same edit (unless `fresh`); the source file is never written to."""
+        asset = self._assets.get(asset_id)
+        info = asset.media_info if asset else None
+        if asset is None or info is None or not info.video:
+            raise InvalidMediaError("this file has no video to edit")
+        if info.duration_s < 0.3:
+            raise InvalidMediaError("this video is too short to edit")
+        if not fresh:
+            same = [
+                c for c in self._clips.list_for_project(asset.project_id)
+                if c.asset_id == asset.id and c.publish.get("opened")
+            ]  # fmt: skip
+            if same:
+                return same[-1], True
+        v = info.primary_video
+        wide = v.display_width >= v.display_height
+        clip = Clip(
+            project_id=asset.project_id,
+            asset_id=asset.id,
+            title=title,
+            segments=[TimeRange(0.0, info.duration_s)],
+            aspect=AspectRatio.LANDSCAPE if wide else AspectRatio.VERTICAL,
+            layout="fit",
+            style="hype",
+        )  # fmt: skip
+        clip.publish = {"opened": True, "title": title, "description": "", "hashtags": []}
+        self._clips.save(clip)
+        return clip, False
 
     def choose(self, clip_id: str) -> Clip:
         """Marks this version of a planned Short as the one to post; its siblings stay."""
@@ -992,7 +1025,8 @@ class ClipService:
             "toggles": [t for t in TOGGLES if t != "detail" or clip.publish.get("lore_script")],
             "caption_bar": bool(clip.publish.get("caption_bar")),
             "music": gen.get("label") or (Path(music["path"]).stem if music else None),
-            "version": clip.version,
+            "version": clip.version, "max_s": _max_s(clip),
+            "opened": bool(clip.publish.get("opened")),
             "draft_fresh": self._draft_key(clip) == draft_key(clip),
             "source_missing": not Path(asset.source_uri).is_file(),
             "source_path": asset.source_uri,
@@ -1337,11 +1371,11 @@ class ClipService:
             segs = [s for s in segs if s.end_s - s.start_s >= 0.3]
             if not segs:
                 raise SphuraError("Keep at least one part of the clip (0.3 s or longer)")
-            if sum(s.duration_s for s in segs) > 180:
-                raise SphuraError("Shorts can be at most 3 minutes long")
-            cut = [(s.start_s, s.end_s) for s in segs] != [
-                (s.start_s, s.end_s) for s in clip.segments
-            ]
+            if sum(s.duration_s for s in segs) > _max_s(clip):
+                raise SphuraError(f"The video can be at most {_max_s(clip) // 60:.0f} minutes long")
+            cut = whole_cuts([(s.start_s, s.end_s) for s in segs])[0] != whole_cuts(
+                [(s.start_s, s.end_s) for s in clip.segments]
+            )[0]
             if len(segs) != len(clip.segments) and segment_audio is None:
                 clip.segment_audio = []  # an older page: per-part volume no longer lines up
             clip.segments = segs
@@ -1353,7 +1387,10 @@ class ClipService:
             parts += [_clean_audio({})] * (len(clip.segments) - len(parts))
             clip.segment_audio = parts if any(_clean_audio({}) != a for a in parts) else []
         if tracks is not None:
-            clip.audio_tracks = self._clean_tracks(tracks, clip.output_duration_s)
+            end = (clip.publish.get("screens") or {}).get("end") or {}
+            clip.audio_tracks = self._clean_tracks(
+                tracks, clip.output_duration_s + float(end.get("duration_s") or 0.0)
+            )
         if markers is not None:
             clip.publish = {**clip.publish, "markers": [
                 {"src_s": round(min(max(float(m["src_s"]), 0.0), src_len), 3),
@@ -1574,6 +1611,9 @@ class ClipService:
     def _replan(self, clip: Clip) -> bool:
         if not clip.publish.get("replan_pending"):
             return False
+        if clip.publish.get("opened"):  # your own video: no auto-planned effects
+            clip.publish = {k: v for k, v in clip.publish.items() if k != "replan_pending"}
+            return False
         moment = next(
             (r.candidate for r in self._queries.highlights(clip.project_id, None)
              if r.candidate.id == clip.candidate_id),
@@ -1670,6 +1710,9 @@ class ClipService:
         if out := self._clips.output_of(clip_id):
             render = Path(out)
             copy = Path(self._export_dir(clip)).expanduser() / render.name
+            src = self._assets.get(clip.asset_id)
+            if src is not None and _is_source(copy, src.source_uri):
+                copy = copy.with_name(f"{copy.stem}_edit.mp4")  # the original stays
             gone += [render, render.with_name(render.name + ".key"), copy, copy.with_suffix(".txt")]
         draft = self._storage.artifact_path(clip.project_id, "drafts", f"{clip_id}.mp4")
         gone += draft.parent.glob(f"{clip_id}*")
@@ -1748,7 +1791,16 @@ class ClipService:
         def at(seg: Any, f: float) -> float:
             return float(seg.start_s + seg.duration_s * f)
 
+        # The start screen shows the viral moment: the highlight's peak (or the cold open's
+        # climax), a beat before and after it, then the middle of the Short
+        peak = next((float(r.candidate.peak_s) for r in rows or []
+                     if r.candidate.id == clip.candidate_id), None)  # fmt: skip
+        cold = next((e for e in clip.effects if e["type"] == "cold_open"), None)
+        if peak is None and cold:
+            peak = (float(cold["start_s"]) + float(cold["end_s"])) / 2
         stills = [at(key, 0.4), at(segs[0], 0.2), at(segs[-1], 0.65), at(key, 0.8)] if key else []
+        if key and peak is not None and any(s.start_s <= peak <= s.end_s for s in segs):
+            stills = [peak, max(0.0, peak - 0.5), peak + 0.5, *stills[:1]]
         end_stills = (
             [max(0.0, segs[-1].end_s - 0.3), at(segs[-1], 0.5), at(segs[0], 0.5)] if key else []
         )
@@ -1953,6 +2005,11 @@ class RenderHandler:
             vkey = draft_video_key(clip)
             prev = self._draft_reusable(clip, vkey, full)
             remux = getattr(self._renderer, "remux_audio", None)
+            tag = f"|solo:{solo}" if solo else ""
+            if prev is not None and self._draft_key(clip) == draft_key(clip) + tag:
+                ctx.report("render", 1.0, clip.title)  # the preview already shows this edit
+                return {"clip_id": clip.id, "path": str(prev), "draft": True,
+                        "duration_s": round(clip.output_duration_s, 2)}  # fmt: skip
             done = None
             if prev is not None and remux:  # only the sound changed: keep the picture
                 try:
@@ -2009,6 +2066,8 @@ class RenderHandler:
         if export_dir := ctx.job.payload.get("export_dir"):
             dest = Path(export_dir).expanduser()
             dest.mkdir(parents=True, exist_ok=True)
+            if _is_source(dest / name, asset.source_uri):  # never overwrite your original
+                name = f"{Path(name).stem}_edit.mp4"
             exported = str(Path(shutil.copy2(result.path, dest / name)))
             if clip.publish:  # title, description and hashtags, ready to paste
                 music = next((e for e in clip.effects if e["type"] == "music"), {})
@@ -2042,6 +2101,25 @@ def _clean_audio(a: dict[str, Any]) -> dict[str, Any]:
     gain = round(min(max(float(a.get("gain_db") or 0.0), -30.0), 12.0), 1)
     out: dict[str, Any] = {"gain_db": gain,
            "mute": bool(a.get("mute"))}  # fmt: skip
+    if abs(float(a.get("speed") or 1.0) - 1.0) >= 0.01:
+        out["speed"] = round(min(max(float(a["speed"]), 0.5), 2.0), 2)
+    for k in ("cut_a", "cut_b"):  # sound-only trim: silent before/after, in recording seconds
+        try:
+            if a.get(k) is not None:
+                out[k] = round(float(a[k]), 3)
+        except (TypeError, ValueError):
+            pass
+    zones = []  # quieter (or louder) stretches inside the part, in recording seconds
+    for z in (a.get("zones") or [])[:12]:
+        try:
+            za, zb = round(float(z["a"]), 3), round(float(z["b"]), 3)
+            db = round(min(max(float(z.get("db", -12.0)), -30.0), 12.0), 1)
+        except (KeyError, TypeError, ValueError):
+            continue
+        if zb - za >= 0.05:
+            zones.append({"a": za, "b": zb, "db": db})
+    if zones:
+        out["zones"] = zones
     f = a.get("frame") or {}
     if f.get("mode") in ("left", "center", "right"):
         out["frame"] = {"mode": f["mode"]}
@@ -2272,10 +2350,39 @@ _SOUND_ONLY = ("music", "sfx", "voiceover")
 _LAYOUT_KEYS = ("canvas", "split")  # re-layouts change the picture, so a draft must redo it
 
 
+def whole_cuts(
+    segs: list[Any], audio: list[dict[str, Any]] | None = None
+) -> tuple[list[list[float]], list[dict[str, Any]]]:
+    """The cut with splits undone: neighbours that touch in the recording and sound the same
+    are one part. A split changes nothing on screen, so it must not make a preview stale."""
+    au = list(audio or [])
+    out: list[list[float]] = []
+    out_au: list[dict[str, Any]] = []
+    joined = False
+    for i, (a, b) in enumerate(segs):
+        cur = au[i] if i < len(au) else {}
+        if out and abs(out[-1][1] - a) < 0.001 and out_au[-1] == cur:
+            out[-1][1] = b
+            joined = True
+            continue
+        out.append([a, b])
+        out_au.append(cur)
+    if not joined:  # nothing was split: keep the stored form, so existing previews stay fresh
+        return out, au
+    return out, (out_au if any(out_au) else [])
+
+
+def _whole_dict(d: dict[str, Any]) -> None:
+    d["segments"], au = whole_cuts(d["segments"], d.get("segment_audio"))
+    if "segment_audio" in d:
+        d["segment_audio"] = au
+
+
 def draft_video_key(clip: Clip) -> str:
     """The picture part of draft_key: when only sound changed (mix, part volume, music,
     voice, SFX), the last preview's video is reused and only its audio is rendered."""
     d = clip_to_dict(clip)
+    _whole_dict(d)
     keep = ("asset_id", "segments", "crop_path", "layout", "style", "aspect")
     sel: dict[str, Any] = {k: d.get(k) for k in keep}
     sel["effects"] = [e for e in _no_captions(clip.effects) if e["type"] not in _SOUND_ONLY]
@@ -2283,17 +2390,30 @@ def draft_video_key(clip: Clip) -> str:
     sel["pub"].update({k: clip.publish[k] for k in _LAYOUT_KEYS if clip.publish.get(k)})
     if clip.publish.get("color"):  # the grade is in the preview; motion is drawn live
         sel["color"] = clip.publish["color"]
-    tr = [{k: a[k] for k in ("tin", "tout") if k in a} for a in clip.segment_audio]
+    tr = [{k: a[k] for k in ("tin", "tout") if k in a} for a in d.get("segment_audio") or []]
     if any(tr):  # transitions change the picture: only when set, so older drafts stay fresh
         sel["tr"] = tr
     blob = json.dumps(sel, sort_keys=True, default=str)
     return hashlib.sha1(blob.encode()).hexdigest()[:16]
 
 
+def _is_source(path: Path, source_uri: str) -> bool:
+    try:
+        return path.exists() and path.samefile(source_uri)
+    except OSError:
+        return False
+
+
+def _max_s(clip: Clip) -> float:
+    """Longest edit: a Short is 3 minutes; a video you opened can be a whole recording."""
+    return 14400.0 if clip.publish.get("opened") else 180.0
+
+
 def draft_key(clip: Clip) -> str:
     """What a draft preview shows: everything rendered except on-screen text (the editor
     draws that live), so text edits don't make the preview stale."""
     d = clip_to_dict(clip)
+    _whole_dict(d)
     keep = ("segments", "effects", "audio", "crop_path", "layout", "style", "aspect")
     pub = {k: clip.publish.get(k) for k in ("caption_bar", "fx_off", "replan_pending")}
     if clip.publish.get("mix"):
@@ -2472,7 +2592,8 @@ def _canvas(c: dict[str, Any] | None) -> dict[str, Any]:
 def _cover(c: dict[str, Any] | None) -> dict[str, Any]:
     """The banner over a stream's face camera. top: where it starts (share of the height from
     the top; a 9:16 stream keeps its camera below about 66%). mode: live | cinematic |
-    static. blur and dim: 0-100. brand: show the logo, LIVE badge and tagline."""
+    static | media (your image or GIF: media = library id, path = file). blur and dim: 0-100.
+    brand: show the logo, LIVE badge and tagline."""
     c = c or {}
 
     def num(k: str, lo: float, hi: float, d: float) -> float:
@@ -2488,7 +2609,14 @@ def _cover(c: dict[str, Any] | None) -> dict[str, Any]:
 
     return {
         "on": bool(c.get("on")),
-        "mode": c.get("mode") if c.get("mode") in ("live", "cinematic", "static") else "live",
+        "mode": c["mode"] if c.get("mode") in ("live", "cinematic", "static", "media") else "live",
+        "media": re.sub(r"\W", "", str(c.get("media") or ""))[:40],
+        "mname": text("mname"),
+        "zoom": num("zoom", 1.0, 4.0, 1.0),
+        "fit": bool(c.get("fit")),
+        "px": num("px", 0.0, 1.0, 0.5),
+        "py": num("py", 0.0, 1.0, 0.5),
+        "path": str(c.get("path") or "")[:500],
         "top": num("top", 0.4, 0.92, 0.66),
         "blur": int(num("blur", 0, 100, 30)),
         "dim": int(num("dim", 0, 100, 35)),

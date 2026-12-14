@@ -8,6 +8,3 @@ dist/
 *.db
 *.db-wal
 *.db-shm
-.pytest_cache/
-*.old
-*.part.mp4

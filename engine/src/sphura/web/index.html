@@ -421,6 +421,8 @@
   .edhead h1 { font-size: var(--fs-md); font-weight: 600; margin: 0 6px 0 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 34vw; }
   .edhead .edsep { width: 1px; height: 20px; background: var(--line2); margin: 0 4px; }
   #edsave { white-space: nowrap; }
+  .edws.edlocked { cursor: progress; }
+  .edws.edlocked #edundo, .edws.edlocked #edredo, .edws.edlocked #edpubbtn { pointer-events: none; opacity: .4; }
   .edprev { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 46vw; font-size: var(--fs-sm); color: var(--muted); }
   .edprev #edstatus { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .edprev #edstatus:hover { white-space: normal; }
@@ -568,7 +570,7 @@
   .edblk.teaser { background: #3a2a14; color: var(--accent2); border: 1px dashed #7a5528; padding-left: 6px; cursor: default; }
   .edblk.aud { background: var(--c-aud); border: 1px solid var(--c-aud-e); color: var(--c-aud-i); }
   .edblk.aud.tz { border-style: dashed; cursor: default; opacity: .8; }
-  .edblk.aud.muted { opacity: .55; background-image: repeating-linear-gradient(45deg, transparent 0 6px, rgba(255,255,255,.06) 6px 12px); }
+  .edblk.aud.muted { opacity: .5; background: repeating-linear-gradient(45deg, rgba(0,0,0,.45) 0 6px, rgba(0,0,0,.25) 6px 12px); border-style: dashed; }
   .edblk.mus { background: var(--c-mus); border: 1px solid var(--c-mus-e); color: var(--c-mus-i); cursor: pointer; }
   .edblk.aud span, .edblk.mus span { color: var(--text); text-shadow: 0 1px 2px #000; }
   .edblk.txt { height: 24px; background: var(--c-txt); border: 1px solid var(--c-txt-e); }
@@ -653,6 +655,8 @@
   .cvb.in { animation: cvin .5s ease; }
   @keyframes cvin { from { opacity: 0 } to { opacity: 1 } }
   .cvbg, .cvbase, .cvtint, .cvdark, .cvglow { position: absolute; inset: 0; }
+  .edblk.aud .acut { position: absolute; top: 0; bottom: 0; background: repeating-linear-gradient(135deg, rgba(0,0,0,.55) 0 4px, rgba(0,0,0,.3) 4px 8px); pointer-events: none; }
+  .edblk.aud .azn { position: absolute; top: 0; bottom: 0; background: rgba(255, 140, 80, .4); pointer-events: none; }
   .cvbg canvas { width: 100%; height: 100%; display: block; transform: scale(1.12); }
   .cvbase { background: #090b1c; }
   .cvtint { background: linear-gradient(135deg, #1b2a8f, #7a2fb0); }
@@ -747,7 +751,16 @@
   .edstk { position: absolute; pointer-events: auto; cursor: move; touch-action: none; }
   .edstk img { width: 100%; display: block; pointer-events: none; user-select: none; }
   .edstk.on { outline: 2px dashed var(--accent); outline-offset: 3px; }
-  .edstk .edsz { position: absolute; right: -9px; bottom: -9px; width: 14px; height: 14px; border-radius: 50%; background: var(--accent); border: 2px solid #000; cursor: nwse-resize; }
+  .edstk .edsz, .edmedia .edsz { position: absolute; width: 14px; height: 14px; border-radius: 50%; background: var(--accent); border: 2px solid #000; cursor: nwse-resize; }
+  .edstk .edsz { z-index: 3; touch-action: none; width: 16px; height: 16px; }
+  .edsz.br { right: -4px; bottom: -4px; } .edsz.tl { left: -4px; top: -4px; }
+  .edsz.tr { right: -4px; top: -4px; cursor: nesw-resize; } .edsz.bl { left: -4px; bottom: -4px; cursor: nesw-resize; }
+  .edsph { position: absolute; left: 0; right: 0; height: 14px; margin-top: -7px; cursor: ns-resize; pointer-events: auto; touch-action: none; }
+  .edsph::after { content: ""; position: absolute; left: 50%; top: 4px; width: 44px; height: 6px; margin-left: -22px; border-radius: 3px; background: var(--accent); border: 1px solid #000; opacity: .85; }
+  .edmedia { position: absolute; inset: 0; pointer-events: none; }
+  .edmedia .edsz { pointer-events: auto; touch-action: none; z-index: 2; }
+  .edmedia .pan { position: absolute; inset: 0; cursor: grab; pointer-events: auto; touch-action: none; }
+  .edmedia .tb { position: absolute; left: 0; right: 0; height: 12px; margin-top: -6px; cursor: ns-resize; pointer-events: auto; touch-action: none; border-top: 2px dashed var(--accent); }
   .edblk.stk span { display: flex; align-items: center; gap: 4px; } .edblk.stk img { height: 18px; width: auto; border-radius: 3px; }
   .scrgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 6px; margin: 8px 0; }
   .scrcard { position: relative; padding: 0; aspect-ratio: 9 / 16; overflow: hidden; background: var(--sunk); border: 2px solid transparent; border-radius: var(--r-sm); }
@@ -883,6 +896,7 @@
   <aside>
     <div class="logo">SPHU<span>RA</span></div>
     <button class="primary" onclick="showNew()"><svg class="ic"><use href="#i-plus"/></svg> Import VOD</button>
+    <button onclick="openInEditor()" title="Edit any video on this PC; your file is never changed"><svg class="ic"><use href="#i-scissors"/></svg> Open in Editor</button>
     <h3>Clips</h3>
     <div id="projects"><div class="muted small" style="padding:0 8px">Loading…</div></div>
     <h3>Tools</h3>
@@ -929,16 +943,27 @@ let CF_WORKFLOWS = true; // one-action import -> Shorts; the old path stays as a
 
 function ic(n) { return `<svg class="ic"><use href="#i-${n}"/></svg>`; }
 // Marks the sidebar entry for the current screen; the editor gets the full width
+// Each screen switch gets a number. A slow answer that belongs to a screen you already left
+// checks it and is dropped, instead of painting over the screen you are on.
+const NAV = { seq: 0, last: null, fails: 0 };
+function navStale(seq) { return seq !== NAV.seq; }
 function nav(key) {
+  const seq = ++NAV.seq;
   document.querySelectorAll(".nav").forEach(el => el.classList.toggle("on", el.dataset.nav === key));
   if (typeof LS !== "undefined") clearTimeout(LS.timer);
   if (typeof VI !== "undefined") clearTimeout(VI.timer);
   if (typeof RV !== "undefined") clearTimeout(RV.timer);
+  if (typeof RF !== "undefined") clearTimeout(RF.timer);
+  if (typeof SI !== "undefined") clearTimeout(SI.timer);
+  if (typeof SM !== "undefined") clearTimeout(SM.timer);
   if (key !== "review") { const m = $("#main"); if (m) delete m.dataset.rv; }
   if (key !== "project") document.querySelectorAll(".proj.active").forEach(el => el.classList.remove("active"));
   $("#main").classList.toggle("wide", key === "editor");
   document.body.classList.toggle("edmode", key === "editor"); // the editor takes the whole window
   window.scrollTo(0, 0);
+  // Feedback at once: the screen fills in when its data arrives, and a failure replaces this
+  $("#main").innerHTML = `<div class="navload muted"><span class="spin"></span> Loading…</div>`;
+  return seq;
 }
 function esc(s) { const d = document.createElement("div"); d.textContent = s ?? ""; return d.innerHTML; }
 // For values inside a double-quoted HTML attribute (onclick="f(${attr(JSON.stringify(x))})")
@@ -1033,7 +1058,7 @@ function hms(t) { t = Math.max(0, Math.round(t)); const h = Math.floor(t / 3600)
 function size(b) { return b > 1e9 ? (b / 1e9).toFixed(2) + " GB" : (b / 1e6).toFixed(0) + " MB"; }
 function ago(sec) { const d = (Date.now() / 1000 - sec); if (d < 3600) return Math.max(1, Math.round(d / 60)) + " min ago";
   if (d < 86400) return Math.round(d / 3600) + " h ago"; return Math.round(d / 86400) + " days ago"; }
-function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), 2200); }
+function toast(msg, ms = 2200) { const t = $("#toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), ms); }
 
 // Polling that waits while the window is hidden: the timer still fires, but the work is
 // deferred until the tab is visible again (one run per function, whatever was missed)
@@ -1043,12 +1068,37 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden) return;
   const fns = [...HIDDEN_Q]; HIDDEN_Q.clear(); fns.forEach(f => f());
 });
+// Every request ends: reads after 30 s, actions after 5 min (opts.timeout in ms, 0 = none).
+// Native file pickers wait for the person, so they have no limit.
 async function api(path, opts = {}) {
-  const r = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts,
-    body: opts.body ? JSON.stringify(opts.body) : undefined });
-  if (!r.ok) { let m = r.statusText; try { m = (await r.json()).detail || m; } catch {} throw new Error(m); }
-  return r.json();
+  const { timeout, ...o } = opts;
+  const method = (o.method || "GET").toUpperCase();
+  const limit = timeout ?? (/\/choose(-[a-z]+)?(\?|$)/.test(path) ? 0 : method === "GET" ? 30000 : 300000);
+  const ctl = new AbortController(), timer = limit ? setTimeout(() => ctl.abort(), limit) : null;
+  try {
+    const r = await fetch(path, { headers: { "Content-Type": "application/json" }, ...o, signal: o.signal || ctl.signal,
+      body: o.body ? JSON.stringify(o.body) : undefined });
+    if (!r.ok) { let m = r.statusText; try { m = (await r.json()).detail || m; } catch {} throw new Error(m); }
+    return await r.json();
+  } catch (e) {
+    if (e.name === "AbortError") throw new Error(limit ? "SPHURA took too long to answer. It may still be working in the background; try again in a moment." : "Cancelled");
+    if (e instanceof TypeError) throw new Error("Can't reach the SPHURA engine. Is it still running?");
+    throw e;
+  } finally { clearTimeout(timer); }
 }
+// A failure nobody caught: say so, and replace a screen that would stay on "Loading…" forever
+function uiFail(err) {
+  const msg = (err && err.message) || String(err);
+  console.error(err);
+  const m = $("#main");
+  if (m && m.querySelector(".navload")) {
+    m.innerHTML = `<div class="empty"><b>This screen couldn't load</b><span class="err">${esc(msg)}</span>
+      <div class="row"><button class="primary" onclick="navRetry()">Try again</button></div></div>`;
+  } else if (!uiFail.last || Date.now() - uiFail.last > 3000) toast(msg, 4500);
+  uiFail.last = Date.now();
+}
+function navRetry() { if (NAV.last) NAV.last(); else location.reload(); }
+window.addEventListener("unhandledrejection", e => { e.preventDefault(); uiFail(e.reason); });
 
 async function loadStatus() {
   try {
@@ -1091,7 +1141,7 @@ function toggleProjects() {
 // ---------- New stream ----------
 async function showNew() {
   if (!edLeaveOk()) return;
-  nav("new");
+  const seq = nav("new");
   rlStop();
   leaveDownloads();
   stopPolling(); state.project = null; loadProjects();
@@ -1102,7 +1152,8 @@ async function showNew() {
       <h2>Paste a file path</h2>
       <div class="row"><input type="text" id="path" class="grow" placeholder='D:\\stream\\my recording.mp4'>
         <button class="ghost" onclick="browseVideo(this)">Browse…</button>
-        <button class="primary" onclick="processPath($('#path').value.trim().replace(/^\\"|\\"$/g, ''))">${CF_WORKFLOWS ? "Start workflow" : "Process"}</button></div>
+        <button class="primary" onclick="processPath($('#path').value.trim().replace(/^\\"|\\"$/g, ''))">${CF_WORKFLOWS ? "Start workflow" : "Process"}</button>
+        <button onclick="openInEditor($('#path').value.trim().replace(/^\\"|\\"$/g, ''))" title="Skip the analysis and edit this video yourself">${ic("scissors")} Open in Editor</button></div>
     </div>
     ${CF_WORKFLOWS ? `<div class="card">
       <h2>Or import from YouTube</h2>
@@ -1122,13 +1173,14 @@ async function showNew() {
     </div>`;
   try {
     const vids = await api("/v1/library/recent");
+    if (navStale(seq) || !$("#recent")) return;
     $("#recent").innerHTML = vids.length ? vids.map(v => `
       <div class="rec">
         <div class="grow"><div class="name">${esc(v.name)} ${v.from_obs ? '<span class="badge b-obs">OBS</span>' : ""}</div>
           <div class="small muted">${esc(v.folder)} · ${size(v.size_bytes)} · ${ago(v.modified)}</div></div>
         <button class="primary" data-path="${esc(v.path)}" onclick="processPath(this.dataset.path)">${CF_WORKFLOWS ? "Import" : "Process"}</button>
       </div>`).join("") : `<div class="muted">No recordings found. Paste a path or use Browse above.</div>`;
-  } catch (e) { $("#recent").innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+  } catch (e) { if (!navStale(seq) && $("#recent")) $("#recent").innerHTML = `<div class="err">${esc(e.message)}</div>`; }
 }
 
 async function browseVideo(btn) {
@@ -1155,6 +1207,28 @@ async function processPath(path) {
     await loadProjects();
     openProject(r.project.id);
   } catch (e) { toast("Error: " + e.message); }
+}
+
+// Open any video from this PC in the timeline editor. The file is only read, never changed.
+async function openInEditor(path = "") {
+  if (!edLeaveOk()) return;
+  try {
+    if (!path) {
+      const r = await api("/v1/library/choose-file", { method: "POST" });
+      if (!r.path) return;
+      path = r.path;
+    }
+    const name = path.split(/[\\/]/).pop();
+    $("#main").innerHTML = `<div class="card"><span class="spin"></span> Opening ${esc(name)}: reading the video…</div>`;
+    const r = await api("/v1/editor/open", { method: "POST", body: { path } });
+    loadProjects();
+    if (r.duration_s > 1800) toast(`Long video (${Math.round(r.duration_s / 60)} min): previews take longer, press Preview when you want one`);
+    else if (r.existing) toast("Reopened your earlier edit of this video");
+    openEditor(r.clip_id);
+  } catch (e) {
+    toast("Couldn't open the video: " + e.message);
+    showNew();
+  }
 }
 
 // Import VOD from YouTube: one link, then the same analysis -> Shorts -> Review Queue run.
@@ -1219,7 +1293,7 @@ async function showDownloads(tab) {
   history.replaceState(null, "", state.dl.tab === "library" ? "#downloads/library" : "#downloads");
   $("#main").innerHTML = `<div class="row"><h1 class="grow">Downloads</h1><button class="ghost" onclick="showPublished('channel')" title="Your YouTube channel's videos, one click to download">${ic("video")} From your channel</button><button onclick="dlToggleSettings()">${ic("more")} Settings</button></div>
     <div class="sub">Download your YouTube videos and playlists, then turn them into Shorts. Only download videos you own or have permission to use.</div>
-    <div id="dlsetup"></div><div id="dlwhere"></div><div id="dlsettings" hidden></div>
+    <div id="dlsetup"></div><div id="dlwhere"></div><div id="dlwatch"></div><div id="dlsettings" hidden></div>
     <div class="tabs"><div class="tab" id="t-queue" onclick="dlTab('queue')">Download queue</div>
       <div class="tab" id="t-library" onclick="dlTab('library')">Downloaded videos</div></div>
     <div id="dl-queue">
@@ -1241,6 +1315,27 @@ async function showDownloads(tab) {
       <div id="dllibrary"></div></div>`;
   dlTab(state.dl.tab);
   dlPoll();
+  dlWatch();
+}
+
+async function dlWatch(change) {
+  const el = $("#dlwatch"); if (!el) return;
+  const seq = NAV.seq;
+  try {
+    const w = change ? await api("/v1/channel-watch", {method: "POST", body: JSON.stringify(change)}) : await api("/v1/channel-watch");
+    if (navStale(seq) || !$("#dlwatch")) return;
+    const last = w.last_check ? new Date(w.last_check * 1000).toLocaleString() : "not yet";
+    const done = (w.done || []).slice(-3).reverse().map(d => `<a href="#" onclick="openProject('${d.project_id}');return false">${esc(d.title)}</a>`).join(" · ");
+    el.innerHTML = `<div class="card row"><div class="grow"><b>Channel watch</b> <span class="muted small">${esc(w.url || "no channel set")} · checked ${esc(last)}${w.waiting ? " · " + w.waiting + " downloading" : ""}</span>
+      ${w.last_error ? `<div class="small" style="color:var(--bad,#e5484d)">${esc(w.last_error)}</div>` : ""}
+      ${done ? `<div class="small muted">Ready to review: ${done}</div>` : ""}</div>
+      <button class="ghost" onclick="dlWatchUrl()">Channel</button>
+      <button class="ghost" onclick="dlWatch({enabled:${!w.enabled}})">${w.enabled ? "Turn off" : "Turn on"}</button>
+      <button class="ghost" ${w.enabled ? "" : "disabled"} onclick="api('/v1/channel-watch/run',{method:'POST'}).then(()=>setTimeout(dlWatch,1500))">Check now</button></div>`;
+  } catch (e) { console.warn("channel watch", e); }
+}
+function dlWatchUrl() {
+  const url = prompt("YouTube channel link or @handle"); if (url) dlWatch({url, enabled: true});
 }
 
 function dlTab(t) {
@@ -1252,8 +1347,10 @@ function dlTab(t) {
 
 async function dlPoll(force) {
   if (!state.dl || !$("#dlqueue")) return;
+  const seq = NAV.seq;
   try {
     const data = await api("/v1/downloads"), sig = JSON.stringify(data);
+    if (navStale(seq) || !state.dl) return;
     // Nothing changed since the last poll: keep the DOM (and any open menus) as they are
     const same = !force && state.dl.raw === sig && state.dl.data; state.dl.raw = sig; state.dl.data = data;
     const queue = data.items.filter(d => d.status !== "completed"), lib = data.items.filter(d => d.status === "completed");
@@ -1267,7 +1364,10 @@ async function dlPoll(force) {
     const busy = queue.some(d => d.status === "downloading" || d.status === "queued") || data.setup.running
       || lib.some(d => d.editing === "analysing" || d.work || d.workflow);
     state.timer = pollLater(dlPoll, busy ? 1000 : 4000);
-  } catch (e) { $("#dlqueue").innerHTML = `<div class="card err">${esc(e.message)}</div>`; state.timer = pollLater(dlPoll, 4000); }
+  } catch (e) {
+    if (navStale(seq) || !$("#dlqueue")) return;
+    $("#dlqueue").innerHTML = `<div class="card err">${esc(e.message)}</div>`; state.timer = pollLater(dlPoll, 4000);
+  }
 }
 
 function dlRenderWhere(data) {
@@ -1537,11 +1637,12 @@ async function dlSaveSettings() {
 // ---------- Project ----------
 async function openProject(id) {
   if (!edLeaveOk()) return;
-  nav("project");
+  const seq = nav("project");
   rlStop();
   leaveDownloads();
   stopPolling();
   const p = await api(`/v1/projects/${id}`);
+  if (navStale(seq)) return;
   state.project = p; loadProjects();
   const tab = (k, label) => `<div class="tab ${state.tab === k ? "active" : ""}" data-tab="${k}" tabindex="0" onclick="setTab('${k}')">${label}<span class="n" id="tn-${k}"></span></div>`;
   $("#main").innerHTML = `
@@ -1549,13 +1650,29 @@ async function openProject(id) {
     <div id="pipeline"></div>
     <div class="tabs">${tab("make", "Make Shorts")}${tab("shorts", "Shorts")}${tab("moments", "Moments")}${tab("boss", "Boss Highlights")}</div>
     <div id="tabbody"></div>`;
-  const assets = await api(`/v1/projects/${id}/assets`);
-  if (assets[0]) {
+  state._momentsShown = false; refresh();
+  // The file line is a detail: it fills in when it arrives and never holds the screen back
+  api(`/v1/projects/${id}/assets`).then(assets => {
+    if (navStale(seq) || !assets[0] || !$("#psub")) return;
     const a = assets[0], d = a.media_info?.duration_s;
     $("#psub").textContent = `${a.source_uri}${d ? " · " + hms(d) : ""} · ${size(a.size_bytes)}`;
     $("#psub").title = a.source_uri;
-  }
-  state._momentsShown = false; refresh();
+  }).catch(() => {});
+  api(`/v1/projects/${id}/game`).then(g => {
+    if (navStale(seq) || !$("#psub") || !g.name) return;
+    const el = document.createElement("span");
+    el.className = "muted"; el.style.cursor = "pointer";
+    el.textContent = ` · ${g.name}${g.genre ? " · " + g.label : ""}`;
+    el.title = "Click to correct the game";
+    el.onclick = async () => {
+      const name = prompt("Game name", g.name); if (name === null) return;
+      const genre = prompt("Genre (soulslike, action_rpg, action_adventure, fps, battle_royale, fighting, racing, horror, sports, platformer; empty = auto)", g.genre || "");
+      if (genre === null) return;
+      const r = await api(`/v1/projects/${id}/game`, {method: "POST", body: JSON.stringify({name, genre})});
+      el.textContent = ` · ${r.name}${r.genre ? " · " + r.label : ""}`;
+    };
+    $("#psub").appendChild(el);
+  }).catch(() => {});
 }
 function setTab(t) {
   state.tab = t; history.replaceState(null, "", t === "shorts" ? "#shorts" : location.pathname);
@@ -1565,7 +1682,18 @@ function setTab(t) {
 }
 async function refresh() {
   const id = state.project?.id; if (!id) return;
+  try { await refreshOnce(id); NAV.fails = 0; }
+  catch (e) {
+    if (state.project?.id !== id) return;
+    // A failed poll used to end the loop for good: the page then showed old progress forever
+    NAV.fails++; console.warn("refresh", e);
+    if (NAV.fails === 1) toast(e.message + " Retrying…", 4000);
+    schedule(Math.min(15000, 2000 * NAV.fails));
+  }
+}
+async function refreshOnce(id) {
   const jobs = await api(`/v1/projects/${id}/jobs`);
+  if (state.project?.id !== id) return;
   const an = jobs.filter(j => j.type === "analyze").sort((a, b) => a.created_at < b.created_at ? 1 : -1)[0];
   renderPipeline(an);
   const busy = an && !["succeeded", "failed", "cancelled"].includes(an.status);
@@ -1594,7 +1722,7 @@ function renderPipeline(job) {
   }
   if (job.status === "failed" || job.status === "cancelled") {
     el.innerHTML = `<div class="card row"><div class="grow">${job.status === "failed" ? `<b class="err">Analysis failed</b><div class="small err">${esc(job.error)}</div>` : `<b>Analysis stopped</b>`}
-      <div class="small muted">Resuming keeps the finished steps.</div></div><button class="primary" onclick="analyze()">${ic("refresh")} Resume</button></div>`;
+      <div class="small muted">Resume keeps the finished steps. Restart redoes everything.</div></div><button class="ghost" onclick="analyze(true)">${ic("refresh")} Restart</button><button class="primary" onclick="analyze()">${ic("refresh")} Resume</button></div>`;
     return;
   }
   const idx = STAGES.findIndex(([k]) => k === job.stage);
@@ -1608,7 +1736,7 @@ function renderPipeline(job) {
     <button class="ghost small" onclick="cancelJob('${job.id}')">${ic("stop")} Stop</button></div>
     <div class="stages">${stages}</div><div class="overall"><i style="width:${job.progress * 100}%"></i></div></div>`;
 }
-async function analyze() { try { await api(`/v1/projects/${state.project.id}/analyze`, { method: "POST", body: {} }); state._momentsShown = false; refresh(); } catch (e) { toast(e.message); } }
+async function analyze(restart = false) { try { await api(`/v1/projects/${state.project.id}/analyze`, { method: "POST", body: { restart } }); state._momentsShown = false; refresh(); } catch (e) { toast(e.message); } }
 async function cancelJob(id) { await api(`/v1/jobs/${id}/cancel`, { method: "POST" }); refresh(); }
 
 async function renderMoments(job) {
@@ -2139,10 +2267,12 @@ function rlStop() { clearTimeout(RL.timer); RL.timer = null; RL.seq = null; clea
 
 async function showReels() {
   if (!edLeaveOk()) return;
-  nav("reels");
+  const seq = nav("reels");
   stopPolling(); leaveDownloads(); rlStop(); state.project = null; loadProjects();
   history.replaceState(null, "", "#reels");
-  const reels = (await api("/v1/reels").catch(() => [])).filter(r => (r.kind || "reel") !== "boss");
+  const all = await api("/v1/reels");
+  if (navStale(seq)) return;
+  const reels = all.filter(r => (r.kind || "reel") !== "boss");
   const label = { importing: "Adding videos", analysing: "Analysing", picking: "Picking moments", review: "Ready to review", rendering: "Generating", done: "Done" };
   $("#main").innerHTML = `
     <div class="row"><div class="grow"><h1>Highlight reel</h1>
@@ -2164,10 +2294,11 @@ async function rlDelete(id, list) {
 
 async function openReel(id, step) {
   if (!edLeaveOk()) return;
-  nav("reels");
+  const seq = nav("reels");
   stopPolling(); leaveDownloads(); rlStop(); state.project = null; loadProjects();
   history.replaceState(null, "", "#reel/" + id);
-  try { RL.r = await api(`/v1/reels/${id}`); } catch (e) { $("#main").innerHTML = `<div class="card err">${esc(e.message)}</div>`; return; }
+  try { RL.r = await api(`/v1/reels/${id}`); } catch (e) { if (navStale(seq)) return; $("#main").innerHTML = `<div class="empty"><b>This reel couldn't load</b><span class="err">${esc(e.message)}</span><div class="row"><button class="primary" onclick="openReel('${id}')">Try again</button></div></div>`; return; }
+  if (navStale(seq)) return;
   RL.step = step || rlAutoStep(); rlRender(); rlPoll();
 }
 function rlIsBoss() { return RL.r?.kind === "boss"; }
@@ -2194,6 +2325,7 @@ function rlPoll() {
     if (!$("#rlbody") || !RL.r) return;
     const before = RL.r.status;
     try { RL.r = await api(`/v1/reels/${RL.r.id}`); } catch { return rlPoll(); }
+    if (!$("#rlbody") || !RL.r) return;
     if (RL.r.status !== before) { RL.step = rlAutoStep(); rlRender(); } else rlBody();
     rlPoll();
   }, 1500);
@@ -2747,7 +2879,10 @@ async function showIntel(tab) {
   await siLoad();
 }
 async function siLoad() {
-  try { SI.data = await api("/v1/research"); } catch (e) { $("#main").innerHTML = `<div class="card">${esc(e.message)}</div>`; return; }
+  const seq = NAV.seq;
+  try { SI.data = await api("/v1/research"); }
+  catch (e) { if (navStale(seq)) return; $("#main").innerHTML = `<div class="empty"><b>Shorts research couldn't load</b><span class="err">${esc(e.message)}</span><div class="row"><button class="primary" onclick="siLoad()">Try again</button></div></div>`; return; }
+  if (navStale(seq)) return;
   siRender();
   if (SI.data.running) { clearTimeout(SI.timer); SI.timer = pollLater(siPoll, 1500); }
 }
@@ -2796,8 +2931,9 @@ function siOverview() {
       0–100, relative to the other Shorts of the same game: 40% views compared with the channel's subscriber count, 40% views adjusted for how long the Short has been up (views ÷ √days), 20% likes and comments per view. Hidden likes or subscriber counts drop that part. Creative scores (SSPI: hook, story, editing…) are a separate score and arrive in the next phase; the two are never combined.</div>`;
 }
 // Reference Shorts: your own downloaded viral Shorts, analysed by SPHURA's own analysis
-const RF = { data: null, timer: null };
-const RF_STATUS = { queued: "Waiting", analysing: "Analysing…", downloading: "Downloading…", done: "Analysed", failed: "Failed" };
+const RF = { data: null, timer: null, all: false };
+const RF_RECENT = 6;
+const RF_STATUS = { preparing: "Starting download…", queued: "Waiting", analysing: "Analysing…", downloading: "Downloading…", done: "Analysed", failed: "Failed" };
 async function siViral() {
   if (!$("#rflist")) {
     $("#sibody").innerHTML = `<div class="card"><h2 style="margin-top:0">Learn from viral Shorts</h2>
@@ -2811,8 +2947,8 @@ async function siViral() {
   try { RF.data = await api("/v1/viral"); } catch (e) { $("#rflist").innerHTML = `<div class="card">${esc(e.message)}</div>`; return; }
   rfRender();
   clearTimeout(RF.timer);
-  if (RF.data.references.some(r => ["queued", "analysing", "downloading"].includes(r.status)))
-    RF.timer = pollLater(() => { if (SI.tab === "viral" && location.hash.startsWith("#intel")) siViral(); }, 3000);
+  if (RF.data.references.some(r => ["queued", "analysing", "downloading", "preparing"].includes(r.status)))
+    RF.timer = pollLater(() => { if (SI.tab === "viral" && location.hash.startsWith("#intel")) siViral(); }, 1500);
 }
 function rfGame() {
   const g = $("#rfgame").value.trim();
@@ -2858,16 +2994,20 @@ function rfTargets(t, label) {
 function rfRender() {
   const d = RF.data;
   const targets = Object.entries(d.targets).map(([k, t]) => rfTargets(t, d.labels[k] || k)).join("");
-  const rows = d.references.map(r => {
+  const newest = [...d.references].reverse();
+  const shown = RF.all ? newest : newest.slice(0, RF_RECENT);
+  const rows = shown.map(r => {
     const s = r.summary;
     const line = s ? `${Math.round(s.duration_s)} s · ${s.cuts} cuts · shot ${s.shot_s} s · ${s.punch_ins} punch-ins · ends ${esc(s.ending)}` : "";
     return `<div class="row" style="padding:6px 0"><div class="grow"><b>${esc(r.title || r.id)}</b> <span class="small muted">${esc(r.game)}</span>
       <div class="small ${r.status === "failed" ? "" : "muted"}" ${r.status === "failed" ? `style="color:var(--accent2)"` : ""}>${esc(r.error || line)}</div></div>
-      <span class="badge">${esc(RF_STATUS[r.status] || r.status)}</span>
+      <span class="badge">${esc(RF_STATUS[r.status] || r.status)}${r.status === "downloading" && r.download ? ` ${Math.round((r.download.progress || 0) * 100)}%` : ""}</span>
       ${r.status === "failed" ? `<button onclick="rfDo('${r.id}','retry')">Retry</button>` : ""}<button onclick="rfDo('${r.id}','del')">Remove</button></div>`;
   }).join("");
-  $("#rflist").innerHTML = (d.analysed ? "" : `<div class="card">Nothing analysed yet, so nothing is applied: SPHURA picks and cuts exactly as before.</div>`) + targets +
-    (rows ? `<div class="card"><h2 style="margin-top:0">References (${d.references.length})</h2>${rows}</div>` : "");
+  const g = d.given, per = Object.entries(g.by_game).map(([k, n]) => `${esc(k)}: ${n}`).join(" · ");
+  $("#rflist").innerHTML = (g.total ? `<div class="small muted" style="margin-bottom:8px">Given so far: <b style="color:var(--text)">${g.total}</b> reference${g.total === 1 ? "" : "s"} (${d.references.length} kept${g.removed ? `, ${g.removed} removed` : ""})${per ? " · " + per : ""}</div>` : "") + (d.analysed ? "" : `<div class="card">Nothing analysed yet, so nothing is applied: SPHURA picks and cuts exactly as before.</div>`) + targets +
+    (rows ? `<div class="card"><div class="row"><h2 class="grow" style="margin:0 0 6px">${RF.all ? "Research history" : "Latest references"} (${shown.length}${shown.length < d.references.length ? " of " + d.references.length : ""})</h2>
+      ${d.references.length > RF_RECENT ? `<button onclick="RF.all = !RF.all; rfRender()">${RF.all ? "Show latest only" : "See research history (" + d.references.length + ")"}</button>` : ""}</div>${rows}</div>` : "");
 }
 function siBrief(v) {
   return `<div class="row" style="padding:6px 0"><img src="${esc(v.thumbnail || "")}" style="width:72px;height:40px;object-fit:cover;border-radius:4px" loading="lazy">
@@ -2963,12 +3103,15 @@ async function showLore(tab) {
 async function loreLoad() {
   clearTimeout(LS.timer);
   if (!location.hash.startsWith("#lore")) return;
+  const seq = NAV.seq;
   try {
     [LS.ov, LS.lib] = await Promise.all([api("/v1/lore"), api("/v1/lore/library")]);
     if (!LS.ov.games.some(g => g.key === LS.game)) LS.game = LS.ov.games[0]?.key || "";
     LS.ideas = LS.game ? await api(`/v1/lore/${LS.game}/ideas`) : null;
     await lsLoad();
+    if (navStale(seq)) return;
   } catch (e) {
+    if (navStale(seq)) return;
     $("#main").innerHTML = `<div class="empty"><b>Lore Studio couldn't load</b><span class="err">${esc(e.message)}</span><div class="row"><button onclick="loreLoad()">${ic("refresh")} Try again</button></div></div>`;
     return;
   }
@@ -3251,13 +3394,16 @@ async function showVoice(tab) {
 async function viLoad() {
   clearTimeout(VI.timer);
   if (!location.hash.startsWith("#voice")) return;
+  const seq = NAV.seq;
   try {
     VI.data = await api("/v1/voice/intel");
     await voStatus(true).catch(() => null);
     VI.qa = VI.qa || await api("/v1/voice/qa").catch(() => null);
     if (!VI.data.games.some(g => g.game === VI.game)) VI.game = VI.data.games[0]?.game || "";
     VI.game_data = VI.game ? await api(`/v1/voice/intel/${VI.game}`) : null;
+    if (navStale(seq)) return;
   } catch (e) {
+    if (navStale(seq)) return;
     $("#main").innerHTML = `<div class="empty"><b>Voice Intelligence couldn't load</b><span class="err">${esc(e.message)}</span><div class="row"><button onclick="viLoad()">${ic("refresh")} Try again</button></div></div>`;
     return;
   }
@@ -3741,11 +3887,19 @@ async function rvLoad(force) {
   if (RV.playing && !force) return;
   const el = $("#main");
   if (!el) return;
+  const seq = NAV.seq;
   if (!el.dataset.rv) el.innerHTML = `<div class="muted small"><span class="spin"></span> Loading the Review Queue…</div>`;
   const query = RV.status === "all" ? "?limit=200" : `?status=${encodeURIComponent(RV.status)}&limit=200`;
   let d;
   try { d = await api("/v1/review" + query); }
-  catch (e) { el.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
+  catch (e) {
+    if (navStale(seq)) return;
+    if (!el.dataset.rv) el.innerHTML = `<div class="empty"><b>The Review Queue couldn't load</b><span class="err">${esc(e.message)}</span><div class="row"><button class="primary" onclick="rvLoad(true)">Try again</button></div></div>`;
+    else toast(e.message + " Retrying…", 4000);
+    RV.timer = setTimeout(rvLoad, 6000);  // keep trying: a failed poll must not end the queue's updates
+    return;
+  }
+  if (navStale(seq)) return;
   el.dataset.rv = "1";
   RV.data = d;
   const counts = d.counts || {};
@@ -3823,6 +3977,18 @@ async function rvAct(act, id) {
     toast(msg);
     await rvLoad(true);
   } catch (e) { toast(e.message); }
+}
+
+// Screen openers remember how to run again (the Try again button) and report any failure
+// that escapes them, so a screen can't stay on "Loading…" without an answer.
+for (const name of ["showNew", "showDownloads", "openProject", "showMusic", "showReels", "openReel", "showIntel", "showLore", "showVoice", "showReview"]) {
+  const fn = window[name];
+  if (typeof fn !== "function") continue;
+  window[name] = function (...args) {
+    NAV.last = () => window[name](...args);
+    const r = fn.apply(this, args);
+    return r && r.catch ? r.catch(uiFail) : r;
+  };
 }
 
 // ---------- Start ----------

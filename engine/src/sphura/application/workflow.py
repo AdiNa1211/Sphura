@@ -320,6 +320,12 @@ class WorkflowService:
             return
         project = self._queries.project(run.project_id)
         options = run.options
+        if options.get("make") is False:  # import only: you choose the Shorts yourself
+            self._workflows.transition(
+                run.id, WorkflowStatus.PROCESSING, status=WorkflowStatus.REVIEW,
+                stage=WorkflowStage.REVIEW, finished_at=utcnow(),
+            )  # fmt: skip
+            return
         game = str(options.get("game") or detect_game(project.name) or "")
 
         if run.selection == "plans":
@@ -634,6 +640,19 @@ class WorkflowService:
             created += 1 if new else 0
         return created
 
+    def exporting(self, clip: Clip, job: Job) -> None:
+        """You pressed Export in the editor: that is a yes, exported once `job` is done."""
+        item = self._reviews.get_by_clip(clip.id)
+        if item is None:
+            item = ReviewItem(project_id=clip.project_id, clip_id=clip.id, title=clip.title,
+                              candidate_id=clip.candidate_id, style=clip.style)  # fmt: skip
+            self._reviews.add(item)
+        self._transition_item(
+            item, item.status, status=ReviewStatus.APPROVED, stage="rendering",
+            render_job_id=job.id, clip_version=clip.version, approved_version=clip.version,
+            approved_at=utcnow(), exported_at=None, error=None, rejected_at=None,
+        )  # fmt: skip
+
     def _active_render(self, project_id: str, clip_id: str) -> Job | None:
         for job in reversed(self._jobs.list_for_project(project_id)):
             if (
@@ -768,6 +787,9 @@ class WorkflowService:
 
         if item.status is ReviewStatus.APPROVED:
             if fresh:
+                deliver = getattr(self._clips, "deliver", None)
+                if deliver is not None:
+                    deliver(clip.id)
                 return self._transition_item(
                     item,
                     (ReviewStatus.APPROVED,),
@@ -778,6 +800,14 @@ class WorkflowService:
                     exported_at=utcnow(),
                     error=None,
                 )
+            job = self._jobs.get(item.render_job_id) if item.render_job_id else None
+            if job is not None and job.status is JobStatus.CANCELLED:  # you stopped the export
+                return self._transition_item(
+                    item, (ReviewStatus.APPROVED,), status=ReviewStatus.READY, stage="edited",
+                    render_job_id=None, approved_version=None, approved_at=None,
+                )  # fmt: skip
+            if job is not None and job.status is JobStatus.FAILED:
+                return self._fail_item(item, job.error or "the export failed")
             return self._enqueue_item(item, clip, status=ReviewStatus.APPROVED)
 
         if item.status is ReviewStatus.EXPORTED:
@@ -991,6 +1021,9 @@ class WorkflowService:
         output = self._clip_repo.output_of(clip.id) if self._clip_repo else None
         path = item.export_path or output
         if _is_current(clip, path):
+            deliver = getattr(self._clips, "deliver", None)
+            if deliver is not None:  # a Short rendered for review isn't in your folder yet
+                deliver(clip.id)
             if self._reviews.transition(
                 item.id,
                 (ReviewStatus.READY, ReviewStatus.APPROVED),

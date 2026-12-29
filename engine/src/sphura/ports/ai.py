@@ -68,6 +68,7 @@ class LLMRequest:
     images: list[ImageInput] = field(default_factory=list)
     json_schema: dict[str, Any] | None = None  # request structured output when supported
     max_tokens: int = 1024
+    temperature: float = 0.0  # 0: same input, same verdict; writing wants more
 
 
 @dataclass(frozen=True, slots=True)

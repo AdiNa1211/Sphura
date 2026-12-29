@@ -15,7 +15,7 @@ import shutil
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -253,11 +253,14 @@ class DownloadManager:
         quality: str | None,
         playlist_title: str | None,
         workflow: bool = False,
+        make_shorts: bool = True,
     ) -> dict[str, Any]:
+        """workflow: analyse the video when it is here, and make its best Shorts if asked."""
         self._need_tools()
         quality = quality or self.settings().quality
         if quality not in QUALITIES and not quality.isdigit():
             raise SphuraError(f"unknown quality: {quality}")
+        after = (1 if make_shorts else 2) if workflow else 0
         added, skipped = [], []
         with self._lock:
             for it in items:
@@ -276,7 +279,7 @@ class DownloadManager:
                         status="queued",
                         error=None,
                         quality=quality,
-                        workflow=max(stale[0].workflow, 1 if workflow else 0),
+                        workflow=after or stale[0].workflow,
                     )
                     for extra in stale[1:]:
                         self._repo.delete(extra.id)
@@ -287,7 +290,7 @@ class DownloadManager:
                     quality=quality, channel=str(it.get("channel") or ""),
                     duration_s=float(it.get("duration_s") or 0),
                     thumbnail_url=str(it.get("thumbnail") or ""), playlist_title=playlist_title,
-                    workflow=1 if workflow else 0,
+                    workflow=after,
                 )  # fmt: skip
                 self._repo.add(d)
                 added.append(d.id)
@@ -605,9 +608,10 @@ class DownloadManager:
                 return
             # Consume once. If the hand-off itself fails the file is still usable and
             # the library keeps its manual "Make Shorts" button.
+            after = d.workflow
             self._repo.update(d, workflow=0)
         try:
-            starter(d)
+            starter(replace(d, workflow=after))
         except Exception:
             log.exception("could not start the Shorts workflow for %s", d.video_id)
 

@@ -118,7 +118,7 @@ function lsShortBox(s) {
   const make = `<button class="primary" ${vs.length ? "" : "disabled"} onclick="lsMakeShort(this)">${ic("video")} ${sh.clip_id ? "Make it again" : `Make the ${noun}`}</button>`;
   const done = sh.status === "ready" ? `<div class="row" style="gap:8px;margin-top:8px"><span style="color:var(--good)">${ic("check")}</span>
       <span class="grow small">${long ? "Video" : "Short"} made: ${lsDur(sh.seconds || 0)}. ${lsRendering() ? `<b>Rendering ${pctEta("lore:" + LS.job.id, LS.job.progress || 0)}</b>` : LS.job?.status === "failed" ? `<span class="err">The render failed: ${esc(LS.job.error || "")}</span>` : "Rendered."} Fine-tune it in the editor.</span>
-      <button onclick="lsGoShorts('${sh.project_id}')" title="This video's Shorts tab, Lore filter">${ic("video")} See in Shorts</button>
+      <button onclick="lsGoShorts('${sh.project_id}')" title="With this stream's other Shorts">${ic("video")} See in Shorts</button>
       <button onclick="openEditor('${sh.clip_id}')">${ic("edit")} Open in editor</button></div>
       ${(sh.warnings || []).length ? `<div class="small" style="color:var(--accent2);margin-top:6px">${sh.warnings.map(esc).join("<br>")}</div>` : ""}`
     : sh.status === "failed" ? `<div class="small err" style="margin-top:8px">The ${noun} couldn't be made: ${esc(sh.error || "")}</div>` : "";
@@ -209,7 +209,6 @@ async function lsDelete() {
 }
 function lsDur(sec) { sec = Math.round(sec || 0); return sec >= 90 ? `~${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")} min` : `~${sec} s`; }
 function lsGoShorts(pid) {
-  // The Short's own stream, on its Shorts tab, showing Lore Shorts
-  state.tab = "shorts"; state.styleFilter = "lore"; localStorage.setItem("cf_style_filter", "lore");
+  state.tab = "shorts"; SS.state = "ready";
   openProject(pid);
 }

@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 _ARTIFACT_KINDS = ("proxy", "analysis", "renders", "drafts", "tmp", "thumbs", "music", "voice",
-                   "audio")  # fmt: skip
+                   "audio", "superres")  # fmt: skip
 
 
 class LocalSourceReader:

@@ -24,14 +24,16 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from pydantic import BaseModel, Field
 
 from sphura.application import assistant
-from sphura.application.clips import final_fresh, shorts_folder
+from sphura.application.clips import final_fresh
 from sphura.application.library import recent_videos
 from sphura.application.screens import sanitize as sanitize_screens
+from sphura.application.short_formats import Pick
+from sphura.application.shorts_studio import STATES as SHORT_STATES
+from sphura.application.shorts_studio import recipe_of
 from sphura.application.stickers import sanitize as sanitize_stickers
 from sphura.container import LocalEngine
 from sphura.domain.errors import NotFoundError, SphuraError
 from sphura.domain.models import (
-    AspectRatio,
     EditingMode,
     JobType,
     ReviewItem,
@@ -39,9 +41,12 @@ from sphura.domain.models import (
     Workflow,
 )
 from sphura.infrastructure.ai.ollama import OllamaProvider
+from sphura.infrastructure.media.ffmpeg.process import run as run_cmd
 from sphura.infrastructure.media.ffmpeg.strip import strip_frames
 from sphura.pipeline import looks, sfx
-from sphura.pipeline.styles import STYLES
+from sphura.pipeline.film import TONES
+from sphura.pipeline.song_catalog import catalog as song_catalog
+from sphura.pipeline.song_download import download as download_song_file
 
 log = logging.getLogger(__name__)
 
@@ -106,10 +111,27 @@ class ShortsRequest(BaseModel):
     caption_bar: bool | None = None  # True: white caption bar on hype/cinematic too
 
 
+class ShortPick(BaseModel):
+    format: str
+    idea: str
+    title: str = ""
+    format_name: str = ""
+    options: dict[str, Any] = Field(default_factory=dict)
+
+
+class WordsIn(BaseModel):
+    words: str = Field(max_length=1000)
+
+
+class ShortsMake(BaseModel):
+    picks: list[ShortPick] = Field(min_length=1, max_length=40)
+    seed: int = 0
+
+
 class WorkflowRequest(ShortsRequest):
     """Options for an automated run. In `shorts` selection `top` is the maximum number of
-    unique moments the run cuts (plan 5.7), each in one best-fit style; the manual
-    /v1/projects/{id}/shorts endpoint keeps ShortsRequest's per-style `top`."""
+    unique moments the run cuts (plan 5.7), each in one best-fit style. With `make` off it
+    only imports and analyses."""
 
     styles: list[str] = Field(default_factory=lambda: ["hype", "meme", "cinematic"])
     path: str
@@ -118,6 +140,7 @@ class WorkflowRequest(ShortsRequest):
     selection: str = "shorts"
     language: str | None = None
     count: int = Field(default=3, ge=1, le=6)  # plans mode
+    make: bool = True
 
 
 class ReviewNote(BaseModel):
@@ -128,6 +151,12 @@ class StickerImport(BaseModel):
     url: str
     name: str = "Sticker"
     group: str = "emoji"
+
+
+class GameRenameRequest(BaseModel):
+    streams: list[str] = Field(min_length=1, max_length=200)
+    own: list[str] = []  # those put in this game by hand
+    name: str = Field("", max_length=60)  # "" = the automatic name
 
 
 class RateRequest(BaseModel):
@@ -162,7 +191,8 @@ class AddDownloads(BaseModel):
     quality: str | None = None
     playlist_title: str | None = None
     confirm_rights: bool = False
-    workflow: bool = False  # finish by starting the one-action Shorts workflow
+    workflow: bool = False  # analyse the video once it is downloaded
+    make_shorts: bool = True  # and make its best Shorts right away
 
 
 class StorageDelete(BaseModel):
@@ -197,6 +227,7 @@ class EditorSave(BaseModel):
     sounds: list[dict[str, Any]] | None = None  # death / kill sound clips (recording time)
     color: dict[str, Any] | None = None  # colour grade: preset, amount, sliders
     enhance: dict[str, Any] | None = None  # game audio clean-up and loudness target
+    super_res: dict[str, Any] | None = None  # AI upscale: on, target, look, skip
     motion: dict[str, Any] | None = None  # keyframes: {prop: [{t, v, ease}]}
     solo: str | None = None  # preview only: "game", "music" or "voice" alone
 
@@ -280,14 +311,6 @@ def _page(title: str, text: str) -> str:
         + text
         + "</p></div></body>"
     )
-
-
-def _track(engine: LocalEngine, clips: list[Any], jobs: list[Any]) -> None:
-    """Queue tracking must never break the manual Make Shorts path."""
-    try:
-        engine.workflow.track(clips, jobs)
-    except Exception:
-        log.exception("could not add Shorts to the Review Queue")
 
 
 def _iso(value: Any) -> str | None:
@@ -403,6 +426,35 @@ def _review_out(
     }
 
 
+def _youtube_of(record: dict[str, Any] | None) -> dict[str, Any] | None:
+    return {k: record.get(k) for k in ("status", "video_id", "error")} if record else None
+
+
+def _short_card(clip: Any, path: str | None, music_work: Any) -> dict[str, Any]:
+    p, r = clip.publish, recipe_of(clip)
+    exists = bool(path) and Path(str(path)).is_file()
+    made_by = (p.get("made_by") or {}).get("name") or (p.get("studio") or {}).get("name") or ""
+    if "_" in made_by:  # an old trend edit kept only its id
+        made_by = made_by.replace("_", " ").capitalize()
+    return {
+        "id": clip.id, "candidate_id": clip.candidate_id, "rank": clip.rank,
+        "asset_id": clip.asset_id,
+        "at_s": round(clip.segments[0].start_s + 1, 1) if clip.segments else 0,
+        "again": r is not None and r.format.split(":")[0] in ("trend", "studio", "plan",
+                                                                      "film"),
+        "film": p.get("film") if isinstance(p.get("film"), dict) else None,
+        "style": clip.style, "aspect": clip.aspect.value, "title": clip.title, "publish": p,
+        "trend": p.get("trend"), "plan": p.get("plan"), "studio": bool(p.get("studio")),
+        "made_by": made_by, "chosen": bool(p.get("chosen")), "lore": bool(p.get("lore_script")),
+        "voiceover": any(e["type"] == "voiceover" for e in clip.effects),
+        "text": _overlay_text(clip), "music": {**_music_info(clip), "work": music_work},
+        "duration_s": round(clip.output_duration_s, 1),
+        "video_url": f"/v1/clips/{clip.id}/video" if exists else None,
+        "stale": exists and final_fresh(clip, Path(str(path))) is False,
+        "modified": Path(str(path)).stat().st_mtime if exists else 0,
+    }  # fmt: skip
+
+
 def _workflow_out(
     engine: LocalEngine, run: Workflow, publishes: dict[str, dict[str, Any]]
 ) -> dict[str, Any]:
@@ -434,7 +486,6 @@ def _workflow_out(
 
 def build_router(dependencies: list[Any]) -> APIRouter:
     r = APIRouter()
-    batches: dict[str, dict[str, Any]] = {}  # project -> state of the running shorts batch
     # clip -> music change in progress, or its error; AI music can take minutes to make
     music_work: dict[str, dict[str, Any]] = {}
     music_lock = threading.Lock()
@@ -450,6 +501,22 @@ def build_router(dependencies: list[Any]) -> APIRouter:
     @r.get("/storage.js", include_in_schema=False)
     def storage_js(request: Request) -> Response:
         return _web_file("storage.js", "text/javascript", request)
+
+    @r.get("/superres.js", include_in_schema=False)
+    def superres_js(request: Request) -> Response:
+        return _web_file("superres.js", "text/javascript", request)
+
+    @r.get("/phone.js", include_in_schema=False)
+    def phone_js(request: Request) -> Response:
+        return _web_file("phone.js", "text/javascript", request)
+
+    @r.get("/shorts_studio.js", include_in_schema=False)
+    def shorts_studio_js(request: Request) -> Response:
+        return _web_file("shorts_studio.js", "text/javascript", request)
+
+    @r.get("/trends.js", include_in_schema=False)
+    def trends_js(request: Request) -> Response:
+        return _web_file("trends.js", "text/javascript", request)
 
     @r.get("/sounds.js", include_in_schema=False)
     def sounds_js(request: Request) -> Response:
@@ -588,176 +655,23 @@ def build_router(dependencies: list[Any]) -> APIRouter:
 
     @r.get("/v1/projects/{project_id}/game", dependencies=dependencies)
     def game_of(project_id: str, engine: Engine) -> dict[str, Any]:
-        return engine.queries.game_profile(project_id).to_dict()
+        q = engine.queries
+        return {**q.game_profile(project_id).to_dict(), "auto": q.auto_game(project_id)}
+
+    @r.get("/v1/games/names", dependencies=dependencies)
+    def game_names(engine: Engine) -> dict[str, dict[str, Any]]:
+        return engine.queries.game_names()
+
+    @r.post("/v1/games/rename", dependencies=dependencies)
+    def rename_game(body: GameRenameRequest, engine: Engine) -> dict[str, dict[str, Any]]:
+        name = " ".join(body.name.split())
+        engine.queries.rename_game(body.streams, body.own, name)
+        return engine.queries.game_names()
 
     @r.post("/v1/projects/{project_id}/game", dependencies=dependencies)
     def set_game(project_id: str, body: dict[str, Any], engine: Engine) -> dict[str, Any]:
         name, genre = str(body.get("name") or ""), str(body.get("genre") or "")
         return engine.queries.set_game(project_id, name, genre).to_dict()
-
-    @r.post("/v1/projects/{project_id}/shorts", dependencies=dependencies)
-    def make_shorts(project_id: str, body: ShortsRequest, engine: Engine) -> dict[str, Any]:
-        styles = [s for s in body.styles if s in STYLES]
-        if not styles:
-            raise HTTPException(400, f"choose at least one style: {', '.join(STYLES)}")
-        if batches.get(project_id, {}).get("running"):
-            raise HTTPException(409, "already preparing Shorts for this stream")
-        lens = {st: _length(body.lengths.get(st, body.length_s)) for st in styles}
-        project = engine.queries.project(project_id)
-        out = shorts_folder(project.name)
-        state: dict[str, Any] = {"running": True, "step": "starting", "error": None,
-                                 "folder": str(out), "jobs": 0}  # fmt: skip
-        batches[project_id] = state
-
-        def work() -> None:
-            # Copy writing can take a few seconds per clip, so this runs off the request
-            try:
-                for style in styles:
-                    state["step"] = f"writing titles and planning edits ({style})"
-                    clips = engine.clips.generate(
-                        project_id, body.top, None, body.include_maybe, AspectRatio.VERTICAL,
-                        None, not body.plain, style, body.game or None, lens[style],
-                        body.caption_bar,
-                    )  # fmt: skip
-                    jobs = engine.clips.render(clips, out / style)
-                    _track(engine, clips, jobs)
-                    state["jobs"] += len(jobs)
-                state["step"] = "rendering"
-            except SphuraError as e:
-                state["error"] = str(e)
-            except Exception as e:
-                state["error"] = f"{type(e).__name__}: {e}"
-            finally:
-                state["running"] = False
-
-        threading.Thread(target=work, daemon=True, name=f"shorts-{project_id[:8]}").start()
-        return state
-
-    @r.get("/v1/projects/{project_id}/trending", dependencies=dependencies)
-    def trending_plan(project_id: str, engine: Engine, game: str | None = None) -> dict[str, Any]:
-        return engine.trending.plan(project_id, game)
-
-    @r.post("/v1/projects/{project_id}/trending", dependencies=dependencies)
-    def trending_make(project_id: str, body: dict[str, Any], engine: Engine) -> dict[str, Any]:
-        picks = [p for p in body.get("picks", []) if isinstance(p, dict)]
-        game = str(body.get("game") or "")
-        if not picks:
-            raise HTTPException(400, "choose at least one moment")
-        if batches.get(project_id, {}).get("running"):
-            raise HTTPException(409, "already preparing Shorts for this stream")
-        out = shorts_folder(engine.queries.project(project_id).name) / "trending"
-        state: dict[str, Any] = {"running": True, "step": "starting", "error": None,
-                                 "folder": str(out), "jobs": 0}  # fmt: skip
-        batches[project_id] = state
-
-        def work() -> None:
-            try:
-                state["step"] = "writing titles and planning edits (trending style)"
-                voices = {p["candidate_id"]: p.get("voiceover") for p in picks}
-                for fmt, clips in engine.trending.make(project_id, game, picks):
-                    for c in clips:
-                        vo = voices.get(c.candidate_id or "")
-                        if vo and vo.get("lines"):
-                            state["step"] = f"recording the voice-over ({fmt})"
-                            engine.voiceover.apply(c, str(vo.get("voice") or ""), vo["lines"])
-                    made = engine.clips.render(clips, out / fmt)
-                    _track(engine, clips, made)
-                    state["jobs"] += len(made)
-                state["step"] = "rendering"
-            except SphuraError as e:
-                state["error"] = str(e)
-            except Exception as e:
-                state["error"] = f"{type(e).__name__}: {e}"
-            finally:
-                state["running"] = False
-
-        threading.Thread(target=work, daemon=True, name=f"trend-{project_id[:8]}").start()
-        return state
-
-    @r.get("/v1/projects/{project_id}/plans", dependencies=dependencies)
-    def short_plans(project_id: str, engine: Engine) -> dict[str, Any]:
-        from sphura.pipeline.planner import FORMATS, VARIANTS
-        from sphura.pipeline.research import appeal
-        from sphura.pipeline.trending import detect_game
-
-        name = engine.queries.project(project_id).name
-        game = detect_game(name) or ""
-        moments = {r.candidate.id: r.candidate for r in engine.queries.highlights(project_id)}
-        made: dict[str, dict[str, str]] = {}
-        for c, _path in engine.queries.clips(project_id):
-            p = c.publish.get("plan") or {}
-            if p.get("story"):
-                made.setdefault(p["story"], {})[p["variant"]] = c.id
-        out: list[dict[str, Any]] = []
-        vids, hot = _research(engine, game)
-        for p in engine.clips.plans(project_id, game):
-            f = FORMATS[p.format]
-            words = [w.capitalize() for w in re.findall(r"[A-Za-z]{4,}", p.title)]
-            a = appeal(p.names, words, vids)
-            trending = sorted({n for n in p.names if n.split()[0].lower() in hot})
-            out.append({
-                "appeal": a, "trending": trending,
-                "rank": p.score + 2.0 * float(a["lift"]) + (1.0 if trending else 0.0),
-                "key": p.key, "format": p.format, "format_label": f.label,
-                "structure": f.structure, "title": p.title, "reason": p.reason,
-                "score": p.score, "names": p.names,
-                "variants": [{"id": v, "label": VARIANTS[v].label, "about": VARIANTS[v].about}
-                             for v in p.variants],
-                "moments": [{"id": m, "start_s": moments[m].range.start_s,
-                             "title": _title(moments[m])} for m in p.moments if m in moments],
-                "made": made.get(p.key, {}),
-            })  # fmt: skip
-        out.sort(key=lambda x: -x["rank"])
-        status = engine.research.status()
-        return {
-            "game": game,
-            "plans": out,
-            "research_updated": status.get("last_updated"),
-            "research_refreshing": _keep_fresh(engine, status),
-        }
-
-    @r.post("/v1/projects/{project_id}/plans", dependencies=dependencies)
-    def make_plans(project_id: str, body: dict[str, Any], engine: Engine) -> dict[str, Any]:
-        from sphura.pipeline.trending import detect_game
-
-        picks = [p for p in body.get("picks", []) if isinstance(p, dict) and p.get("key")]
-        if not picks:
-            raise HTTPException(400, "choose at least one Short")
-        if batches.get(project_id, {}).get("running"):
-            raise HTTPException(409, "already preparing Shorts for this stream")
-        name = engine.queries.project(project_id).name
-        game = detect_game(name) or ""
-        game_name = str(body.get("game") or "") or None
-        out = shorts_folder(name) / "stories"
-        state: dict[str, Any] = {"running": True, "step": "starting", "error": None,
-                                 "folder": str(out), "jobs": 0}  # fmt: skip
-        batches[project_id] = state
-
-        titles = _top_titles(engine, game)
-
-        def work() -> None:
-            try:
-                plans = {p.key: p for p in engine.clips.plans(project_id, game)}
-                for i, pick in enumerate(picks, 1):
-                    plan = plans.get(str(pick["key"]))
-                    if plan is None:
-                        continue
-                    for v in [x for x in pick.get("variants", []) if x in plan.variants]:
-                        state["step"] = f"cutting Short {i}/{len(picks)}, version {v}"
-                        clip = engine.clips.make_plan(project_id, plan, v, game_name, titles)
-                        made = engine.clips.render([clip], out / plan.format)
-                        _track(engine, [clip], made)
-                        state["jobs"] += len(made)
-                state["step"] = "rendering"
-            except SphuraError as e:
-                state["error"] = str(e)
-            except Exception as e:
-                state["error"] = f"{type(e).__name__}: {e}"
-            finally:
-                state["running"] = False
-
-        threading.Thread(target=work, daemon=True, name=f"plan-{project_id[:8]}").start()
-        return state
 
     @r.post("/v1/clips/{clip_id}/choose", dependencies=dependencies)
     def choose_variant(clip_id: str, engine: Engine) -> dict[str, Any]:
@@ -842,22 +756,6 @@ def build_router(dependencies: list[Any]) -> APIRouter:
     def voice_intel_delete(game: str, term_id: str, engine: Engine) -> dict[str, bool]:
         engine.voice_intel.delete_term(game, term_id)
         return {"ok": True}
-
-    @r.post("/v1/projects/{project_id}/trending/scripts", dependencies=dependencies)
-    def trending_scripts(project_id: str, body: dict[str, Any], engine: Engine) -> dict[str, Any]:
-        from sphura.pipeline.trending import formats_for
-
-        game, voice = str(body.get("game") or ""), str(body.get("voice") or "")
-        fmts = {f.id: f for f in formats_for(game)}
-        out = {}
-        for p in body.get("picks", []):
-            f = fmts.get(p.get("format"))
-            if f is None:
-                continue
-            out[p["candidate_id"]] = engine.voiceover.script_for_moment(
-                project_id, p["candidate_id"], game, voice, f.length_s, f.label
-            )
-        return out
 
     @r.get("/v1/clips/{clip_id}/voiceover", dependencies=dependencies)
     def clip_voiceover(clip_id: str, engine: Engine) -> dict[str, Any]:
@@ -959,45 +857,103 @@ def build_router(dependencies: list[Any]) -> APIRouter:
         job = engine.clips.rerender(clip_id)
         return {"job_id": job.id if job else None}
 
-    @r.get("/v1/projects/{project_id}/shorts", dependencies=dependencies)
-    def shorts(project_id: str, engine: Engine) -> dict[str, Any]:
-        items = []
-        for clip, path in engine.queries.clips(project_id):
-            if not path or not Path(path).is_file():
-                continue
-            items.append(
-                {
-                    "id": clip.id,
-                    "candidate_id": clip.candidate_id,
-                    "rank": clip.rank,
-                    "style": clip.style,
-                    "aspect": clip.aspect.value,
-                    "title": clip.title,
-                    "publish": clip.publish,
-                    "trend": clip.publish.get("trend"),
-                    "plan": clip.publish.get("plan"),
-                    "chosen": bool(clip.publish.get("chosen")),
-                    "lore": bool(clip.publish.get("lore_script")),
-                    "voiceover": bool(
-                        next((e for e in clip.effects if e["type"] == "voiceover"), None)
-                    ),
-                    "text": _overlay_text(clip),
-                    "music": {**_music_info(clip), "work": music_work.get(clip.id)},
-                    "duration_s": round(clip.output_duration_s, 1),
-                    "video_url": f"/v1/clips/{clip.id}/video",
-                    "modified": Path(path).stat().st_mtime,
-                    "created": Path(path).stat().st_ctime,
-                }
-            )
-        items.sort(key=lambda c: (c["rank"] or 99, c["style"]))
-        renders = [j for j in engine.queries.jobs(project_id) if j.type == JobType.RENDER]
-        active = [j for j in renders if not j.status.is_terminal]
+    # ---------- Shorts Studio: every format, one queue, every result ----------
+
+    @r.get("/v1/projects/{project_id}/formats", dependencies=dependencies)
+    def short_formats(project_id: str, engine: Engine, seed: int = 0) -> dict[str, Any]:
+        """What this stream can become: only formats it has the footage for."""
+        _keep_fresh(engine, engine.research.status())
+        return engine.shorts.catalog(project_id, seed)
+
+    @r.post("/v1/projects/{project_id}/formats/scan", dependencies=dependencies)
+    def short_formats_scan(project_id: str, engine: Engine) -> dict[str, bool]:
+        engine.shorts.scan(project_id)
+        return {"ok": True}
+
+    @r.post("/v1/projects/{project_id}/formats/preview", dependencies=dependencies)
+    def short_preview(project_id: str, body: ShortsMake, engine: Engine) -> dict[str, Any]:
+        """Where in the recording the first pick's moments are, to watch them first."""
+        p = body.picks[0]
+        return engine.shorts.preview(Pick(project_id, p.format, p.idea, p.options, body.seed))
+
+    @r.post("/v1/projects/{project_id}/shorts", dependencies=dependencies)
+    def make_shorts(project_id: str, body: ShortsMake, engine: Engine) -> dict[str, Any]:
+        picks = [Pick(project_id, p.format, p.idea, p.options, body.seed) for p in body.picks]
+        names = [(p.title, p.format_name) for p in body.picks]
+        return {"requests": engine.shorts.submit(picks, names)}
+
+    @r.delete("/v1/shorts/requests/{request_id}", dependencies=dependencies)
+    def drop_request(request_id: str, engine: Engine) -> dict[str, bool]:
+        engine.shorts.drop(request_id)
+        return {"ok": True}
+
+    @r.get("/v1/shorts", dependencies=dependencies)
+    def shorts(
+        engine: Engine, project_id: str | None = None, state: str = "", limit: int = 60
+    ) -> dict[str, Any]:
+        """Every Short, of one stream or of all, newest first."""
+        rows = engine.shorts.results(project_id)
+        counts = dict.fromkeys(SHORT_STATES, 0)
+        for r in rows:
+            counts[r[3]] += 1
+        show = [r for r in rows if not state or r[3] == state]
+        publishes = _publish_states(engine)
+        names = {p.id: p.name for p in engine.queries.list_projects(1000)}
+        here = {project_id} if project_id else set()
+        jobs = {str(j.payload.get("clip_id")): j
+                for p in {r[0].project_id for r in rows if r[3] == "working"} | here
+                for j in engine.queries.jobs(p)
+                if j.type == JobType.RENDER and not j.status.is_terminal}  # fmt: skip
+        out = []
+        for clip, path, item, st, made_at in show[: max(1, min(limit, 500))]:
+            job = jobs.get(clip.id)
+            out.append({
+                **_short_card(clip, path, music_work.get(clip.id)), "state": st,
+                "created": made_at, "project_id": clip.project_id,
+                "project": names.get(clip.project_id, ""),
+                "error": item.error if item else None, "note": item.note if item else None,
+                "progress": {"stage": job.stage, "progress": job.progress} if job else None,
+                "youtube": _youtube_of(publishes.get(clip.id)),
+            })  # fmt: skip
         return {
-            "batch": batches.get(project_id),
-            "rendering": len(active),
-            "progress": [{"id": j.id, "stage": j.stage, "progress": j.progress} for j in active],
-            "shorts": items,
-        }
+            "shorts": out, "counts": counts, "total": len(show),
+            "requests": engine.shorts.requests(project_id),
+            "montages": engine.reels.all(kind="boss", project_id=project_id),
+            "auto": len(engine.workflows.list_processing()),
+        }  # fmt: skip
+
+    @r.post("/v1/clips/{clip_id}/approve", dependencies=dependencies)
+    def approve_short(clip_id: str, engine: Engine) -> dict[str, str]:
+        return {"status": engine.shorts.approve(clip_id).status.value}
+
+    @r.post("/v1/clips/{clip_id}/reject", dependencies=dependencies)
+    def reject_short(clip_id: str, engine: Engine) -> dict[str, str]:
+        return {"status": engine.shorts.reject(clip_id).status.value}
+
+    @r.post("/v1/clips/{clip_id}/reopen", dependencies=dependencies)
+    def reopen_short(clip_id: str, engine: Engine) -> dict[str, str]:
+        return {"status": engine.shorts.reopen(clip_id).status.value}
+
+    @r.post("/v1/clips/{clip_id}/again", dependencies=dependencies)
+    def short_again(clip_id: str, engine: Engine) -> dict[str, Any]:
+        """Another version of this Short, beside the first."""
+        return {"requests": engine.shorts.again(clip_id)}
+
+    @r.post("/v1/clips/{clip_id}/change", dependencies=dependencies)
+    def short_change(clip_id: str, body: WordsIn, engine: Engine) -> dict[str, Any]:
+        """A new version of a Short made from a prompt, changed the way the words ask."""
+        return {"requests": engine.shorts.change(clip_id, body.words)}
+
+    @r.post("/v1/clips/{clip_id}/score", dependencies=dependencies)
+    def short_score(clip_id: str, engine: Engine) -> dict[str, Any]:
+        """Writes the score again, to the cut as it is now, and renders the Short."""
+        engine.films.score(engine.queries.clip(clip_id))
+        job = engine.clips.rerender(clip_id)
+        return {"job_id": job.id if job else None}
+
+    @r.get("/v1/films/tones", dependencies=dependencies)
+    def film_tones() -> dict[str, Any]:
+        return {"tones": [{"id": k, "label": t.label} for k, t in TONES.items()]}
 
     @r.post("/v1/workflows", dependencies=dependencies)
     def start_workflow(body: WorkflowRequest, engine: Engine) -> dict[str, Any]:
@@ -1012,6 +968,7 @@ def build_router(dependencies: list[Any]) -> APIRouter:
             "lengths": body.lengths,
             "caption_bar": body.caption_bar,
             "language": body.language,
+            "make": body.make,
         }
         run = engine.workflow.start_run(
             body.path, body.project_name, body.mode, body.selection, options
@@ -1046,71 +1003,6 @@ def build_router(dependencies: list[Any]) -> APIRouter:
         run = engine.workflows.get(workflow_id)
         return _workflow_out(engine, run, _publish_states(engine)) if run else {}
 
-    @r.get("/v1/review/counts", dependencies=dependencies)
-    def review_counts(engine: Engine, project_id: str | None = None) -> dict[str, int]:
-        return {status.value: n for status, n in engine.reviews.counts(project_id).items()}
-
-    @r.get("/v1/review", dependencies=dependencies)
-    def review_queue(
-        engine: Engine,
-        status: str | None = None,
-        project_id: str | None = None,
-        limit: int = 100,
-        offset: int = 0,
-    ) -> dict[str, Any]:
-        statuses: set[ReviewStatus] | None = None
-        if status:
-            try:
-                statuses = {
-                    ReviewStatus(value.strip()) for value in status.split(",") if value.strip()
-                }
-            except ValueError as exc:
-                raise HTTPException(400, f"unknown review status: {exc}") from exc
-        items = engine.reviews.list(
-            project_id=project_id,
-            statuses=statuses,
-            limit=max(1, min(limit, 500)),
-            offset=max(0, offset),
-        )
-        publishes = _publish_states(engine)
-        clips, projects = _review_context(engine, items)
-        return {
-            "items": [_review_out(engine, item, publishes, clips, projects) for item in items],
-            "counts": {s.value: n for s, n in engine.reviews.counts(project_id).items()},
-            "active_workflows": len(engine.workflows.list_processing()),
-            "limit": limit,
-            "offset": offset,
-        }
-
-    @r.get("/v1/review/{item_id}", dependencies=dependencies)
-    def review_detail(item_id: str, engine: Engine) -> dict[str, Any]:
-        item = engine.reviews.get(item_id)
-        if item is None:
-            raise HTTPException(404, "review item not found")
-        return _review_out(engine, item, _publish_states(engine))
-
-    @r.post("/v1/review/{item_id}/approve", dependencies=dependencies)
-    def review_approve(item_id: str, engine: Engine) -> dict[str, Any]:
-        item = engine.workflow.approve(item_id)
-        return _review_out(engine, item, _publish_states(engine))
-
-    @r.post("/v1/review/{item_id}/reject", dependencies=dependencies)
-    def review_reject(
-        item_id: str, engine: Engine, body: ReviewNote | None = None
-    ) -> dict[str, Any]:
-        item = engine.workflow.reject(item_id, body.note if body else None)
-        return _review_out(engine, item, _publish_states(engine))
-
-    @r.post("/v1/review/{item_id}/retry", dependencies=dependencies)
-    def review_retry(item_id: str, engine: Engine) -> dict[str, Any]:
-        item = engine.workflow.retry_item(item_id)
-        return _review_out(engine, item, _publish_states(engine))
-
-    @r.post("/v1/review/{item_id}/reopen", dependencies=dependencies)
-    def review_reopen(item_id: str, engine: Engine) -> dict[str, Any]:
-        item = engine.workflow.reopen(item_id)
-        return _review_out(engine, item, _publish_states(engine))
-
     @r.patch("/v1/clips/{clip_id}/text", dependencies=dependencies)
     def edit_text(clip_id: str, body: TextEdit, engine: Engine) -> dict[str, Any]:
         clip = engine.clips.edit_text(clip_id, body.text, body.title, body.description)
@@ -1125,9 +1017,17 @@ def build_router(dependencies: list[Any]) -> APIRouter:
     def channel_watch_set(body: dict[str, Any], engine: Engine) -> dict[str, Any]:
         url = body.get("url")
         enabled = body.get("enabled")
+        auto = body.get("auto_analyze")
         return engine.channel_watch.configure(
-            None if url is None else str(url), None if enabled is None else bool(enabled)
+            None if url is None else str(url),
+            None if enabled is None else bool(enabled),
+            None if auto is None else bool(auto),
         )
+
+    @r.post("/v1/channel-watch/analyze", dependencies=dependencies)
+    def channel_watch_analyze(body: dict[str, Any], engine: Engine) -> dict[str, Any]:
+        pid = body.get("project_id")
+        return {"project_id": engine.channel_watch.analyze_next(None if pid is None else str(pid))}
 
     @r.post("/v1/channel-watch/run", dependencies=dependencies)
     def channel_watch_run(engine: Engine) -> dict[str, bool]:
@@ -1156,7 +1056,7 @@ def build_router(dependencies: list[Any]) -> APIRouter:
         if not body.confirm_rights:
             raise HTTPException(400, "confirm that these are your videos or you have permission")
         return engine.downloads.add(
-            body.items, body.quality, body.playlist_title, workflow=body.workflow
+            body.items, body.quality, body.playlist_title, body.workflow, body.make_shorts
         )
 
     @r.post("/v1/downloads/settings/choose-folder", dependencies=dependencies)
@@ -1285,6 +1185,13 @@ def build_router(dependencies: list[Any]) -> APIRouter:
             ],
         }
 
+    @r.get("/v1/music/play", dependencies=dependencies)
+    def play_music(path: str, engine: Engine) -> FileResponse:
+        """Streams one song from the music folders so the editor can preview it."""
+        if not any(t.path == path for t in engine.music.tracks()):
+            raise HTTPException(404, "that song isn't in your music folders")
+        return FileResponse(path)
+
     @r.get("/v1/music/ai", dependencies=dependencies)
     def ai_music(engine: Engine) -> dict[str, Any]:
         ai = engine.ai_music
@@ -1355,6 +1262,24 @@ def build_router(dependencies: list[Any]) -> APIRouter:
             return engine.clips.import_audio(clip_id, Path(path).name, path=path)
         except SphuraError as e:
             raise HTTPException(400, str(e)) from e
+
+    @r.post("/v1/songs/{song_id}/download", dependencies=dependencies)
+    def download_song(song_id: str, engine: Engine) -> dict[str, Any]:
+        song = next((s for s in song_catalog() if s.id == song_id), None)
+        if song is None:
+            raise HTTPException(404, "that song isn't in the catalog")
+        try:
+            path = download_song_file(song, engine.music.download_dir())
+        except SphuraError as e:
+            raise HTTPException(502, str(e)) from e
+        track = next((t for t in engine.music.tracks() if t.path == str(path)), None)
+        return {"path": str(path), "analysed": track is not None}
+
+    @r.get("/v1/clips/{clip_id}/songs", dependencies=dependencies)
+    def song_recommendations(
+        clip_id: str, engine: Engine, safe_only: bool = True
+    ) -> dict[str, Any]:
+        return engine.clips.song_recommendations(clip_id, safe_only)
 
     @r.patch("/v1/clips/{clip_id}/music", dependencies=dependencies)
     def set_music(clip_id: str, body: MusicChoice, engine: Engine) -> dict[str, Any]:
@@ -1438,6 +1363,7 @@ def build_router(dependencies: list[Any]) -> APIRouter:
             captions=body.captions, tracks=body.tracks,
             narration=body.narration, caption_style=body.caption_style,
             export_preset=body.export_preset, mix=body.mix, quiet=body.quiet, fx=body.fx,
+            super_res=body.super_res,
             cover=_cover_media(body.cover, engine), canvas=body.canvas, split=body.split,
             stickers=None
             if body.stickers is None
@@ -1451,9 +1377,9 @@ def build_router(dependencies: list[Any]) -> APIRouter:
         if body.render == "none":
             return {"job_id": None, "version": clip.version}
         job = (clips.draft(clip_id, body.full, body.solo) if body.render == "draft"
-               else clips.rerender(clip_id))  # fmt: skip
+               else clips.rerender(clip_id, deliver=True))  # fmt: skip
         if body.render == "final":
-            _track(engine, [clip], [job])
+            engine.workflow.exporting(clip, job)
         return {"job_id": job.id, "duration": round(clip.output_duration_s, 3),
                 "version": clip.version}  # fmt: skip
 
@@ -1480,6 +1406,7 @@ def build_router(dependencies: list[Any]) -> APIRouter:
                 "project_id": j.project_id, "project": names[j.project_id],
                 "clip_id": cid, "title": titles.get(cid) if cid else None,
                 "export_dir": j.payload.get("export_dir"),
+                "deliver": bool(j.payload.get("deliver", True)),
             })  # fmt: skip
         return out
 
@@ -1493,6 +1420,22 @@ def build_router(dependencies: list[Any]) -> APIRouter:
     @r.get("/v1/clips/{clip_id}/assessment", dependencies=dependencies)
     def assessment(clip_id: str, engine: Engine) -> dict[str, Any]:
         return engine.shortcheck.assess(clip_id)
+
+    @r.get("/v1/clips/{clip_id}/direction", dependencies=dependencies)
+    def direction_of(clip_id: str, engine: Engine) -> dict[str, Any]:
+        return engine.director.get(clip_id)
+
+    @r.get("/v1/clips/{clip_id}/direction/review", dependencies=dependencies)
+    def direction_review(clip_id: str, engine: Engine) -> dict[str, Any]:
+        return engine.director.review(clip_id)
+
+    @r.post("/v1/clips/{clip_id}/direction/revise", dependencies=dependencies)
+    def direction_revise(clip_id: str, engine: Engine) -> dict[str, Any]:
+        return engine.director.revise(clip_id)
+
+    @r.get("/v1/clips/{clip_id}/timeline.otio", dependencies=dependencies)
+    def timeline_otio(clip_id: str, engine: Engine) -> dict[str, Any]:
+        return engine.director.otio(clip_id)
 
     @r.get("/v1/clips/{clip_id}/cover.jpg", dependencies=dependencies)
     def cover_frame(clip_id: str, engine: Engine) -> Response:
@@ -1615,6 +1558,33 @@ def build_router(dependencies: list[Any]) -> APIRouter:
             raise HTTPException(404, "the original recording was moved or deleted")
         return FileResponse(path, media_type="video/mp4")
 
+    @r.get("/v1/clips/{clip_id}/live-audio", dependencies=dependencies)
+    def live_audio(clip_id: str, engine: Engine, start: float, end: float) -> FileResponse:
+        """The game sound of a recording window, as the export would use it. The browser
+        plays a recording's first audio track, which isn't always the game mix."""
+        src, stream = engine.clips.source_path(clip_id), engine.clips.game_stream(clip_id)
+        if not src.is_file() or stream is None:
+            raise HTTPException(404, "no game audio for this recording")
+        a = max(0.0, start)
+        b = min(max(end, a + 1.0), a + 900.0)
+        folder = engine.settings.data_dir / "live_audio"
+        folder.mkdir(parents=True, exist_ok=True)
+        key = f"{abs(hash((str(src), src.stat().st_mtime_ns, stream, round(a, 1), round(b, 1))))}"
+        out = folder / f"{key}.wav"
+        if not out.is_file():
+            tmp = out.with_suffix(".part.wav")
+            cmd = [str(engine.toolchain.ffmpeg), "-v", "error", "-y", "-ss", f"{a:.3f}", "-t",
+                   f"{b - a:.3f}", "-i", str(src), "-map", f"0:{stream}", "-vn", "-ac", "2",
+                   "-ar", "44100", "-c:a", "pcm_s16le", str(tmp)]  # fmt: skip
+            try:
+                run_cmd(cmd, 120.0)
+            except SphuraError as e:
+                raise HTTPException(500, str(e)) from e
+            tmp.replace(out)
+            for old in sorted(folder.glob("*.wav"), key=lambda p: p.stat().st_mtime)[:-20]:
+                old.unlink(missing_ok=True)
+        return FileResponse(out, media_type="audio/wav")
+
     @r.get("/v1/clips/{clip_id}/video", dependencies=dependencies)
     def video(clip_id: str, engine: Engine) -> FileResponse:
         path = engine.queries.clip_output(clip_id)
@@ -1711,6 +1681,49 @@ def build_router(dependencies: list[Any]) -> APIRouter:
         engine.screens.remove(screen_id)
         return {"ok": True}
 
+    @r.get("/v1/clips/{clip_id}/super-res", dependencies=dependencies)
+    def super_res_info(clip_id: str, engine: Engine) -> dict[str, Any]:
+        return engine.super_res.info(clip_id)
+
+    @r.post("/v1/super-res/setup", dependencies=dependencies)
+    def super_res_setup(engine: Engine) -> dict[str, Any]:
+        return engine.super_res.engine.install()
+
+    @r.post("/v1/clips/{clip_id}/super-res/preview", dependencies=dependencies)
+    def super_res_preview(clip_id: str, body: dict[str, Any], engine: Engine) -> dict[str, Any]:
+        return engine.super_res.preview(clip_id, float(body.get("at_s") or 0), body)
+
+    @r.get("/v1/clips/{clip_id}/super-res/preview", dependencies=dependencies)
+    def super_res_preview_state(clip_id: str, engine: Engine) -> dict[str, Any]:
+        return engine.super_res.preview_state(clip_id)
+
+    @r.delete("/v1/clips/{clip_id}/super-res/preview", dependencies=dependencies)
+    def super_res_preview_cancel(clip_id: str, engine: Engine) -> dict[str, bool]:
+        engine.super_res.preview_cancel(clip_id)
+        return {"ok": True}
+
+    @r.get("/v1/clips/{clip_id}/super-res/{which}.mp4", dependencies=dependencies)
+    def super_res_video(clip_id: str, which: str, engine: Engine) -> FileResponse:
+        return FileResponse(engine.super_res.preview_path(clip_id, which), media_type="video/mp4")
+
+    @r.get("/v1/brand", dependencies=dependencies)
+    def brand(engine: Engine) -> dict[str, int]:
+        """logo: 0, or a number that changes with the picture (for the browser's cache)."""
+        f = engine.stickers.logo()
+        return {"logo": f.stat().st_mtime_ns // 1_000_000 if f else 0}
+
+    @r.get("/v1/brand/logo", dependencies=dependencies)
+    def brand_logo(engine: Engine) -> FileResponse:
+        f = engine.stickers.logo()
+        if f is None:
+            raise NotFoundError("no channel logo is set")
+        return FileResponse(f)
+
+    @r.post("/v1/brand/logo", dependencies=dependencies)
+    async def set_brand_logo(request: Request, engine: Engine) -> dict[str, int]:
+        engine.stickers.set_logo(await request.body())
+        return brand(engine)
+
     @r.get("/v1/stickers/library", dependencies=dependencies)
     def sticker_library(engine: Engine) -> dict[str, Any]:
         return {"items": engine.stickers.library()}
@@ -1772,6 +1785,14 @@ def build_router(dependencies: list[Any]) -> APIRouter:
     @r.post("/v1/projects/{project_id}/boss-reels", dependencies=dependencies)
     def new_boss_reel(project_id: str, engine: Engine) -> dict[str, Any]:
         return engine.reels.create_boss(project_id)
+
+    @r.get("/v1/trends", dependencies=dependencies)
+    def trends_overview(engine: Engine) -> dict[str, Any]:
+        return engine.radar.overview()
+
+    @r.post("/v1/trends/refresh", dependencies=dependencies)
+    def trends_refresh(engine: Engine) -> dict[str, Any]:
+        return engine.radar.refresh()
 
     @r.get("/v1/reels", dependencies=dependencies)
     def reels(engine: Engine) -> list[dict[str, Any]]:
@@ -2082,6 +2103,19 @@ def build_router(dependencies: list[Any]) -> APIRouter:
     def automake_put(body: dict[str, Any], engine: Engine) -> dict[str, Any]:
         return engine.automake.save(bool(body.get("enabled")), int(body.get("count") or 3))
 
+    @r.get("/v1/phone", dependencies=dependencies)
+    def phone_get(engine: Engine) -> dict[str, Any]:
+        return engine.phone.settings()
+
+    @r.put("/v1/phone", dependencies=dependencies)
+    def phone_put(body: dict[str, Any], engine: Engine) -> dict[str, Any]:
+        return engine.phone.save(bool(body.get("enabled")), bool(body.get("renew")))
+
+    @r.post("/v1/phone/test", dependencies=dependencies)
+    def phone_test(engine: Engine) -> dict[str, Any]:
+        engine.phone.test()
+        return {"sent": True}
+
     @r.get("/v1/youtube/status", dependencies=dependencies)
     def youtube_status(engine: Engine) -> dict[str, Any]:
         return engine.publish.status()
@@ -2198,14 +2232,6 @@ def build_router(dependencies: list[Any]) -> APIRouter:
     return r
 
 
-def _length(v: float | None) -> float | None:
-    if v is None:
-        return None
-    if not 5 <= v <= 180:
-        raise HTTPException(400, "Short length must be between 5 and 180 seconds")
-    return float(v)
-
-
 def _report_later(engine: Any, clip_id: str) -> None:
     """The quality report needs the new audio and speech recognition: build it off-request."""
 
@@ -2296,9 +2322,9 @@ def _cover_media(cover: dict[str, Any] | None, engine: Engine) -> dict[str, Any]
 def _pick(dialog: str, start: str) -> str | None:
     """Native file/folder picker in a child process (Tk must own its own main thread)."""
     code = (
-        "import sys, tkinter as tk; from tkinter import filedialog\n"
+        "import sys, json, tkinter as tk; from tkinter import filedialog\n"
         "r = tk.Tk(); r.withdraw(); r.attributes('-topmost', True)\n"
-        f"print(filedialog.{dialog})"
+        f"print(json.dumps(filedialog.{dialog} or ''))"  # plain ASCII: names can hold emoji
     )
     try:
         out = subprocess.run([sys.executable, "-c", code, start], capture_output=True,
@@ -2307,7 +2333,11 @@ def _pick(dialog: str, start: str) -> str | None:
         raise HTTPException(500, "couldn't open the picker; type the path instead") from e
     if out.returncode != 0:
         raise HTTPException(500, "couldn't open the picker; type the path instead")
-    return str(Path(out.stdout.strip())) if out.stdout.strip() else None
+    try:
+        path = json.loads(out.stdout.strip() or '""')
+    except ValueError as e:
+        raise HTTPException(500, "couldn't open the picker; type the path instead") from e
+    return str(Path(path)) if path else None
 
 
 def _pick_many(start: str) -> list[str]:
@@ -2384,35 +2414,6 @@ def _raise_explorer(folder: Path, wait_s: float = 4.0) -> None:
                 log.debug("couldn't bring Explorer to the front", exc_info=True)
             return
         time.sleep(0.15)
-
-
-def _title(c: Any) -> str:
-    return str(c.judgement.title) if c.judgement else ""
-
-
-def _top_titles(engine: Any, game: str, n: int = 15) -> str:
-    """Titles of the most-viewed researched Shorts of this game, as examples for ours."""
-    try:
-        vids = engine.research.videos(game) if game else []
-    except Exception:
-        return ""
-    top = sorted(vids, key=lambda v: -(v.get("metrics") or {}).get("views", 0))[:n]
-    if not top:
-        return ""
-    return "Titles of the most-viewed Shorts of this game (match their voice, not words):\n" + (
-        "\n".join(f"- {v['title']}" for v in top)
-    )
-
-
-def _research(engine: Any, game: str) -> tuple[list[dict[str, Any]], set[str]]:
-    """Researched Shorts of the game, and the words in titles trending right now."""
-    try:
-        vids = engine.research.videos(game) if game else []
-    except Exception:
-        return [], set()
-    hot = {w.lower() for v in vids if "trending" in (v.get("categories") or [])
-           for w in re.findall(r"[A-Za-z]{4,}", v.get("title", ""))}  # fmt: skip
-    return vids, hot
 
 
 RESEARCH_MAX_AGE_DAYS = 3  # what's trending moves fast; a refresh costs ~2K of 10K daily units

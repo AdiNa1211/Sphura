@@ -121,7 +121,8 @@ class OllamaProvider:
             # return an empty answer; some only drop to a minimal level, so leave headroom
             "think": False,
             "options": {
-                "temperature": 0.0,  # same input -> same verdict on re-runs
+                "temperature": request.temperature,  # 0: same input, same verdict
+                **({"top_p": 0.95} if request.temperature else {}),
                 "num_predict": request.max_tokens + 1024,
                 # Fixed size as before: a smaller window cut judge answers short on the
                 # real model (images cost more tokens than estimated). Defaults to 4k.

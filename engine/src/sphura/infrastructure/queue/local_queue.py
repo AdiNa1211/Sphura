@@ -20,6 +20,7 @@ _CANCEL_POLL_INTERVAL_S = 1.0
 # Jobs of these types run one at a time, so two Lore indexes never hold both workers
 # (and the local model) while a highlight analysis waits in the queue
 LANE_LIMITS: dict[JobType, int] = {JobType.LORE_INDEX: 1}
+NOT_RESUMED = (JobType.ANALYZE, JobType.LORE_INDEX)  # exports and checks do carry on
 ANALYZE_LANE, LORE_LANE = 0, 9  # LLM lane priorities: lower goes first
 
 
@@ -97,6 +98,10 @@ class _Context:
             raise JobCancelledError(self._job.id)
 
 
+def _is_export(job: Job) -> bool:
+    return job.type == JobType.RENDER and not job.payload.get("draft")
+
+
 class LocalJobQueue:
     """SQLite-backed queue with in-process worker threads. Survives restarts."""
 
@@ -110,6 +115,7 @@ class LocalJobQueue:
         self._threads: list[threading.Thread] = []
         self._running: dict[JobType, int] = {}
         self._lane_lock = threading.Lock()
+        self._exporting = 0
 
     def register(self, job_type: JobType, handler: JobHandler) -> None:
         self._handlers[job_type] = handler
@@ -129,6 +135,10 @@ class LocalJobQueue:
         return ok
 
     def start(self) -> None:
+        # Opening SPHURA never starts an analysis: one cut short waits for Resume
+        stopped = self._repo.stop_interrupted(NOT_RESUMED)
+        if stopped:
+            log.info("left %d interrupted analysis job(s) stopped", stopped)
         # The local engine is the DB's only owner, so any RUNNING job is from a dead process
         requeued = self._repo.requeue_stale(0)
         if requeued:
@@ -144,6 +154,12 @@ class LocalJobQueue:
         )
         t.start()
         self._threads.append(t)
+        # And one for exports, so a long analysis (or two) never holds up a finished Short
+        t = threading.Thread(
+            target=self._run, args=(False, True), name="sphura-export-worker", daemon=True
+        )
+        t.start()
+        self._threads.append(t)
         self._wake.set()
 
     def stop(self, timeout_s: float = 10.0) -> None:
@@ -153,11 +169,16 @@ class LocalJobQueue:
             t.join(timeout_s)
         self._threads.clear()
 
-    def _run(self, previews_only: bool = False) -> None:
+    def _run(self, previews_only: bool = False, exports_only: bool = False) -> None:
         while not self._stop.is_set():
             with self._lane_lock:
                 full = [t for t, n in LANE_LIMITS.items() if self._running.get(t, 0) >= n]
-                job = self._claim(previews_only, full)
+                if exports_only:  # only when no other worker is exporting already
+                    job = None if self._exporting else self._repo.claim_next(exports_only=True)
+                else:
+                    job = self._claim(previews_only, full)
+                export = job is not None and _is_export(job)
+                self._exporting += export
                 if job is not None:
                     self._running[job.type] = self._running.get(job.type, 0) + 1
             if job is None:
@@ -169,6 +190,7 @@ class LocalJobQueue:
             finally:
                 with self._lane_lock:
                     self._running[job.type] -= 1
+                    self._exporting -= export
                 self._wake.set()  # a lane may have opened for a waiting job
 
     def _claim(self, previews_only: bool, skip: list[JobType]) -> Job | None:
@@ -184,7 +206,9 @@ class LocalJobQueue:
                 f"""UPDATE jobs SET status = 'running', started_at = ?, heartbeat_at = ?,
                      attempts = attempts + 1
                    WHERE id = (SELECT id FROM jobs WHERE status = 'queued'
-                               AND type NOT IN ({marks}) ORDER BY created_at LIMIT 1)
+                               AND type NOT IN ({marks})
+                               ORDER BY coalesce(json_extract(payload, '$.deliver'), 0) DESC,
+                                        created_at LIMIT 1)
                    RETURNING *""",
                 (now, now, *[str(t) for t in skip]),
             ).fetchone()

@@ -1,0 +1,223 @@
+{
+ "version": 1,
+ "researched": "2026-12-25",
+ "trends": [
+  {
+   "id": "in-this-town",
+   "name": "In this town, everybody… except me",
+   "phrase": "in this town",
+   "queries": [
+    "in this town everybody except me",
+    "in this town roblox story"
+   ],
+   "platforms": [
+    "YouTube Shorts",
+    "TikTok"
+   ],
+   "first_seen": "2026-09-30",
+   "checked": "2026-12-24",
+   "stage": "peaking",
+   "mechanic": "A narrator states one strange rule in the first second (\"In this town, everybody…, except me\"), talks without stopping over constant movement, and halfway through the rule turns on them. Often ends on a hook for part 2.",
+   "why": "One rule is instantly clear, and every scene after it is a test of that rule, so viewers stay to see it break.",
+   "gaming": "The boss arena is the town and \"you get one life\" is the rule. Your real deaths are what happens when somebody keeps ignoring it.",
+   "form": "in_this_town",
+   "evidence": "Began on YouTube Shorts in late September; the 13 November \"huss\" video passed 100M views. New spin-offs were still appearing this week.",
+   "examples": [
+    {
+     "platform": "YouTube",
+     "video_id": "gHBRuoHok6s",
+     "title": "You get 1,000,000 steps (Gneef)",
+     "url": "https://www.youtube.com/shorts/gHBRuoHok6s",
+     "channel": "Gneef",
+     "views": 36900000
+    },
+    {
+     "platform": "TikTok",
+     "title": "The \"huss\" line, dog version",
+     "url": "https://www.tiktok.com/@lucyloutheawsomedoodle/video/7711188638578642190",
+     "channel": "@lucyloutheawsomedoodle",
+     "views": 9100000
+    },
+    {
+     "platform": "TikTok",
+     "title": "In this town, except me",
+     "url": "https://www.tiktok.com/@balleronibolonga/video/7710122362405932301",
+     "channel": "@balleronibolonga",
+     "views": 5900000
+    }
+   ],
+   "sources": [
+    {
+     "name": "Atlas Cloud breakdown",
+     "url": "https://www.atlascloud.ai/blog/tips/huss-huss-huss"
+    },
+    {
+     "name": "Virlo tracker",
+     "url": "https://virlo.ai/trends/in-this-town-everybody-goes-out-partying-except"
+    }
+   ]
+  },
+  {
+   "id": "havent-done-much",
+   "name": "I haven't done much this year",
+   "phrase": "haven't done much this year",
+   "queries": [
+    "i feel like i haven't done much this year"
+   ],
+   "platforms": [
+    "TikTok"
+   ],
+   "checked": "2026-12-24",
+   "ends": "2026-12-31",
+   "stage": "peaking",
+   "mechanic": "A modest line on screen (\"I haven't done much this year\"), then one labelled clip after another that proves the opposite.",
+   "why": "The gap between the calm claim and the pile of proof is the joke, and the labels make people watch to the end.",
+   "gaming": "Say it about one stream, then show every death and win with its real timestamp.",
+   "form": "not_much",
+   "evidence": "Top of the 22 December list, and only useful until New Year.",
+   "examples": [
+    {
+     "platform": "TikTok",
+     "title": "The hashtag with every version",
+     "url": "https://www.tiktok.com/tag/ifeellikeihaventdonemuchthisyear",
+     "channel": "",
+     "views": null
+    }
+   ],
+   "sources": [
+    {
+     "name": "The Influencer Program, 22 Dec",
+     "url": "https://theinfluencerprogram.com/news/tiktok-trends/"
+    }
+   ]
+  },
+  {
+   "id": "hold-on",
+   "name": "Hey brodie, hold on… (gaming fail)",
+   "phrase": "hold on hold on",
+   "queries": [
+    "hey brodie hold on hold on gaming",
+    "brody hold on meme"
+   ],
+   "platforms": [
+    "TikTok"
+   ],
+   "checked": "2026-12-16",
+   "stage": "steady",
+   "mechanic": "\"Hold on, hold on, hold on…\" gets more urgent while a game character is about to be wrecked, then the hit lands and it cuts.",
+   "why": "You know exactly what is coming and the words make you wait for it. Very short, so it loops.",
+   "gaming": "Three of your own near-wins in a row, each one falling apart on the last \"hold on\".",
+   "form": "hold_on",
+   "evidence": "A gaming format from the start; still on the list of December trends worth filming.",
+   "examples": [
+    {
+     "platform": "TikTok",
+     "title": "Every version of the sound",
+     "url": "https://www.tiktok.com/discover/ay-brodie-hold-on-original",
+     "channel": "",
+     "views": null
+    }
+   ],
+   "sources": [
+    {
+     "name": "Virlo, December 2026",
+     "url": "https://virlo.ai/trends/2026-12"
+    }
+   ]
+  },
+  {
+   "id": "villain-but",
+   "name": "POV: you're the villain, but…",
+   "phrase": "you're the villain but",
+   "queries": [
+    "pov you're the villain but"
+   ],
+   "platforms": [
+    "TikTok"
+   ],
+   "first_seen": "2026-11-08",
+   "checked": "2026-12-12",
+   "stage": "fading",
+   "mechanic": "A dramatic villain scene, played straight, that something ordinary ruins.",
+   "why": "Everyone knows the movie version, so the small human problem lands without any setup.",
+   "gaming": "The boss is the narrator. The ordinary problem is you, walking back in for the thirtieth time.",
+   "form": "boss_pov",
+   "evidence": "Took off on 9 November and was cooling by 12 December. The point of view still works; the chair joke is used up.",
+   "examples": [
+    {
+     "platform": "TikTok",
+     "title": "Versions of the format",
+     "url": "https://www.tiktok.com/discover/pov-you-are-the-villain",
+     "channel": "",
+     "views": null
+    }
+   ],
+   "sources": [
+    {
+     "name": "Social Growth Engineers",
+     "url": "https://www.socialgrowthengineers.com/im-the-villain-but-trend-43-9m-views"
+    },
+    {
+     "name": "Virlo tracker",
+     "url": "https://virlo.ai/trends/pov-youre-the-villain-but"
+    }
+   ]
+  },
+  {
+   "id": "hollow-purple",
+   "name": "Gojo's Hollow Purple",
+   "phrase": "hollow purple",
+   "queries": [
+    "hollow purple imaginary mass"
+   ],
+   "platforms": [
+    "TikTok"
+   ],
+   "checked": "2026-12-24",
+   "stage": "rising",
+   "mechanic": "Lip-sync the anime's charge-up speech while a filter grows an energy ball, then release.",
+   "why": "A long, over-serious charge-up with one huge payoff.",
+   "gaming": "",
+   "form": "",
+   "blocked": "It only works with the anime's own voice clip, which would get a copyright claim.",
+   "evidence": "204 creators in a week, almost all of them new.",
+   "examples": [],
+   "sources": [
+    {
+     "name": "Virlo, this week",
+     "url": "https://virlo.ai/trends"
+    }
+   ]
+  },
+  {
+   "id": "doomsday-interview",
+   "name": "Doomsday, not really",
+   "phrase": "doomsday interview",
+   "queries": [
+    "doomsday interview meme"
+   ],
+   "platforms": [
+    "TikTok"
+   ],
+   "checked": "2026-12-25",
+   "stage": "peaking",
+   "mechanic": "Lip-sync a film interview: one person is thrilled, the other shrugs. On-screen text says what it is really about.",
+   "why": "Big excitement meeting total indifference is instantly relatable.",
+   "gaming": "",
+   "form": "",
+   "blocked": "It is built on a film interview's audio, so it would get a copyright claim.",
+   "evidence": "The most used format this week, still growing.",
+   "examples": [],
+   "sources": [
+    {
+     "name": "Later, 25 Dec",
+     "url": "https://later.com/blog/tiktok-trends/"
+    },
+    {
+     "name": "Virlo, this week",
+     "url": "https://virlo.ai/trends"
+    }
+   ]
+  }
+ ]
+}

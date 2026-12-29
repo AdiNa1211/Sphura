@@ -16,6 +16,7 @@ from sphura.pipeline.trending import detect_game
 log = logging.getLogger(__name__)
 
 DEFAULT = {"enabled": False, "count": 3}
+VERSION = 2  # settings saved before story ideas replaced raw clips are switched off once
 
 
 class AutoMakeService:
@@ -29,10 +30,12 @@ class AutoMakeService:
             s = json.loads(self._file.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             s = {}
+        if s.get("v") != VERSION:
+            s.pop("enabled", None)
         return {**DEFAULT, **{k: s[k] for k in DEFAULT if k in s}}
 
     def save(self, enabled: bool, count: int) -> dict[str, Any]:
-        s = {"enabled": bool(enabled), "count": max(1, min(int(count), 6))}
+        s = {"enabled": bool(enabled), "count": max(1, min(int(count), 6)), "v": VERSION}
         self._file.parent.mkdir(parents=True, exist_ok=True)
         self._file.write_text(json.dumps(s), encoding="utf-8")
         return s

@@ -16,7 +16,7 @@ from sphura.domain.errors import NotFoundError
 from sphura.domain.models import Clip
 from sphura.infrastructure.media.ffmpeg.gray import GrayFrameSampler
 from sphura.infrastructure.media.ffmpeg.measure import AUDIO_SR, FRAME_FPS, VideoMeter
-from sphura.pipeline import assess, cover
+from sphura.pipeline import assess, cover, footage
 from sphura.pipeline.effects import _to_clip
 
 log = logging.getLogger(__name__)
@@ -68,6 +68,10 @@ class ShortCheckService:
         except Exception:
             log.exception("could not measure loudness for %s", clip.id)
             lufs = peak = None
+        canvas = clip.publish.get("canvas") or {}
+        layers = canvas.get("layers") or []
+        top = layers[0]["dst"] if canvas.get("on") and layers else None
+        dead = footage.analyse(frames, FRAME_FPS, top[1] + top[3] if top else 1.0)
         sharp = sorted(cover.sharpness(fr) for fr in frames[:: max(1, len(frames) // 8)])
         return {
             "duration_s": round(duration, 1),
@@ -78,6 +82,7 @@ class ShortCheckService:
             "peak_db": peak,
             "sharpness": round(sharp[len(sharp) // 2], 1) if sharp else None,
             "text_share": round(assess.text_share(self._text_spans(clip), duration), 3),
+            **dead,
         }
 
     @staticmethod

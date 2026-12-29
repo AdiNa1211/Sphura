@@ -8,6 +8,7 @@ from sphura.domain.models import (
     HighlightCandidate,
     Job,
     JobStatus,
+    JobType,
     MediaAsset,
     Project,
     ReviewItem,
@@ -40,9 +41,14 @@ class JobRepository(Protocol):
     def recent(self, since: datetime) -> list[Job]: ...
     def update(self, job: Job) -> None: ...
 
-    def claim_next(self, previews_only: bool = False) -> Job | None:
+    def claim_next(self, previews_only: bool = False, exports_only: bool = False) -> Job | None:
         """Atomically move the oldest queued job to RUNNING and return it.
-        previews_only: only editor preview renders (the reserved preview worker)."""
+        previews_only: only editor preview renders (the reserved preview worker).
+        exports_only: only finished-video renders (the reserved export worker)."""
+        ...
+
+    def stop_interrupted(self, types: tuple[JobType, ...]) -> int:
+        """Mark unfinished jobs of these types CANCELLED; finished steps stay for a resume."""
         ...
 
     def requeue_stale(self, older_than_s: float) -> int:
@@ -88,6 +94,10 @@ class ClipRepository(Protocol):
         plan: str | None = None,
     ) -> Clip | None:
         """Most recent clip for that moment (in that style, when given)."""
+        ...
+
+    def shelf(self, project_id: str | None = None) -> list[tuple[Clip, str | None, str]]:
+        """Every clip, newest first: (clip, rendered file, created at)."""
         ...
 
     def with_text(self, text: str) -> list[Clip]:

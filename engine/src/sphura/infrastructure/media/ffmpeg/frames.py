@@ -74,6 +74,28 @@ class FFmpegFrameDecoder:
         ]  # fmt: skip
         yield from self._run(cmd, start_s, fps, width, height, batch)
 
+    def iter_key_frames(
+        self,
+        uri: str,
+        duration_s: float,
+        fps: float,
+        crop: tuple[float, float, float, float],
+        width: int,
+        height: int,
+        batch: int,
+    ) -> Iterator[FrameBatch]:
+        """The whole recording from its keyframes only, on an even grid: exact to a few seconds,
+        and as fast as the file can be read."""
+        cw, ch, cx, cy = crop
+        vf = (f"fps={fps}:round=down,crop=iw*{cw}:ih*{ch}:iw*{cx}:ih*{cy},"
+              f"scale={width}:{height}:flags=area,format=rgb24")  # fmt: skip
+        cmd = [
+            self._tc.ffmpeg, "-hide_banner", "-v", "error", "-nostdin", "-skip_frame", "nokey",
+            "-t", f"{duration_s:.3f}", "-i", uri, "-map", "0:v:0", "-an", "-sn", "-vf", vf,
+            "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1",
+        ]  # fmt: skip
+        yield from self._run(cmd, 0.0, fps, width, height, batch)
+
     def _cmd(self, uri: str, start_s: float, duration_s: float, fps: float, width: int,
              height: int) -> list[str]:  # fmt: skip
         hw = ["-hwaccel", "auto"] if self._tc.profile().hwaccels else []

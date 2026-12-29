@@ -37,7 +37,7 @@ TOGGLES = {
     "cold_open": ("cold_open",),
     "zoom": ("punch", "push"),
     "shake": (),  # handled below: keeps the zoom, drops the shake
-    "slowmo": ("speed",),
+    "slowmo": (),  # handled below: slows go, fast-forwards stay
     "flash": ("flash", "glitch", "pixel"),
     "rgb": ("rgb",),
     "trail": ("ghost",),
@@ -135,12 +135,24 @@ def freeze(t: float, hold_s: float = 0.6) -> FX:
             {"type": "sfx", "kind": "hit", "t_s": t, "gain_db": -4}]  # fmt: skip
 
 
+# Planned effects are opt-in: a clip with no saved switches starts without these
+DEFAULT_OFF = ("zoom", "shake", "slowmo", "flash", "rgb", "sfx")
+
+
+def fx_off_of(publish: dict[str, Any]) -> list[str]:
+    """The effect switches that are off: the user's saved ones, else the defaults."""
+    off = publish.get("fx_off")
+    return list(DEFAULT_OFF) if off is None else list(off)
+
+
 def filter_off(fx: FX, off: list[str]) -> FX:
     """Apply the user's effect switches."""
     drop = {t for name in off for t in TOGGLES.get(name, ())}
     out = []
     for e in fx:
         if e["type"] in drop:
+            continue
+        if "slowmo" in off and e["type"] == "speed" and e.get("factor", 1.0) < 1.0:
             continue
         if "shake" in off and e["type"] == "punch":
             e = {**e, "shake": False}

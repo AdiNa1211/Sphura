@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 from sphura.application.events import Found
 from sphura.application.queries import QueryService
+from sphura.application.superres import clean as clean_super_res
 from sphura.config import selection_v2
 from sphura.domain.clip_codec import clip_to_dict
 from sphura.domain.errors import (
@@ -38,11 +39,22 @@ from sphura.domain.models import (
     TimeRange,
     new_id,
 )
-from sphura.pipeline import enhance, fxspec, keyframes, looks, reframe, sfx, textlook, transitions
+from sphura.pipeline import (
+    enhance,
+    fxspec,
+    keyframes,
+    looks,
+    reframe,
+    scenes,
+    sfx,
+    textlook,
+    transitions,
+)
 from sphura.pipeline.candidates import FINALE
 from sphura.pipeline.captions import CAPTION_PRESETS, apply_known, caption_preset
 from sphura.pipeline.clips import build_clip, cut_dead_time, dead_air_ok, snap_to_sentences
 from sphura.pipeline.copywriter import COPY_VERSION, on_screen_text, render_txt, write_copy
+from sphura.pipeline.direction import view as direction_view
 from sphura.pipeline.effects import (
     STYLE_VERSION,
     MusicTrack,
@@ -56,7 +68,15 @@ from sphura.pipeline.effects import (
 from sphura.pipeline.effects import _anchor as effects_anchor
 from sphura.pipeline.effects import _to_clip as effects_to_clip
 from sphura.pipeline.events import GAME_ROWS_VERTICAL
-from sphura.pipeline.fx_context import LABELS, TOGGLES, classify, filter_off, teaser_safe
+from sphura.pipeline.fx_context import (
+    LABELS,
+    TOGGLES,
+    classify,
+    filter_off,
+    fx_off_of,
+    teaser_safe,
+)
+from sphura.pipeline.music_brief import build as build_brief
 from sphura.pipeline.music_picker import library_key, pick_music
 from sphura.pipeline.music_prompt import write_music_prompt
 from sphura.pipeline.planner import FORMATS as PLAN_FORMATS
@@ -78,6 +98,11 @@ from sphura.pipeline.ranking import RankedHighlight, shortlist, shortlist_explai
 from sphura.pipeline.reframe import plan_reframe
 from sphura.pipeline.score import MOODS, ScorePlan, base_bpm, compose, fit_bpm, mood_for
 from sphura.pipeline.score import write_wav as write_score
+from sphura.pipeline.screenplay import Screenplay
+from sphura.pipeline.screenplay import compile_into as compile_screenplay
+from sphura.pipeline.song_match import match as match_songs
+from sphura.pipeline.song_match import rank_library
+from sphura.pipeline.song_match import to_dict as song_dict
 from sphura.pipeline.sounds import from_events as sounds_from_events
 from sphura.pipeline.sounds import sanitize as sanitize_sounds
 from sphura.pipeline.styles import (
@@ -188,6 +213,7 @@ class ClipService:
         self._ctx: tuple[Any, Any] = (None, None)  # (judgement, transcript) of the clip in hand
         self.on_replan: Callable[[Clip], Any] | None = None  # set by the container (voice-over)
         self.viral: Callable[[str], ViralTargets | None] | None = None  # set by the container
+        self.stage: Callable[[str], dict[str, Any] | None] | None = None  # set by the container
         self._pace: ViralTargets | None = None  # reference-Short targets while one Short is planned
 
     def select(
@@ -364,8 +390,9 @@ class ClipService:
             out.append(clip)
         return out
 
-    def plans(self, project_id: str, game: str) -> list[Plan]:
-        """Proposed Shorts: the best stories and standout moments, each with a format."""
+    def plans(self, project_id: str, game: str, scan: bool = True) -> list[Plan]:
+        """Proposed Shorts: the best stories and standout moments, each with a format.
+        scan=False only uses deaths, wins and parries that were found before."""
         moments = [r.candidate for r in self._queries.highlights(project_id)]
         tl = self._optional(self._queries.signals, project_id)
         transcript = self._optional(self._queries.transcript, project_id)
@@ -373,7 +400,8 @@ class ClipService:
         bias = game or self._queries.game_profile(project_id).key
         found = beat_plans(moments, transcript, tl, bias)
         # A playbook is the more specific idea: it replaces a generic plan on the same beat
-        deaths, kills, parries = self._events(project_id) if self._events else ({}, {}, {})
+        events = self._events if scan else self._events_cached
+        deaths, kills, parries = (events(project_id) if events else None) or ({}, {}, {})
         others = [
             (p.id, f[2])
             for p in self._queries.list_projects()
@@ -411,6 +439,16 @@ class ClipService:
                 )
         return plans
 
+    def plan_ranges(
+        self, project_id: str, plan: Plan, variant: str, game: str | None
+    ) -> list[TimeRange]:
+        """The exact cuts `make_plan` would use, without making anything."""
+        moments = {r.candidate.id: r.candidate for r in self._queries.highlights(project_id)}
+        tl = self._optional(self._queries.signals, project_id)
+        c = cut_plan(plan, variant, {m: moments[m] for m in plan.moments if m in moments},
+                     tl, self._optional(self._queries.transcript, project_id))  # fmt: skip
+        return self._shape_tail(c, self.viral(game) if self.viral and game else None).segments
+
     def make_plan(
         self, project_id: str, plan: Plan, variant: str, game: str | None, titles: str = ""
     ) -> Clip:
@@ -424,9 +462,8 @@ class ClipService:
         first = ranked[next(m for m in plan.moments if m in moments)]
         tl = self._optional(self._queries.signals, project_id)
         transcript = self._optional(self._queries.transcript, project_id)
-        c = cut_plan(plan, variant, moments, tl, transcript)
         self._pace = self.viral(game) if self.viral and game else None
-        c = self._shape_tail(c)
+        c = self._shape_tail(cut_plan(plan, variant, moments, tl, transcript), self._pace)
         key = f"{plan.key}:{variant}"
         src = self._assets.get(first.candidate.asset_id)
         v0 = src.media_info.primary_video if src and src.media_info else None
@@ -512,6 +549,8 @@ class ClipService:
                 clip.effects[i] = tune_music(e, variant, bool(subs))
         clip.effects.append({"type": "subs", "lines": _out_lines(clip, subs), **self._subs_y(clip)})
         clip.overlays = self._plan_text(clip, variant)
+        if (old is None or not old.publish.get("canvas")) and _tall(src):
+            clip.publish = {**clip.publish, "canvas": self._canvas(clip.asset_id)}
         self._clips.save(clip)
         return clip
 
@@ -523,11 +562,15 @@ class ClipService:
         game: str,
         spans: list[TimeRange],
         kill_s: float | None,
+        fast: int = 0,
     ) -> Clip:
-        """A boss montage as an ordinary Short, so every part opens in the timeline editor."""
+        """A boss montage as an ordinary Short, so every part opens in the timeline editor.
+        The first `fast` spans (the deaths) play whole and sped up into a few seconds."""
         tl = self._optional(self._queries.signals, project_id)
         transcript = self._optional(self._queries.transcript, project_id)
-        segs = [s for span in spans for s in cut_dead_time(span, tl, transcript, None)]
+        segs = list(spans[:fast]) + [
+            s for span in spans[fast:] for s in cut_dead_time(span, tl, transcript, None)
+        ]
         clip = Clip(
             project_id=project_id,
             asset_id=asset_id,
@@ -537,12 +580,108 @@ class ClipService:
             layout="crop",
             style="hype",
         )
+        if fast:
+            total = sum(s.duration_s for s in spans[:fast])
+            k = round(min(max(total / DEATHS_OUT_S, 2.0), 10.0), 2)
+            t = 0.0
+            for s in spans[:fast]:
+                clip.effects.append({"type": "speed", "start_s": round(t, 3),
+                                     "end_s": round(t + s.duration_s, 3), "factor": k})  # fmt: skip
+                t += s.duration_s
         copy = write_copy(None, None, game or None)
         clip.publish = {**copy, "title": title, "boss": True}
+        if _tall(self._assets.get(asset_id)):
+            clip.publish["canvas"] = self._canvas(asset_id)
         if kill_s is not None:
             clip.publish["sounds"] = sounds_from_events([{"role": "kill", "src_s": kill_s}])
         subs = subtitle_lines(clip.render_segments(), transcript, [])
         clip.effects.append({"type": "subs", "lines": _out_lines(clip, subs), **self._subs_y(clip)})
+        self._clips.save(clip)
+        return clip
+
+    def studio_short(
+        self,
+        project_id: str,
+        asset_id: str,
+        sp: Screenplay,
+        game: str,
+        direction: dict[str, Any] | None = None,
+        script: dict[str, Any] | None = None,
+    ) -> Clip:
+        """A creative edit (see pipeline.concepts) as an ordinary Clip: parts, effects and text
+        all editable in the timeline."""
+        asset = self._assets.get(asset_id)
+        tall = _tall(asset)
+        wide = bool(asset and asset.media_info and not tall)
+        clip = Clip(
+            project_id=project_id,
+            asset_id=asset_id,
+            title=sp.title or sp.name,
+            segments=[],
+            aspect=AspectRatio.LANDSCAPE if sp.format == "video" and wide else AspectRatio.VERTICAL,
+            layout="crop",
+            style="hype",
+        )
+        compile_screenplay(clip, sp)
+        transcript = self._optional(self._queries.transcript, project_id)
+        copy = write_copy(None, None, game or None)
+        clip.publish = {**copy, "title": sp.title or sp.name, "studio": sp.card()}
+        if sp.lines:
+            clip.publish["narr_bites"] = True
+        if sp.sounds:
+            found = [{"path": s.path, "name": s.name, "start_s": s.at, "src_out_s": s.dur_s,
+                      "duration_s": s.file_s, "gain_db": s.gain_db, "duck": False, "over": True,
+                      "fade_out_s": s.fade_out_s} for s in sp.sounds]  # fmt: skip
+            clip.audio_tracks = self._clean_tracks(found, clip.output_duration_s)
+        if sp.fx_off is not None:  # shown (and changeable) under the editor's Effects tab
+            clip.publish["fx_off"] = list(sp.fx_off)
+        if direction:
+            clip.publish["direction"] = direction
+        if script:  # kept so that later scripts tell something else
+            clip.publish["script"] = script
+        if tall and clip.aspect == AspectRatio.VERTICAL:
+            clip.publish["canvas"] = self._canvas(asset_id)
+        if not sp.lines:  # a narrated edit shows the narrator's words, not chatter under them
+            subs = subtitle_lines(clip.render_segments(), transcript, [])
+            clip.effects.append(
+                {"type": "subs", "lines": _out_lines(clip, subs), **self._subs_y(clip)}
+            )
+        self._clips.save(clip)
+        return clip
+
+    def _canvas(self, asset_id: str) -> dict[str, Any]:
+        """How a tall stream is laid out for Shorts: the usual way, or the way it needs."""
+        try:
+            return (self.stage(asset_id) if self.stage else None) or STREAM_CANVAS
+        except (SphuraError, OSError):
+            log.warning("the layout of %s couldn't be read", asset_id, exc_info=True)
+            return STREAM_CANVAS
+
+    def film(
+        self, project_id: str, asset_id: str, title: str, game: str, parts: list[dict[str, Any]],
+        overlays: list[TextOverlay], effects: list[dict[str, Any]], track: dict[str, Any] | None,
+        film: dict[str, Any], old: Clip | None = None,
+    ) -> Clip:  # fmt: skip
+        """An edit written from a prompt (see application.filmmaker) as an ordinary Clip. parts:
+        {"a", "b", "gain_db", "scene"}, each with its own framing."""
+        clip = old or Clip(project_id=project_id, asset_id=asset_id, title=title, segments=[],
+                           aspect=AspectRatio.VERTICAL, layout="crop", style="cinematic")  # fmt: skip  # noqa: E501
+        clip.segments = [TimeRange(round(p["a"], 3), round(p["b"], 3)) for p in parts]
+        clip.segment_audio = [_clean_audio(p) for p in parts]
+        clip.effects = [{"type": "style", "version": STYLE_VERSION}, *effects]
+        clip.overlays = overlays
+        copy = write_copy(None, None, game or None)
+        clip.publish = {**copy, "title": title, "film": film, "fx_off": [],
+                        "sounds": [], "sounds_edited": True}  # fmt: skip
+        if track:
+            clip.audio_tracks = self._clean_tracks([track], clip.output_duration_s)
+        self._clips.save(clip)
+        return clip
+
+    def rescore(self, clip: Clip, track: dict[str, Any]) -> Clip:
+        """Swaps the score SPHURA wrote for this edit; other audio tracks stay."""
+        rest = [t for t in clip.audio_tracks if t.get("name") != track["name"]]
+        clip.audio_tracks = self._clean_tracks([track, *rest], clip.output_duration_s)
         self._clips.save(clip)
         return clip
 
@@ -599,7 +738,11 @@ class ClipService:
             return [TextOverlay(text, 0.0, min(2.5, total), "hook")] if text else []
         return []
 
-    def render(self, clips: list[Clip], export_dir: Path | None = None) -> list[Job]:
+    def render(
+        self, clips: list[Clip], export_dir: Path | None = None, deliver: bool = False
+    ) -> list[Job]:
+        """Renders for review. The file goes to export_dir when the Short is approved, or now
+        with deliver=True. A copy that is already there is replaced."""
         if export_dir is not None:
             for c in clips:  # remembered so a single re-render lands in the same folder
                 c.publish = {**c.publish, "export_dir": str(export_dir)}
@@ -612,6 +755,7 @@ class ClipService:
                     payload={
                         "clip_id": c.id,
                         "export_dir": str(export_dir) if export_dir else None,
+                        "deliver": deliver,
                     },
                 )
             )
@@ -651,12 +795,12 @@ class ClipService:
             {**ln, "speaker": who.get(ln["text"], ln.get("speaker", ""))}
             for ln in _out_lines(clip, lines)]}  # fmt: skip
 
-    def _shape_tail(self, c: Cut) -> Cut:
+    def _shape_tail(self, c: Cut, pace: ViralTargets | None) -> Cut:
         """End soon after the payoff when the reference Shorts do: a long tail loses viewers."""
         last = c.segments[-1] if c.segments else None
         if last is None or not last.start_s <= c.key_s <= last.end_s:
             return c
-        keep = tail_after_key(self._pace, last.end_s - c.key_s)
+        keep = tail_after_key(pace, last.end_s - c.key_s)
         if keep is None:
             return c
         end = c.key_s + keep
@@ -671,7 +815,7 @@ class ClipService:
         fx = plan_effects(clip, peak_s, tl, wav, kind, teaser_safe(self._ctx[0]), self._pace)
         voice = [e for e in clip.effects if e["type"] == "voiceover"]  # narration stays
         subs = next((e for e in clip.effects if e["type"] == "subs"), None)
-        off = list(clip.publish.get("fx_off") or [])
+        off = fx_off_of(clip.publish)
         lore = (
             [] if "detail" in off else _follow_cut(clip, [e for e in clip.effects if e.get("lore")])
         )
@@ -887,6 +1031,33 @@ class ClipService:
         """The analysis audio of a video (for effect timing), if it's still on disk."""
         return self._wav(Clip(project_id=project_id, asset_id=asset_id, title="", segments=[]))
 
+    def song_recommendations(self, clip_id: str, safe_only: bool = True) -> dict[str, Any]:
+        """Real, licence-checked songs that suit this Short. Nothing is applied or downloaded."""
+        clip = self._clips.get(clip_id)
+        if clip is None:
+            raise NotFoundError("clip not found")
+        moment = next(
+            (r.candidate for r in self._queries.highlights(clip.project_id, None)
+             if r.candidate.id == clip.candidate_id),
+            None,
+        )  # fmt: skip
+        judgement = moment.judgement if moment else None
+        music = next((e for e in clip.effects if e["type"] == "music"), None) or {}
+        spoken = [(float(a), float(b)) for a, b in music.get("dialogue", [])]
+        anchor = effects_anchor(clip)
+        key_hit = clip.to_output_time(anchor) if anchor is not None else None
+        brief = build_brief(clip, judgement, spoken, key_hit)
+        what = (judgement.what_happens if judgement else "") or clip.title
+        recs = match_songs(
+            brief, self._music(), clip.publish.get("game"), what, self._llm, safe_only
+        )  # fmt: skip
+        return {
+            "brief": brief.summary,
+            "safe_only": safe_only,
+            "songs": [song_dict(r) for r in recs],
+            "mine": rank_library(brief, self._music()),
+        }
+
     def set_music(self, clip_id: str, choice: str, volume_db: float | None = None) -> Clip:
         """choice: "none", "score" or the path of a track in the music folder."""
         clip = self._clips.get(clip_id)
@@ -1008,6 +1179,7 @@ class ClipService:
         gen = (music or {}).get("generated") or {}
         return {
             "id": clip.id, "project_id": clip.project_id, "title": clip.title,
+            "narr_bites": bool(clip.publish.get("narr_bites")),
             "style": clip.style, "aspect": clip.aspect.value, "export_dir": self._export_dir(clip),
             "out_w": g.out_w, "out_h": g.out_h, "bar_h": g.bar_h,
             "src_aspect": round(v.display_width / v.display_height, 4), "video_h": g.video_h,
@@ -1020,7 +1192,7 @@ class ClipService:
                           "style": o.style, "y": o.y, "size": o.size, "color": o.color,
                           "owner": o.owner, "look": o.look}
                          for o in clip.overlays],
-            "fx_off": list(clip.publish.get("fx_off") or []),
+            "fx_off": fx_off_of(clip.publish),
             "fx_kind": kind, "fx_label": LABELS.get(kind, ""),
             "toggles": [t for t in TOGGLES if t != "detail" or clip.publish.get("lore_script")],
             "caption_bar": bool(clip.publish.get("caption_bar")),
@@ -1045,6 +1217,7 @@ class ClipService:
             "fx_spec": fxspec.spec(),
             "tr_spec": transitions.spec(),
             "text_spec": textlook.spec(),
+            "super_res": clean_super_res(clip.publish.get("super_res")),
             "color": looks.clean(clip.publish.get("color")),
             "color_spec": looks.spec(),
             "enhance": enhance.clean(clip.publish.get("enhance")),
@@ -1067,6 +1240,7 @@ class ClipService:
             "export_preset": str(clip.publish.get("export_preset") or "1080p60"),
             "mix": _mix(clip.publish.get("mix")),
             "sounds": list(clip.publish.get("sounds") or []),
+            "direction": direction_view(clip.publish.get("direction")),
             "sound_kinds": {
                 "death": sfx.DEATH_SOUNDS, "kill": sfx.KILL_SOUNDS,
                 "custom": {**sfx.DEATH_SOUNDS, **sfx.KILL_SOUNDS},
@@ -1174,7 +1348,7 @@ class ClipService:
             "src_out_s": t.get("src_out_s", 0.0), "gain_db": t.get("gain_db", 0.0),
             "fade_in_s": t.get("fade_in_s", 0.0), "fade_out_s": t.get("fade_out_s", 0.0),
             "mute": bool(t.get("mute")), "duck": bool(t.get("duck", True)),
-            "duration_s": t.get("duration_s", 0.0),
+            "duration_s": t.get("duration_s", 0.0), "over": bool(t.get("over")),
         }  # fmt: skip
 
     def import_audio(
@@ -1276,7 +1450,7 @@ class ClipService:
                 "src_out_s": round(b, 3), "gain_db": round(gain, 1),
                 "fade_in_s": round(fi, 2), "fade_out_s": round(fo, 2),
                 "mute": bool(t.get("mute")), "duck": bool(t.get("duck", True)),
-                "duration_s": round(dur, 3),
+                "duration_s": round(dur, 3), "over": bool(t.get("over")),
             })  # fmt: skip
         return out
 
@@ -1308,6 +1482,7 @@ class ClipService:
             "kind": "ai" if gen.get("ai") else "score" if gen else "track",
             "mood": gen.get("mood"), "bpm": bpm,
             "in_s": round(t0, 3), "gain_db": m.get("gain_db"), "duck": m.get("duck", True),
+            "path": m["path"], "offset_s": m.get("offset_s", 0.0),
             "dip": m.get("dip"), "credit": m.get("credit", ""),
             "env": [round((v / peak) ** 0.5, 3) for v in env], "beats": beats,
         }  # fmt: skip
@@ -1353,6 +1528,7 @@ class ClipService:
         enhance_: dict[str, Any] | None = None,
         motion: dict[str, Any] | None = None,
         sounds: list[dict[str, Any]] | None = None,
+        super_res: dict[str, Any] | None = None,
     ) -> Clip:  # fmt: skip
         """Save a timeline edit. New cuts or effect switches re-plan the effects and
         re-sync the music; text placed by hand is kept from then on. plan=False (editor
@@ -1399,7 +1575,7 @@ class ClipService:
             ]}  # fmt: skip
         if fx_off is not None:
             off = sorted({f for f in fx_off if f in TOGGLES})
-            replan = replan or off != sorted(clip.publish.get("fx_off") or [])
+            replan = replan or off != sorted(fx_off_of(clip.publish))
             clip.publish = {**clip.publish, "fx_off": off}
         if replan:
             clip.publish = {**clip.publish, "replan_pending": True}
@@ -1461,7 +1637,8 @@ class ClipService:
             clip.publish = {**clip.publish, "sounds_edited": True,
                             "sounds": sanitize_sounds(sounds, src_len)}  # fmt: skip
         for key, val, fix in (("color", color, looks.clean), ("enhance", enhance_, enhance.clean),
-                              ("motion", motion, keyframes.clean)):  # fmt: skip
+                              ("motion", motion, keyframes.clean),
+                              ("super_res", super_res, clean_super_res)):  # fmt: skip
             if val is not None:
                 got = fix(val)
                 clip.publish = {k: v for k, v in clip.publish.items() if k != key}
@@ -1552,7 +1729,9 @@ class ClipService:
                 removed.append(src)
         clip.effects = [e for e in clip.effects if e["type"] not in SPEED_TYPES] + new
         back = [_src_at(clip, e["start_s"]) for e in new if "owner" not in e]  # e.g. an undo
-        removed = [r for r in removed if all(b is None or abs(b - r) >= 0.3 for b in back)]
+        removed = [
+            r for r in removed if all(b is None or abs(b - r) >= SPEED_MATCH_S for b in back)
+        ]
         clip.publish = {**clip.publish, "speed_removed": removed[-50:]}
         return True
 
@@ -1693,6 +1872,12 @@ class ClipService:
         path = self._storage.artifact_path(clip.project_id, "thumbs", name)
         return path, asset.source_uri, half / 2
 
+    def game_stream(self, clip_id: str) -> int | None:
+        """The recording's audio stream that exports use as the game sound."""
+        asset = self._assets.get(self._get(clip_id).asset_id)
+        mix = choose_mix_track(asset.media_info.audio) if asset and asset.media_info else None
+        return mix.index if mix else None
+
     def source_path(self, clip_id: str) -> Path:
         clip = self._get(clip_id)
         asset = self._assets.get(clip.asset_id)
@@ -1702,6 +1887,15 @@ class ClipService:
 
     def get(self, clip_id: str) -> Clip:
         return self._get(clip_id)
+
+    def deliver(self, clip_id: str) -> str | None:
+        """Copy a rendered Short, with its title and description, to its export folder."""
+        clip = self._get(clip_id)
+        out = self._clips.output_of(clip_id)
+        src = self._assets.get(clip.asset_id)
+        if not out or not Path(out).is_file() or src is None:
+            return None
+        return _deliver(clip, Path(out), self._export_dir(clip), src.source_uri)
 
     def delete(self, clip_id: str) -> None:
         """Drops the Short and its files: the render, its exported copy and the editor drafts."""
@@ -1768,12 +1962,12 @@ class ClipService:
     def job(self, job_id: str) -> Job:
         return self._queries.job(job_id)
 
-    def rerender(self, clip_id: str) -> Job:
+    def rerender(self, clip_id: str, deliver: bool = False) -> Job:
         self.flush_plan(clip_id)
         clip = self._clips.get(clip_id)
         if clip is None:
             raise NotFoundError("clip not found")
-        return self.render([clip], Path(self._export_dir(clip)))[0]
+        return self.render([clip], Path(self._export_dir(clip)), deliver)[0]
 
     def screen_context(self, clip_id: str) -> dict[str, Any]:
         """What the start/end screen writer knows about a Short: its moment, names, game
@@ -1842,12 +2036,29 @@ class ClipService:
         labels = ("Just before", "The key moment", "Right after")
         return [ImageInput(t, j, lab) for t, j, lab in zip(times, jpegs, labels, strict=False)]
 
+    def stills(self, asset_id: str, times: list[float]) -> list[ImageInput]:
+        """One frame at each time; empty when the recording can't be read."""
+        asset = self._assets.get(asset_id)
+        if self._sample is None or asset is None:
+            return []
+        try:
+            jpegs = self._sample(asset.source_uri, times)
+        except Exception:
+            return []
+        if len(jpegs) != len(times):
+            return []
+        return [ImageInput(t, j, "one clip") for t, j in zip(times, jpegs, strict=True)]
+
     def _wav(self, clip: Clip) -> WavFile | None:
-        asset = self._assets.get(clip.asset_id)
+        return self.sound_of(clip.project_id, clip.asset_id)
+
+    def sound_of(self, project_id: str, asset_id: str) -> WavFile | None:
+        """The mixed sound of a recording, as the analysis saved it."""
+        asset = self._assets.get(asset_id)
         mix = choose_mix_track(asset.media_info.audio) if asset and asset.media_info else None
         if mix is None:
             return None
-        path = self._storage.artifact_path(clip.project_id, "proxy", f"audio_s{mix.index}.wav")
+        path = self._storage.artifact_path(project_id, "proxy", f"audio_s{mix.index}.wav")
         try:
             return WavFile(path) if path.is_file() else None
         except (OSError, ValueError):
@@ -1870,7 +2081,9 @@ class RenderHandler:
         renderer: VideoRenderer,
         decoder: MediaDecoder,
         people: PeopleDetector | None = None,
+        upscale: Callable[[Clip, MediaAsset, Callable[[float], None]], Any] | None = None,
     ) -> None:
+        self._upscale = upscale  # AI super-resolution; None or no result = as recorded
         self._clips = clips
         self._assets = assets
         self._storage = storage
@@ -1888,6 +2101,15 @@ class RenderHandler:
     def _lock_for(self, clip_id: str) -> threading.Lock:
         with self._locks_guard:
             return self._locks.setdefault(clip_id, threading.Lock())
+
+    def _draft_shows(self, clip: Clip, key: str) -> bool:
+        """True when the saved preview is of exactly this edit."""
+        side = self._storage.artifact_path(clip.project_id, "drafts", f"{clip.id}.json")
+        try:
+            info = json.loads(side.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return False
+        return isinstance(info, dict) and info.get("key") == key
 
     def _draft_reusable(self, clip: Clip, vkey: str, full: bool) -> Path | None:
         """The current preview file when its picture matches vkey (same quality), else None."""
@@ -1961,6 +2183,8 @@ class RenderHandler:
             suffix += f"_{plan['variant']}-{slugify(str(plan.get('label', '')), 12)}"
         elif clip.style != "hype":
             suffix += f"_{clip.style}"
+        if int(clip.publish.get("take") or 1) > 1:  # another take of the same edit
+            suffix += f"_v{clip.publish['take']}"
         name = f"{clip.rank or 0:02d}_{slugify(clip.title)}{suffix}.mp4"
         out = self._storage.artifact_path(clip.project_id, "renders", name)
 
@@ -2006,7 +2230,7 @@ class RenderHandler:
             prev = self._draft_reusable(clip, vkey, full)
             remux = getattr(self._renderer, "remux_audio", None)
             tag = f"|solo:{solo}" if solo else ""
-            if prev is not None and self._draft_key(clip) == draft_key(clip) + tag:
+            if prev is not None and self._draft_shows(clip, draft_key(clip) + tag):
                 ctx.report("render", 1.0, clip.title)  # the preview already shows this edit
                 return {"clip_id": clip.id, "path": str(prev), "draft": True,
                         "duration_s": round(clip.output_duration_s, 2)}  # fmt: skip
@@ -2043,14 +2267,22 @@ class RenderHandler:
             return {"clip_id": clip.id, "path": str(done.path), "draft": True,
                     "duration_s": round(done.duration_s, 2)}  # fmt: skip
 
+        sr = None
+        if self._upscale and (clip.publish.get("super_res") or {}).get("on"):
+            sr = self._upscale(clip, asset, lambda f: ctx.report("upscale", f, clip.title))
+        show = clip
+        if sr is not None:  # its own size replaces the size half of the quality preset
+            show = copy.copy(clip)
+            show.publish = {**clip.publish, "export_preset": "1080p60"}
         ctx.report("render", 0.0, clip.title)
         result = self._renderer.render(
-            clip,
+            show,
             asset.source_uri,
             asset.media_info,
             mix.index if mix else None,
             out,
             lambda f: ctx.report("render", f, clip.title),
+            **({"sr": sr} if sr is not None else {}),
         )
         old = self._clips.output_of(clip.id)
         self._clips.set_output(clip.id, str(result.path))
@@ -2064,16 +2296,9 @@ class RenderHandler:
                 Path(old).unlink()
         exported = None
         if export_dir := ctx.job.payload.get("export_dir"):
-            dest = Path(export_dir).expanduser()
-            dest.mkdir(parents=True, exist_ok=True)
-            if _is_source(dest / name, asset.source_uri):  # never overwrite your original
-                name = f"{Path(name).stem}_edit.mp4"
-            exported = str(Path(shutil.copy2(result.path, dest / name)))
-            if clip.publish:  # title, description and hashtags, ready to paste
-                music = next((e for e in clip.effects if e["type"] == "music"), {})
-                (dest / name).with_suffix(".txt").write_text(
-                    render_txt(clip.publish, music.get("credit", "")), encoding="utf-8"
-                )
+            there = (Path(export_dir).expanduser() / name).exists()
+            if there or ctx.job.payload.get("deliver", True):
+                exported = _deliver(clip, result.path, export_dir, asset.source_uri, name)
         return {
             "clip_id": clip.id,
             "path": str(result.path),
@@ -2085,7 +2310,33 @@ class RenderHandler:
         }
 
 
+def _deliver(
+    clip: Clip, render: Path, folder: str, source_uri: str, name: str | None = None
+) -> str:
+    """Copies a finished render to the export folder, with a .txt to paste on YouTube."""
+    name = name or render.name
+    dest = Path(folder).expanduser()
+    dest.mkdir(parents=True, exist_ok=True)
+    if _is_source(dest / name, source_uri):  # never overwrite your original
+        name = f"{Path(name).stem}_edit.mp4"
+    out = Path(shutil.copy2(render, dest / name))
+    if clip.publish:
+        music = next((e for e in clip.effects if e["type"] == "music"), {})
+        out.with_suffix(".txt").write_text(
+            render_txt(clip.publish, music.get("credit", "")), encoding="utf-8"
+        )
+    return str(out)
+
+
 SPEED_TYPES = ("speed", "slowmo")
+SPEED_MATCH_S = 0.1  # a removed speed piece is matched by its start; pieces can be 0.2 s apart
+DEATHS_OUT_S = 4.5  # a boss montage shows all the deaths in about this long, fast-forwarded
+# A tall stream re-framed for Shorts: the game fills the top (stream header and sub-goal bar
+# cropped off) and a wide face-cam strip sits below it.
+STREAM_CANVAS: dict[str, Any] = {"on": True, "layers": [
+    {"src": [0.1, 0.065, 0.8, 0.585], "dst": [0.0, 0.0, 1.0, 0.7]},
+    {"src": [0.1, 0.745, 0.8, 0.255], "dst": [0.0, 0.7, 1.0, 0.3]},
+]}  # fmt: skip
 
 
 def _src_at(clip: Clip, pre_s: float) -> float | None:
@@ -2120,6 +2371,8 @@ def _clean_audio(a: dict[str, Any]) -> dict[str, Any]:
             zones.append({"a": za, "b": zb, "db": db})
     if zones:
         out["zones"] = zones
+    if (sc := scenes.clean(a.get("scene"))) is not None:
+        out["scene"] = sc
     f = a.get("frame") or {}
     if f.get("mode") in ("left", "center", "right"):
         out["frame"] = {"mode": f["mode"]}
@@ -2167,7 +2420,7 @@ def _keep_user_speed(clip: Clip, fx: list[dict[str, Any]]) -> list[dict[str, Any
         if e["start_s"] < lead:
             return False
         src = clip.to_source_time(e["start_s"] - lead)
-        return any(abs(src - r) < 0.3 for r in removed)
+        return any(abs(src - r) < SPEED_MATCH_S for r in removed)
 
     return [e for e in fx if not gone(e)] + placed
 
@@ -2325,8 +2578,10 @@ def final_key(clip: Clip) -> str:
             "color",
             "enhance",
             "motion",
+            "super_res",
+            "level",
         )
-        if k in clip.publish or k not in ("color", "enhance", "motion")
+        if k in clip.publish or k not in ("color", "enhance", "motion", "super_res", "level")
     }
     return hashlib.sha1(json.dumps([d, pub], sort_keys=True, default=str).encode()).hexdigest()[:16]
 
@@ -2390,6 +2645,9 @@ def draft_video_key(clip: Clip) -> str:
     sel["pub"].update({k: clip.publish[k] for k in _LAYOUT_KEYS if clip.publish.get(k)})
     if clip.publish.get("color"):  # the grade is in the preview; motion is drawn live
         sel["color"] = clip.publish["color"]
+    sc = [a.get("scene") for a in d.get("segment_audio") or []]
+    if any(sc):
+        sel["scenes"] = sc
     tr = [{k: a[k] for k in ("tin", "tout") if k in a} for a in d.get("segment_audio") or []]
     if any(tr):  # transitions change the picture: only when set, so older drafts stay fresh
         sel["tr"] = tr
@@ -2526,6 +2784,12 @@ def _set_captions(clip: Clip, captions: list[dict[str, Any]] | None,
 SPLIT_RATIO = (0.3, 0.7)  # the main footage's share of the height
 
 
+def _tall(asset: Any) -> bool:
+    info = getattr(asset, "media_info", None)
+    return bool(info and info.video and info.primary_video.display_height
+                > info.primary_video.display_width)
+
+
 def _game_rows(asset: Any) -> list[float] | None:
     """A tall stream has its face camera below the game: only the game's rows are shown."""
     v = asset.media_info.primary_video
@@ -2614,6 +2878,8 @@ def _cover(c: dict[str, Any] | None) -> dict[str, Any]:
         "mname": text("mname"),
         "zoom": num("zoom", 1.0, 4.0, 1.0),
         "fit": bool(c.get("fit")),
+        "stretch": bool(c.get("stretch")),
+        "ar": num("ar", 0.0, 20.0, 0.0),  # the picture's width / height, for "fit banner to it"
         "px": num("px", 0.0, 1.0, 0.5),
         "py": num("py", 0.0, 1.0, 0.5),
         "path": str(c.get("path") or "")[:500],
@@ -2621,6 +2887,7 @@ def _cover(c: dict[str, Any] | None) -> dict[str, Any]:
         "blur": int(num("blur", 0, 100, 30)),
         "dim": int(num("dim", 0, 100, 35)),
         "brand": bool(c.get("brand", True)),
+        "logo": bool(c.get("logo", True)),  # the channel logo, when set, replaces the name
         "name": text("name", "NODZZONE"),
         "live": bool(c.get("live", True)),
         "tag": text("tag", "FOLLOW THE JOURNEY") if "tag" in c else "FOLLOW THE JOURNEY",

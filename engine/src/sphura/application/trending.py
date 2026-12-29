@@ -35,7 +35,11 @@ class TrendingService:
         self._research = research
         self._llm = llm
 
-    def plan(self, project_id: str, game: str | None = None) -> dict[str, Any]:
+    def name_of(self, project_id: str) -> str:
+        return self._queries.project(project_id).name
+
+    def plan(self, project_id: str, game: str | None = None, ai: bool = True) -> dict[str, Any]:
+        """ai=False matches by keywords only: instant, for listing."""
         project = self._queries.project(project_id)
         game = game or T.detect_game(project.name)
         formats = T.formats_for(game or "")
@@ -58,7 +62,7 @@ class TrendingService:
             lines = _lines(transcript, c.range.start_s, c.range.end_s)
             moments.append({"r": r, "id": c.id, "lines": lines,
                             "text": T.moment_text(j, lines)})  # fmt: skip
-        ai = T.ai_fit(self._llm, makeable, moments) if self._llm and moments else {}
+        fit_ai = T.ai_fit(self._llm, makeable, moments) if ai and self._llm and moments else {}
         out = []
         for m in moments:
             c, j = m["r"].candidate, m["r"].candidate.judgement
@@ -66,7 +70,7 @@ class TrendingService:
             # ties go to the format with more evidence behind it
             best = max(makeable, key=lambda f: (fits[f.id], strength[f.id]))
             fit, why, source = fits[best.id], _keyword_why(best, j), "keywords"
-            a = ai.get(c.id)
+            a = fit_ai.get(c.id)
             if a and (a["fit"] >= MIN_FIT or fit < MIN_FIT):
                 best = next(f for f in makeable if f.id == a["format"])
                 fit = max(a["fit"], fits[best.id] * 0.8)

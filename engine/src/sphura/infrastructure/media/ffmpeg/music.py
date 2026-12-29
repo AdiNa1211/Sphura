@@ -28,16 +28,21 @@ _META_KEYS = ("source", "license", "credit", "tags")
 
 
 class MusicLibrary:
-    def __init__(self, folder: Path, toolchain: FFmpegToolchain, cache_path: Path) -> None:
+    def __init__(
+        self, folder: Path, toolchain: FFmpegToolchain, cache_path: Path,
+        extra_file: Path | None = None,
+    ) -> None:  # fmt: skip
         self.folder = folder
+        self._extra_file = extra_file  # JSON list of more music folders (e.g. a phonk folder)
         self._tc = toolchain
         self._cache_path = cache_path
         self._lock = threading.Lock()
 
     def tracks(self) -> list[MusicTrack]:
-        if not self.folder.is_dir():
-            return []
-        files = sorted(p for p in self.folder.rglob("*") if p.suffix.lower() in EXTENSIONS)
+        files = sorted(
+            {p for d in self._folders() if d.is_dir() for p in d.rglob("*")
+             if p.suffix.lower() in EXTENSIONS}
+        )  # fmt: skip
         meta = self.meta()
         with self._lock:
             cache = self._read_cache()
@@ -69,6 +74,20 @@ class MusicLibrary:
                 )
             self._write_cache(cache)
         return out
+
+    def download_dir(self) -> Path:
+        """Where downloaded songs go: <extra music folder>/phonk (else the main one)."""
+        folders = self._folders()
+        return (folders[1] if len(folders) > 1 else folders[0]) / "phonk"
+
+    def _folders(self) -> list[Path]:
+        more: list[Any] = []
+        try:
+            if self._extra_file:
+                more = json.loads(self._extra_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            pass
+        return [self.folder, *(Path(str(x)) for x in more if x)]
 
     def analyze(self, path: Path, **meta: str) -> MusicTrack:
         """Beat grid, drop and loudness of one file (e.g. AI-generated music)."""

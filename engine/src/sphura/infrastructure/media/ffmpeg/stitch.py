@@ -18,28 +18,30 @@ _X264 = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "17"]
 
 
 def stitch(ffmpeg: str, parts: Sequence[tuple[str, float, float, int | None]], out: Path,
-           width: int, height: int, fps: float) -> Path:  # fmt: skip
+           width: int, height: int, fps: float, fine: bool = False) -> Path:  # fmt: skip
     """parts: (source file, start s, end s, audio stream index or None). Re-encoded once at
     high quality; the Short is rendered from this file like from any recording."""
+    # fine: close to the recording's own quality, for footage that is cut and encoded again
     if not parts:
         raise ValueError("nothing to stitch")
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_suffix(".part.mp4")
     if not _GPU["failed"]:
         try:  # NVIDIA: decode on the GPU and encode with NVENC
-            run(_command(ffmpeg, parts, tmp, width, height, fps, True), timeout_s=1800)
+            run(_command(ffmpeg, parts, tmp, width, height, fps, True, fine), timeout_s=1800)
             tmp.replace(out)
             return out
         except ToolchainError as e:
             _GPU["failed"] = True
             log.info("GPU stitch unavailable, using libx264: %s", e)
-    run(_command(ffmpeg, parts, tmp, width, height, fps, False), timeout_s=1800)
+    run(_command(ffmpeg, parts, tmp, width, height, fps, False, fine), timeout_s=1800)
     tmp.replace(out)
     return out
 
 
 def _command(ffmpeg: str, parts: Sequence[tuple[str, float, float, int | None]], tmp: Path,
-             width: int, height: int, fps: float, gpu: bool) -> list[str]:  # fmt: skip
+             width: int, height: int, fps: float, gpu: bool,
+             fine: bool = False) -> list[str]:  # fmt: skip
     cmd = [ffmpeg, "-hide_banner", "-y"]
     hw = ["-hwaccel", "cuda"] if gpu else []
     chains, pads = [], []
@@ -60,5 +62,5 @@ def _command(ffmpeg: str, parts: Sequence[tuple[str, float, float, int | None]],
         pads.append(f"[v{k}][a{k}]")
     chains.append(f"{''.join(pads)}concat=n={len(parts)}:v=1:a=1[v][a]")
     return [*cmd, "-filter_complex", ";".join(chains), "-map", "[v]", "-map", "[a]",
-            *(_NVENC if gpu else _X264), "-c:a", "aac", "-b:a", "192k",
+            *(("14" if fine and x == "17" else x) for x in (_NVENC if gpu else _X264)), "-c:a", "aac", "-b:a", "192k",  # noqa: E501
             "-movflags", "+faststart", str(tmp)]  # fmt: skip

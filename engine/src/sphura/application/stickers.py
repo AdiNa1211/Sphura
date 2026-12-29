@@ -64,7 +64,25 @@ class StickerService:
     def __init__(self, data_dir: Path) -> None:
         self._dir = data_dir / "stickers"
         self._index = self._dir / "library.json"
+        self._brand = data_dir / "brand"
         self._lock = threading.Lock()
+
+    # --- channel logo --------------------------------------------------------------------
+
+    def logo(self) -> Path | None:
+        """The channel logo drawn on every face-camera banner, when one is set."""
+        return next(iter(sorted(self._brand.glob("logo.*"))), None)
+
+    def set_logo(self, data: bytes) -> None:
+        ext = _kind(data) if len(data) <= MAX_BYTES else None
+        if ext is None:
+            raise InvalidMediaError("the logo must be a PNG, JPG, GIF or WebP image up to 8 MB")
+        self._brand.mkdir(parents=True, exist_ok=True)
+        new = self._brand / f"logo.{ext}"
+        new.write_bytes(data)
+        for old in self._brand.glob("logo.*"):
+            if old != new:
+                old.unlink()
 
     # --- library -------------------------------------------------------------------------
 

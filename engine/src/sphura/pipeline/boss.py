@@ -214,7 +214,7 @@ def _fights(
             b = float(getattr(k, "end_s", a) or a)
             if dur:
                 b = min(b, dur)
-            if b - a < 2.5:
+            if b - a < 2.5 or _cutscene_bar(ranked, asset_id, a, b):
                 continue
             out.append(
                 _Fight(
@@ -226,6 +226,24 @@ def _fights(
                 )
             )
     return out
+
+
+def _cutscene_bar(ranked: list[Any], asset_id: str, a: float, b: float) -> bool:
+    """A gold "boss bar" over a cutscene or title card: the judge saw a cutscene there and
+    no boss fight."""
+    seen = [
+        r.candidate.judgement
+        for r in ranked
+        if r.candidate.judgement is not None
+        and r.candidate.asset_id == asset_id
+        and _overlap(r.candidate.range.start_s, r.candidate.range.end_s, a, b)
+    ]
+    cine = any(
+        (j.category is not None and j.category.value == "cinematic")
+        or any(t.startswith("cutscene") for t in j.tags)
+        for j in seen
+    )
+    return cine and not any(t in BOSS_TAGS for j in seen for t in j.tags)
 
 
 def _boss_name(ranked: list[Any], asset_id: str, a: float, b: float) -> str:

@@ -22,6 +22,7 @@ LUFS_RANGE = (-16.0, -10.0)
 PEAK_MAX_DB = -1.0
 BLUR_OK, BLUR_WATCH = 150.0, 80.0  # median sharpness of frames (see pipeline.cover)
 LENGTH_OK_S = (8.0, 60.0)
+PICTURE_OK, PICTURE_WATCH = 0.03, 0.10  # share of the game picture that is black or frozen
 
 
 def levels_db(pcm: npt.NDArray[np.float32], sr: int) -> npt.NDArray[np.float32]:
@@ -114,6 +115,11 @@ def checks(m: dict[str, Any]) -> list[Check]:
     if blur is not None:
         s = "ok" if blur >= BLUR_OK else "watch" if blur >= BLUR_WATCH else "fix"
         out.append(Check("Sharpness", f"{blur:.0f}", s, "Soft or smeared picture scores low"))
+    dead, run = m.get("unusable_share"), m.get("unusable_run_s")
+    if dead is not None and run is not None:
+        s = "ok" if dead <= PICTURE_OK else "watch" if dead <= PICTURE_WATCH else "fix"
+        hint = "Black or frozen game picture: menus, loading, empty screens"
+        out.append(Check("Dead picture", f"{dead:.0%} (longest {run:.1f} s)", s, hint))
     dur = m.get("duration_s")
     if dur is not None:
         s = "ok" if LENGTH_OK_S[0] <= dur <= LENGTH_OK_S[1] else "watch"

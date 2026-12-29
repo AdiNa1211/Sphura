@@ -116,9 +116,11 @@ def overlays_ass(overlays: list[TextOverlay], width: int, height: int, bar_h: in
         if o.style == "bar":
             body = rf"{{\pos({width // 2},{bar_h // 2})}}" + _esc(o.text)
         elif o.style == "caps":
-            body = r"{\fad(120,250)}" + _esc(o.text).upper()
+            quick = o.end_s - o.start_s < 0.7  # on a beat: a fade would eat it
+            body = (r"{\fad(0,40)}" if quick else r"{\fad(120,250)}") + _esc(o.text).upper()
         elif o.style in ("plain", "narr"):
-            body = r"{\fad(80,120)}" + _esc(o.text)
+            fade = "" if o.style == "narr" and o.size > 1.3 else r"{\fad(80,120)}"
+            body = fade + _esc(o.text)  # big word groups follow each other: a fade would blink
         elif o.style == "sub" and preset == "creator":
             lines += _creator_lines(o, _place(o, width, height, size, bar_size))
             continue

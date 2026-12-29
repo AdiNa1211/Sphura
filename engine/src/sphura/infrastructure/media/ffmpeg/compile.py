@@ -16,7 +16,12 @@ from pathlib import Path
 
 from sphura.domain.errors import ToolchainError
 from sphura.infrastructure.media.ffmpeg.process import run_with_progress
-from sphura.infrastructure.media.ffmpeg.render import _ENCODER_ARGS, TARGET_LUFS, _place
+from sphura.infrastructure.media.ffmpeg.render import (
+    BASE_SHORT_SIDE,
+    TARGET_LUFS,
+    _encoder_args,
+    _place,
+)
 from sphura.infrastructure.media.ffmpeg.toolchain import FFmpegToolchain
 from sphura.ports.media import ReelMusic, ReelPart, RenderOutcome
 
@@ -147,7 +152,7 @@ class FFmpegReelCompiler:
         cmd += [
             "-filter_complex", ";".join(f),
             "-map", "[vout]", "-map", "[aout]",
-            "-c:v", encoder, *_ENCODER_ARGS.get(encoder, []),
+            "-c:v", encoder, *_encoder_args(encoder, False, min(w, h) / BASE_SHORT_SIDE),
             "-r", str(fps), "-t", f"{total:.3f}",
             "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
             "-movflags", "+faststart",

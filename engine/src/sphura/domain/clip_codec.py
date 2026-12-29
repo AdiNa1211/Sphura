@@ -54,6 +54,13 @@ def clip_to_dict(c: Clip) -> dict[str, Any]:
     return d
 
 
+def _named(publish: dict[str, Any], title: str) -> dict[str, Any]:
+    """Whole-stream edits have no judged moment, so their copy said "Gameplay moment"."""
+    if title and str(publish.get("youtube_title") or "").startswith("Gameplay moment"):
+        return {**publish, "youtube_title": title[:100]}
+    return publish
+
+
 def clip_from_dict(d: dict[str, Any]) -> Clip:
     return Clip(
         id=d["id"],
@@ -64,7 +71,7 @@ def clip_from_dict(d: dict[str, Any]) -> Clip:
         aspect=AspectRatio(d["aspect"]),
         layout=d.get("layout", "auto"),
         style=d.get("style", "hype"),
-        publish=d.get("publish", {}),
+        publish=_named(d.get("publish", {}), d["title"]),
         crop_path=[CropKeyframe(*k) for k in d.get("crop_path", [])],
         crop_version=d.get("crop_version", 0),
         captions=[CaptionWord(*w) for w in d.get("captions", [])],

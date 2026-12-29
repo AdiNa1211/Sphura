@@ -73,6 +73,14 @@ from sphura.ports.repositories import MediaAssetRepository
 
 log = logging.getLogger(__name__)
 
+
+def _reel_size(size: tuple[int, int], short_side: int) -> tuple[int, int]:
+    """The preset's size, enlarged to the sharpest item so a QHD or 4K source keeps its detail
+    (never below the preset, never past 2x)."""
+    k = min(2.0, max(1.0, short_side / min(size)))
+    return round(size[0] * k) // 2 * 2, round(size[1] * k) // 2 * 2
+
+
 PRESETS: dict[str, dict[str, Any]] = {
     "shorts": {"label": "YouTube Shorts", "aspect": "9:16", "size": (1080, 1920)},
     "reels": {"label": "Instagram Reels", "aspect": "9:16", "size": (1080, 1920)},
@@ -94,10 +102,14 @@ DEFAULTS: dict[str, Any] = {
 }
 BRANDING: dict[str, str] = {"watermark_text": "", "watermark_logo": "", "intro": "", "outro": ""}
 VIDEO_EXT = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v", ".ts", ".flv"}
-# Reels keep effects light: gentle zooms and the slow-mo on the hit, nothing louder
-REEL_FX_OFF = ["cold_open", "shake", "flash", "rgb", "trail", "letterbox", "sfx", "vignette"]
+# Reels carry no planned effects: only the cuts, the grade and the music
+REEL_FX_OFF = ["cold_open", "zoom", "shake", "slowmo", "flash", "rgb", "trail", "letterbox",
+               "sfx", "vignette"]  # fmt: skip
 FADE_S, CUT_S = 0.35, 0.04
 HOOK_S = 2.8
+# A boss Short: the deaths (each the blow, then the fall), then the last blow and the banner
+DEATH_BEFORE_S, DEATH_AFTER_S, MAX_DEATHS, DEATH_LOOKBACK_S = 4.5, 1.5, 5, 900.0
+WIN_BEFORE_S, WIN_AFTER_S = 2.5, 2.5
 
 
 class Cancelled(Exception):
@@ -645,6 +657,12 @@ class ReelService:
         except NotFoundError:
             ranked = []
         _deaths, kills, parries = found or ({}, {}, {})
+        fights = (self._events.fights(project_id) if self._events is not None else None) or {}
+        kills = {  # a boss bar with no fight HUD around it is a cutscene's gold
+            a: [k for k in ks if not fights.get(a)
+                or any(f.start_s - 15.0 <= k.end_s <= f.end_s + 15.0 for f in fights[a])]
+            for a, ks in kills.items()
+        }  # fmt: skip
         return plan_boss_moments(
             project_id,
             sources,
@@ -671,17 +689,56 @@ class ReelService:
             asset_id = by_id[picks[0]["moment_id"]]["asset_id"]
             picks = [p for p in picks if by_id[p["moment_id"]]["asset_id"] == asset_id]
             finale = [by_id[p["moment_id"]] for p in picks if by_id[p["moment_id"]].get("finale")]
+            spans = [TimeRange(p["start_s"], p["end_s"]) for p in picks]
+            kill_s = float(finale[-1]["peak_s"]) if finale else None
+            fast = 0
+            if not reel.get("picks_edited") and (
+                story := self._deaths_then_win(reel, str(asset_id), finale)
+            ):
+                spans, kill_s = story
+                fast = len(spans) - 1
             clip = self._clips.boss_short(
                 str(reel["project_id"]),
                 str(asset_id),
                 str(reel["name"]),
                 str(reel["settings"].get("game") or ""),
-                [TimeRange(p["start_s"], p["end_s"]) for p in picks],
-                float(finale[-1]["peak_s"]) if finale else None,
+                spans,
+                kill_s,
+                fast,
             )
             reel["clip_id"] = clip.id
             self._repo.save(reel)
             return clip.id
+
+    def _deaths_then_win(
+        self, reel: dict[str, Any], asset_id: str, finale: list[dict[str, Any]]
+    ) -> tuple[list[TimeRange], float] | None:
+        """The player's deaths against the boss (each a few seconds, to be fast-forwarded),
+        then the last blow and the boss-defeated banner. None unless the banner is found."""
+        events = self._events
+        found = events.cached(str(reel["project_id"])) if events else None
+        if events is None or found is None or not finale:
+            return None
+        end = max(finale, key=lambda m: m["start_s"])
+        fight = next((t for t in end["tags"] if t.startswith("fight:")), "")
+        mine = [m for m in reel["moments"] if fight and fight in m["tags"]] or [end]
+        floor = max(min(m["start_s"] for m in mine) - 120.0, end["start_s"] - DEATH_LOOKBACK_S)
+        deaths = sorted(
+            d.start_s for d in found[0].get(asset_id, [])
+            if floor <= d.start_s < end["start_s"] - 2.0 and (d.source == "screen" or any(
+                m["start_s"] - 10.0 <= d.start_s <= m["end_s"] + 10.0 and "player dies" in m["tags"]
+                for m in reel["moments"]))
+        )[-MAX_DEATHS:]  # fmt: skip
+        if not deaths:
+            return None
+        last = max(m["end_s"] for m in mine)
+        runs = events.banners(asset_id, end["start_s"] - 3.0, max(last, end["end_s"]) + 60.0)
+        if not runs:
+            return None
+        hit = runs[0][0]
+        spans = [TimeRange(max(d - DEATH_BEFORE_S, 0.0), d + DEATH_AFTER_S) for d in deaths]
+        spans.append(TimeRange(max(hit - WIN_BEFORE_S, 0.0), hit + WIN_AFTER_S))
+        return spans, hit
 
     def regenerate(self, reel_id: str) -> dict[str, Any]:
         with self._lock:
@@ -868,6 +925,7 @@ class ReelService:
                     )
 
         parts: list[ReelPart] = []
+        short_side = 0  # the sharpest picture among the items
         brand = self.branding() if st["branding"] else dict(BRANDING)
         intro = self._extra(brand["intro"])
         if intro:
@@ -901,7 +959,10 @@ class ReelService:
                 path,
                 item_progress,
             )
-            parts.append(ReelPart(result.path, self._probe.probe(str(result.path)).duration_s))
+            made = self._probe.probe(str(result.path))
+            parts.append(ReelPart(result.path, made.duration_s))
+            for v in made.video[:1]:
+                short_side = max(short_side, min(v.display_width, v.display_height))
             done_s += clip.output_duration_s
         outro = self._extra(brand["outro"])
         if outro:
@@ -952,7 +1013,7 @@ class ReelService:
         done = self._compiler.compile(
             parts,
             all_joins,
-            preset["size"],
+            _reel_size(preset["size"], short_side),
             int(st["fps"]),
             music,
             brand["watermark_text"],

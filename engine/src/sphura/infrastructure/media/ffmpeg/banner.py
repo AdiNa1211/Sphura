@@ -46,19 +46,29 @@ def _media_chain(
     idx: int, w: int, hb: int, dark: float, y0: int, ramp: tuple[int, int], ass_name: str | None,
     cv: dict[str, Any],
 ) -> list[str]:
-    """Your image or GIF fills the banner (cover-fitted), darkened a little, with the same
-    fade-in from the game above. Branding text is drawn by the caption pass as usual."""
+    """Your image or GIF fills the banner (cover-fitted), darkened a little, with a solid edge
+    (no ramp), so nothing of the camera behind it shows. Branding text is drawn by the caption
+    pass as usual."""
     n, r = ramp
     k = 1 - dark
     zoom = min(max(float(cv.get("zoom", 1.0)), 1.0), 4.0)  # size and position set in the editor
     px, py = (min(max(float(cv.get(a, 0.5)), 0.0), 1.0) for a in ("px", "py"))
     zw, zh = round(w * zoom) // 2 * 2, round(hb * zoom) // 2 * 2
-    if cv.get("fit"):  # the whole picture, letterboxed in black
+    if cv.get("stretch"):  # squeezed to exactly the banner box: no bars, nothing cropped
+        place = f"scale={w}:{hb}"
+    elif cv.get("fit"):  # the whole picture, letterboxed in black
         place = (f"scale={w}:{hb}:force_original_aspect_ratio=decrease,"
                  f"pad={w}:{hb}:(ow-iw)/2:(oh-ih)/2:color=black")  # fmt: skip
     else:
         place = (f"scale={zw}:{zh}:force_original_aspect_ratio=increase,"
                  f"crop={w}:{hb}:(iw-{w})*{px:.4f}:(ih-{hb})*{py:.4f}")  # fmt: skip
+    if r == 0:
+        return [
+            f"[{idx}:v:0]fps=30,{place},setsar=1,lutrgb=r='val*{k:.3f}':g='val*{k:.3f}':b='val*{k:.3f}',"
+            f"format=yuv420p[bn]",
+            f"[vcv][bn]overlay=0:{y0}:shortest=1:format=auto[vcv2]",
+            f"[vcv2]ass={ass_name}[vf]" if ass_name else "[vcv2]null[vf]",
+        ]
     return [
         f"[{idx}:v:0]fps=30,{place},setsar=1,lutrgb=r='val*{k:.3f}':g='val*{k:.3f}':b='val*{k:.3f}',"
         f"format=yuva420p[mm]",
@@ -67,6 +77,25 @@ def _media_chain(
         "[mm][mk]alphamerge[bn]",
         f"[vcv][bn]overlay=0:{y0}:shortest=1:format=auto[vcv2]",
         f"[vcv2]ass={ass_name}[vf]" if ass_name else "[vcv2]null[vf]",
+    ]
+
+
+LOGO = 0.15  # the channel logo's width, as a share of the Short
+
+
+def logo_chain(logo_in: int, w: int, h: int, top: float) -> list[str]:
+    """[vlg] -> [vf]: the channel logo in a circle at the left of the banner, on its middle
+    line. The editor preview draws the same (editor.js edCoverHtml)."""
+    y = round(h * top)
+    d = round(min(w * LOGO, (h - y) * 0.8)) // 2 * 2
+    c = (d - 1) / 2
+    edge = f"clip({d / 2}-hypot(X-{c},Y-{c}),0,1)"
+    return [
+        f"[{logo_in}:v]trim=end_frame=1,scale={d}:{d}:force_original_aspect_ratio=increase:"
+        f"flags=lanczos,crop={d}:{d},format=rgba,"
+        f"geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*{edge}'[lgo]",
+        f"[vlg][lgo]overlay={round(w * 0.06)}:{round(y + (h - y) / 2 - d / 2)}:"
+        "eof_action=repeat:format=auto[vf]",
     ]
 
 
@@ -80,17 +109,19 @@ def banner_chain(
     hb = (h - y0) // 2 * 2
     game_end = y0 = h - hb
     # The fade reaches up over the game's last rows, so the camera below never shows through it
-    fh = round(hb * FADE)
+    fh = 0 if mode == "media" else round(hb * FADE)  # your own picture has a solid edge
     hb = (hb + fh) // 2 * 2
     y0 = h - hb
     grad = (
-        f"gradients=s={w}x{hb}:c0={BLUE}:c1={PURPLE}:x0=0:y0=0:x1={w}:y1={hb}:nb_colors=2:rate=30"
+        f"gradients=s={w}x{hb}:c0={BLUE}:c1={PURPLE}:x0=0:y0=0:x1={w}:y1={hb}:nb_colors=2:seed=7:rate=30"
         if gradients
         else f"color=c={PURPLE}:s={w}x{hb}:r=30"
     )
     static = mode == "static"
     if mode == "media" and media_in is not None:
-        return _media_chain(media_in, w, hb, dark, y0, n_ramp(hb, fh), ass_name, cv)
+        return _media_chain(
+            media_in, w, hb, dark, y0, (0, 0) if fh == 0 else n_ramp(hb, fh), ass_name, cv
+        )
     # blend weighs the first input by all_opacity, so the video keeps 1 - tint
     keep = 1 - (STATIC_TINT if static else TINT)
     k = 1 - (STATIC_DARK if static else dark)

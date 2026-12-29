@@ -803,7 +803,8 @@ class JudgeStage:
         done = report.cached
         progress(done / len(windows), f"judging {len(todo)} moment(s) with {llm.info.name}")
         errors: list[Exception] = []
-        with ThreadPoolExecutor(max_workers=max(1, llm.max_concurrency)) as pool:
+        pool = ThreadPoolExecutor(max_workers=max(1, llm.max_concurrency))
+        try:
             futures = {
                 pool.submit(self._judge_one, asset, windows[i], llm): (i, key) for i, key in todo
             }
@@ -832,6 +833,9 @@ class JudgeStage:
                     report.output_tokens += tout
                     self._append_cache(cache_path, key, judgement)
                 progress(done / len(windows), f"judged {done}/{len(windows)}")
+        finally:
+            # Cancelled: drop the moments still queued and don't wait for the one in progress
+            pool.shutdown(wait=False, cancel_futures=True)
 
         # Nothing usable (e.g. bad API key or unreachable server): surface it. A lone
         # bad moment among cached ones is skipped instead of failing the whole run.

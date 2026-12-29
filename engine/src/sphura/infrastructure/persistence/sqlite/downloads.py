@@ -29,7 +29,7 @@ class Download:
     height: int | None = None
     fps: float | None = None
     project_id: str | None = None
-    workflow: int = 0  # 1: start the Shorts workflow when the download finishes
+    workflow: int = 0  # when it is downloaded: 1 analyse and make Shorts, 2 analyse only
     id: str = field(default_factory=new_id)
     created_at: str = field(default_factory=lambda: utcnow().isoformat())
     updated_at: str = field(default_factory=lambda: utcnow().isoformat())

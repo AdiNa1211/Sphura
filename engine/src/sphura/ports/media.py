@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 from sphura.domain.models import Clip, Container, HardwareProfile, MediaInfo
 from sphura.ports.queue import JobContext
@@ -67,6 +67,19 @@ class MediaDecoder(Protocol):
         """Frames of one region (width, height, x, y as fractions of the picture)."""
         ...
 
+    def iter_key_frames(
+        self,
+        uri: str,
+        duration_s: float,
+        fps: float,
+        crop: tuple[float, float, float, float],
+        width: int,
+        height: int,
+        batch: int,
+    ) -> Iterator[FrameBatch]:
+        """The whole recording quickly, from its keyframes, on an even grid of times."""
+        ...
+
 
 class AudioExtractor(Protocol):
     def extract(
@@ -115,6 +128,7 @@ class VideoRenderer(Protocol):
         out_path: Path,
         on_progress: Callable[[float], None],
         draft: bool = False,
+        sr: Any = None,  # upscaled footage (render.SuperSource)
     ) -> RenderOutcome: ...
 
 

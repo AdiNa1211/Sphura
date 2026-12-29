@@ -21,7 +21,7 @@ from sphura.application.voice_intel import VoiceIntelService
 from sphura.domain.errors import NotFoundError, SphuraError
 from sphura.domain.models import Clip
 from sphura.infrastructure.ai.qwen_voice import DESIGNS, QwenVoice
-from sphura.infrastructure.ai.voice import DEFAULT_VOICE, VOICES, KokoroVoice
+from sphura.infrastructure.ai.voice import DEFAULT_VOICE, TAPE, VOICES, KokoroVoice
 from sphura.pipeline import facts as F
 from sphura.pipeline import narration as N
 from sphura.pipeline import voice_audio as VA
@@ -32,6 +32,7 @@ from sphura.ports.repositories import ClipRepository
 from sphura.ports.storage import StorageProvider
 
 log = logging.getLogger(__name__)
+TAPE_PAUSE_MS = 60
 
 
 class VoiceoverService:
@@ -207,6 +208,8 @@ class VoiceoverService:
             if enhance != "off":  # stray long silences, matched levels, soft edges
                 audio = VA.level_match([VA.cap_silences(a, sr) for a in audio], sr)
             gaps = [seg["pause_after_ms"] for seg in p["segments"]]
+            if voice in TAPE:  # this narrator never stops for breath
+                gaps = [min(g, TAPE_PAUSE_MS) for g in gaps]
             track = [np.zeros(int(sr * p.get("pause_before_ms", 0) / 1000), np.float32)]
             spans, t = [], len(track[0]) / sr
             for a, gap, seg in zip(audio, gaps, p["segments"], strict=True):

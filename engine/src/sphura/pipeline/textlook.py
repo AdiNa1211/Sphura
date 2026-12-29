@@ -20,6 +20,12 @@ FONTS: dict[str, tuple[str, str, str, bool]] = {
         "BarlowCondensed-ExtraBold.ttf",
         False,
     ),
+    "cormorant": (
+        "Cormorant (film serif)",
+        "Cormorant Garamond Cinema",
+        "CormorantGaramond-BoldItalic.ttf",
+        False,
+    ),
     "knewave": ("Knewave (brush)", "Knewave", "Knewave-Regular.ttf", False),
     "impact": ("Impact", "Impact", "", False),
     "bahnschrift": ("Bahnschrift", "Bahnschrift", "", True),
@@ -31,7 +37,7 @@ FONTS: dict[str, tuple[str, str, str, bool]] = {
 # CSS em per libass \fs (units per em / (winAscent + winDescent), the height libass sizes
 # to), so the editor draws each font at the size the export does
 EM: dict[str, float] = {
-    "arial_black": 0.709, "anton": 0.577, "barlow": 0.741, "knewave": 0.644, "impact": 0.82,
+    "arial_black": 0.709, "anton": 0.577, "barlow": 0.741, "cormorant": 0.725, "knewave": 0.644, "impact": 0.82,  # noqa: E501
     "bahnschrift": 0.833, "arial": 0.895, "georgia": 0.88, "comic": 0.718, "consolas": 0.854,
 }  # fmt: skip
 ANIM_IN: dict[str, str] = {

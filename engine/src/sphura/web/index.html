@@ -67,7 +67,7 @@
     background: #000; color: #fff; font-size: var(--fs-xs); font-weight: 500; padding: 3px 7px; border-radius: 4px; white-space: nowrap; pointer-events: none; z-index: 60; }
 
   /* Shell: compact sidebar, workspace takes the rest */
-  .layout { display: grid; grid-template-columns: 232px 1fr; min-height: 100vh; }
+  .layout { display: grid; grid-template-columns: 248px 1fr; min-height: 100vh; }
   aside { border-right: 1px solid var(--line); padding: var(--s3); background: var(--panel); position: sticky; top: 0; height: 100vh;
           display: flex; flex-direction: column; gap: 2px; overflow-y: auto; }
   .logo { font-weight: 800; font-size: 15px; letter-spacing: .06em; padding: 4px 8px 14px; }
@@ -77,12 +77,27 @@
   .nav { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: var(--r-sm); color: var(--muted); cursor: pointer; user-select: none; }
   .nav:hover { background: var(--panel2); color: var(--text); }
   .nav.on { background: var(--raised); color: var(--text); }
-  .proj { padding: 6px 8px; border-radius: var(--r-sm); cursor: pointer; color: var(--muted); }
-  .proj:hover { background: var(--panel2); color: var(--text); }
-  .proj.active { background: var(--raised); color: var(--text); }
-  .proj .name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .proj .meta { font-size: var(--fs-xs); color: var(--faint); }
-  .projmore { width: 100%; justify-content: flex-start; margin-top: 2px; color: var(--muted); }
+  aside > * { flex: none; }
+  #moretools > summary { list-style: none; } #moretools > summary::-webkit-details-marker, #moretools > summary::before { display: none; }
+  #moretools > summary .chev { margin-left: auto; width: 12px; height: 12px; } #moretools[open] > summary .chev { transform: rotate(180deg); }
+  .gamenav { width: 100%; border: 0; background: none; font: inherit; text-align: left; }
+  .gamenav .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .gamerow { position: relative; }
+  .gamerow:hover .gamenav:not(.on) { background: var(--panel2); color: var(--text); }
+  .gameedit { position: absolute; right: 3px; top: 50%; transform: translateY(-50%); padding: 5px; border: 0; background: none; color: var(--muted); opacity: 0; }
+  .gameedit:hover { background: none; color: var(--accent); } .gameedit .ic { width: 14px; height: 14px; display: block; }
+  .gamerow:hover .gameedit, .gamerow:focus-within .gameedit { opacity: 1; } .gamerow:has(.gameedit):is(:hover, :focus-within) .cnt { visibility: hidden; }
+  .gamerow input[type=text] { width: 100%; padding: 5px 7px; }
+  .gamenav .cnt { font-size: var(--fs-xs); color: var(--faint); font-variant-numeric: tabular-nums; }
+  .gamegrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 20px var(--s4); }
+  .gamegrid .empty { grid-column: 1 / -1; }
+  .gamecard { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 2px; padding: 0; border: 0; background: none; text-align: left; white-space: normal; cursor: pointer; }
+  .gmpic { display: grid; place-items: center; aspect-ratio: 16 / 9; margin-bottom: 6px; border-radius: var(--radius); overflow: hidden; background: var(--panel); border: 1px solid var(--line); color: var(--faint); }
+  .gmpic img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .gamecard:hover { background: none; } .gamecard:hover .gmpic { border-color: var(--faint); } .gamecard:hover .gmname { color: var(--accent); }
+  .gmname { color: var(--text); font-weight: 600; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .gmmeta { color: var(--muted); font-size: var(--fs-sm); font-weight: 400; font-variant-numeric: tabular-nums; }
+  .gmback { margin-top: 1px; flex: none; }
   .pills { margin-top: auto; padding: 10px 8px 0; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 4px; }
   .pill { font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .pill.ok::before, .pill.warn::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-right: 7px; vertical-align: 1px; }
@@ -138,7 +153,7 @@
   .pbthumb.tall { width: 48px; aspect-ratio: 9/16; margin: 0 32px; }
   .pbthumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .b-short { color: #f0a7a0; }
-  #pbnav, #rvnav { margin-left: auto; font: var(--fs-xs) var(--mono); color: var(--muted); }
+  #pbnav, #ssnav { margin-left: auto; font: var(--fs-xs) var(--mono); color: var(--muted); }
   /* A card inside a card is a section of it, not another box */
   .card .card { background: transparent; border: 0; border-top: 1px solid var(--line); border-radius: 0; padding: var(--s3) 0 0; margin: var(--s3) 0 0; }
   .row { display: flex; gap: var(--s2); align-items: center; flex-wrap: wrap; }
@@ -200,14 +215,15 @@
   .vote button.on-good { border-color: var(--good); color: var(--good); }
   .vote button.on-bad { border-color: var(--bad); color: var(--bad); }
 
-  .styles { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--s2); margin: 10px 0 14px; }
-  .style { border: 1px solid var(--line2); border-radius: var(--radius); padding: 10px var(--s3); cursor: pointer; background: var(--panel2); }
-  .style.on { border-color: var(--accent); background: var(--accent-bg); }
-  .style b { display: block; margin-bottom: 2px; }
 
   .shorts { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: var(--s4); }
   .short { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; display: flex; flex-direction: column; }
   .short.chosen { border-color: var(--accent); }
+  .short { position: relative; } .short.picked { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .shpick { position: absolute; top: 0; left: 0; z-index: 2; display: grid; place-items: center; width: 44px; height: 44px; cursor: pointer; }
+  .shpick input { width: 20px; height: 20px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+  .shbar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 12px; min-height: 48px; margin-bottom: 10px; background: var(--bg); }
+  .shbar label { display: flex; align-items: center; gap: 8px; cursor: pointer; } .shbar input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
   .short video { width: 100%; display: block; background: #000; aspect-ratio: 9/16; max-height: 440px; object-fit: contain; }
   .short .body { padding: 10px var(--s3) var(--s3); display: flex; flex-direction: column; gap: 6px; flex: 1; }
   .short .meta { font-size: var(--fs-xs); color: var(--faint); }
@@ -236,31 +252,13 @@
   .empty .row { justify-content: center; margin-top: var(--s3); }
 
   /* Review Queue: cards like the Downloads library, with inline playback */
-  .rvlist { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: var(--s3); }
-  .rvbadge { font-size: var(--fs-xs); border: 1px solid var(--line2); border-radius: 99px; padding: 1px 8px; white-space: nowrap; }
-  .rvbadge.ready { border-color: var(--good); color: var(--good); }
-  .rvbadge.failed, .rvbadge.rejected { border-color: var(--bad); color: var(--bad); }
-  .rvbadge.removed { opacity: .7; }
-  .rvbadge.published, .rvbadge.exported { border-color: var(--accent); color: var(--accent); }
-  .rvplay { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(0,0,0,.16); color: #fff; font-size: 30px; text-shadow: 0 2px 10px #000; pointer-events: none; }
-  .tabs.rvtabs { flex-wrap: wrap; }
 
   /* Make Shorts: ranked plan list with a sticky action bar */
-  .plans { border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); overflow: hidden; }
-  .plan { display: grid; grid-template-columns: 28px 1fr auto; gap: var(--s3); padding: var(--s3) var(--s4); border-top: 1px solid var(--line); align-items: start; }
   .plan:first-child { border-top: 0; }
   .plan:hover { background: var(--panel2); }
-  .plan .n { color: var(--faint); font-weight: 600; font-size: var(--fs-md); text-align: right; padding-top: 1px; }
-  .plan .t { font-weight: 600; font-size: 14px; }
-  .plan .why { color: var(--muted); font-size: var(--fs-sm); margin-top: 2px; max-width: 75ch; }
   .appeal { font-size: var(--fs-sm); margin-top: 5px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; color: var(--muted); }
   .appeal .hot { color: var(--text); } .appeal .hot .ic { color: var(--accent); }
   .appeal .trend { color: var(--accent2); }
-  .vers { display: inline-flex; border: 1px solid var(--line2); border-radius: var(--r-sm); overflow: hidden; }
-  .vers button { border: 0; border-radius: 0; background: transparent; color: var(--muted); padding: 4px 10px; font-size: var(--fs-sm); }
-  .vers button + button { border-left: 1px solid var(--line2); }
-  .vers button.on { background: var(--accent-bg); color: var(--accent); }
-  .vers button.made::after { content: "✓"; margin-left: 4px; color: var(--good); }
   .actionbar { position: sticky; bottom: 0; display: flex; align-items: center; gap: var(--s3); padding: var(--s3) var(--s4);
     background: var(--glass); border-top: 1px solid var(--line); backdrop-filter: blur(6px); }
   .seg-note { font-size: var(--fs-sm); color: var(--faint); }
@@ -470,6 +468,14 @@
   #edinspector .sect { border-top: 1px solid var(--line); margin: 14px -14px 0; padding: 12px 14px 0; }
   #edinspector .sect:first-child { border-top: 0; margin-top: 0; padding-top: 0; }
   #edinspector textarea, #edinspector input[type=text]:not(.edtc) { width: 100%; }
+  .trc p { margin: 8px 0; max-width: 78ch; line-height: 1.5; }
+  .trc details { margin-top: 8px; } .trc summary { cursor: pointer; font-size: var(--fs-sm); } .trc ol, .trc ul { margin: 8px 0 8px 20px; line-height: 1.55; }
+  .trex { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin-top: 10px; }
+  .trex button { display: grid; gap: 3px; padding: 0; text-align: left; background: none; border: 0; justify-items: start; align-content: start; white-space: normal; height: auto; }
+  .trex img { width: 100%; aspect-ratio: 16/9; object-fit: cover; border-radius: 6px; } .trex span { font-size: var(--fs-sm); line-height: 1.3; } .trex small { color: var(--muted); }
+  .trplay { margin-top: 10px; width: 270px; aspect-ratio: 9/16; } .trplay iframe { width: 100%; height: 100%; border: 0; border-radius: 8px; }
+  .edplayer { width: 100%; height: 32px; margin: 4px 0; }
+  .edsong { border-top: 1px solid var(--line, #2a2a2a); padding: 8px 0; display: grid; gap: 2px; }
   .edrow { display: flex; align-items: center; gap: 4px; margin-top: 8px; flex-wrap: wrap; }
   .edrow label { width: 56px; font-size: var(--fs-sm); color: var(--muted); flex: none; }
   .grbox { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
@@ -652,6 +658,7 @@
   .edcover { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
   .cvb { position: absolute; left: 0; right: 0; overflow: hidden; background: #090b1c;
          -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 var(--fade, 22%)); mask-image: linear-gradient(to bottom, transparent 0, #000 var(--fade, 22%)); }
+  .cvb.media { -webkit-mask-image: none; mask-image: none; }
   .cvb.in { animation: cvin .5s ease; }
   @keyframes cvin { from { opacity: 0 } to { opacity: 1 } }
   .cvbg, .cvbase, .cvtint, .cvdark, .cvglow { position: absolute; inset: 0; }
@@ -662,6 +669,7 @@
   .cvtint { background: linear-gradient(135deg, #1b2a8f, #7a2fb0); }
   .cvglow { mix-blend-mode: screen; background: radial-gradient(ellipse 45% 70% at 18% 50%, rgba(58,138,255,.22), transparent), radial-gradient(ellipse 55% 70% at 85% 95%, rgba(168,85,247,.16), transparent); }
   .cvl, .cvr { position: absolute; top: 50%; transform: translateY(-50%); display: flex; font-family: Arial, sans-serif; font-weight: 700; color: #fff; white-space: nowrap; }
+  .cvlogo { position: absolute; transform: translateY(-50%); border-radius: 50%; object-fit: cover; }
   .cvl { align-items: center; }
   .cvr { flex-direction: column; align-items: flex-start; }
   .cvmk { position: relative; display: block; }
@@ -673,6 +681,7 @@
   .edtext { position: absolute; inset: 0; pointer-events: none; }
   @font-face { font-family: "Anton"; src: url(/fonts/Anton-Regular.ttf); font-display: swap; }
   @font-face { font-family: "Barlow Condensed ExtraBold"; src: url(/fonts/BarlowCondensed-ExtraBold.ttf); font-display: swap; }
+  @font-face { font-family: "Cormorant Garamond Cinema"; src: url(/fonts/CormorantGaramond-BoldItalic.ttf); font-display: swap; }
   @font-face { font-family: "Knewave"; src: url(/fonts/Knewave-Regular.ttf); font-display: swap; }
   .edov { position: absolute; left: 4%; right: 4%; transform: translateY(-50%); text-align: center; pointer-events: auto; cursor: ns-resize; line-height: 1.15;
     font-family: "Arial Black", Arial, sans-serif; font-weight: 900; -webkit-text-stroke: 0.04em #000; paint-order: stroke fill; }
@@ -760,7 +769,8 @@
   .edmedia { position: absolute; inset: 0; pointer-events: none; }
   .edmedia .edsz { pointer-events: auto; touch-action: none; z-index: 2; }
   .edmedia .pan { position: absolute; inset: 0; cursor: grab; pointer-events: auto; touch-action: none; }
-  .edmedia .tb { position: absolute; left: 0; right: 0; height: 12px; margin-top: -6px; cursor: ns-resize; pointer-events: auto; touch-action: none; border-top: 2px dashed var(--accent); }
+  .edmedia .tb { display: none; position: absolute; left: 0; right: 0; height: 14px; margin-top: -7px; cursor: ns-resize; pointer-events: auto; touch-action: none; border-top: 2px dashed var(--accent); }
+  .edmedia .tb::after { content: "⇕ drag: banner edge"; position: absolute; left: 6px; top: -2px; font: 600 10px Arial, sans-serif; color: #fff; background: var(--accent); padding: 1px 6px; border-radius: 3px; }
   .edblk.stk span { display: flex; align-items: center; gap: 4px; } .edblk.stk img { height: 18px; width: auto; border-radius: 3px; }
   .scrgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 6px; margin: 8px 0; }
   .scrcard { position: relative; padding: 0; aspect-ratio: 9 / 16; overflow: hidden; background: var(--sunk); border: 2px solid transparent; border-radius: var(--r-sm); }
@@ -792,6 +802,9 @@
   .edcap.on { outline: 1px dashed var(--accent); }
   .edwait { position: absolute; inset: 0; z-index: 6; display: flex; align-items: center; justify-content: center; gap: 8px; background: rgba(0,0,0,.55); color: #fff; font-size: var(--fs-sm); backdrop-filter: blur(1px); cursor: progress; }
   .edwait[hidden] { display: none; }
+  .edglobal { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.6); cursor: progress; }
+  .edglobal[hidden] { display: none; }
+  .edglobalbox { display: grid; gap: 12px; justify-items: center; padding: 18px 24px; background: var(--panel, #1c1b19); color: var(--text, #fff); border-radius: 6px; font-size: var(--fs-sm); }
   .edlive { position: absolute; left: 8px; top: 8px; z-index: 3; background: rgba(0,0,0,.7); color: #fff; font-size: var(--fs-xs); padding: 3px 8px; border-radius: 3px; pointer-events: none; }
   .edtrimv { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; z-index: 4; }
   .edtrimlab { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); z-index: 5; background: rgba(0,0,0,.75); color: #fff; padding: 4px 10px; border-radius: 3px; font: var(--fs-sm) var(--mono); white-space: nowrap; }
@@ -833,6 +846,21 @@
   .edmenu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
   .edhelpdlg { position: fixed; inset: 0; z-index: 1000; background: rgba(0,0,0,.55); display: grid; place-items: center; }
   .edhelpdlg .card { max-width: 640px; width: 92vw; max-height: 86vh; overflow-y: auto; }
+  .srparts { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+  .srparts button { min-width: 32px; justify-content: center; opacity: .55; }
+  .srparts button.on { opacity: 1; border-color: var(--accent); }
+  .edhelpdlg .srcard { max-width: 1200px; width: 94vw; max-height: 94vh; display: flex; flex-direction: column; gap: 12px; overflow: hidden; }
+  .srview { flex: 1; min-height: 240px; height: 74vh; overflow: auto; background: #000; border-radius: var(--r2, 8px); display: grid; }
+  .srview.wait { place-content: center; justify-items: center; gap: 12px; color: #ddd; }
+  .srview.wait .bar { width: 240px; height: 4px; border-radius: 4px; background: #333; overflow: hidden; }
+  .srview.wait .bar i { display: block; height: 100%; background: var(--accent); }
+  .srstage { position: relative; margin: auto; line-height: 0; cursor: ew-resize; touch-action: none; user-select: none; }
+  .srstage video { display: block; }
+  .srview[data-zoom="fit"] video { max-width: 100%; max-height: 74vh; width: auto; height: 74vh; object-fit: contain; }
+  .srstage .sra { position: absolute; inset: 0; width: 100% !important; height: 100% !important; clip-path: inset(0 0 0 var(--x)); }
+  .srline { position: absolute; top: 0; bottom: 0; left: var(--x); width: 2px; margin-left: -1px; background: #fff; box-shadow: 0 0 6px rgba(0,0,0,.6); pointer-events: none; }
+  .srt { position: absolute; top: 10px; padding: 3px 8px; border-radius: 4px; background: rgba(0,0,0,.65); color: #fff; font-size: 12px; line-height: 1.4; pointer-events: none; }
+  .srt.l { left: 10px; } .srt.r { right: 10px; }
   .edhelpdlg h3 { font-size: var(--fs-sm); font-weight: 600; color: var(--muted); margin: 14px 0 4px; }
   .edhelpdlg table { width: 100%; border-collapse: collapse; }
   .edhelpdlg td { padding: 3px 10px 3px 0; vertical-align: top; }
@@ -887,28 +915,83 @@
   .si-feat { display: grid; grid-template-columns: 1fr 70px 70px; gap: 6px; font-size: 13px; padding: 3px 0; }
   .si-feat .bar { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; margin-top: 6px; }
   .si-feat .bar i { display: block; height: 100%; background: var(--accent); }
+  .vers { display: inline-flex; border: 1px solid var(--line2); border-radius: var(--r-sm); overflow: hidden; }
+  .vers button { border: 0; border-radius: 0; background: transparent; color: var(--muted); padding: 4px 10px; font-size: var(--fs-sm); }
+  .vers button + button { border-left: 1px solid var(--line2); }
+  .vers button.on { background: var(--accent-bg); color: var(--accent); }
+  .vers button.made::after { content: "✓"; margin-left: 4px; color: var(--good); }
+  .sshead { align-items: center; } #sspick { width: auto; max-width: 340px; }
+  .ssintro { margin-bottom: var(--s4); } .ssgroup { margin-bottom: 32px; } .ssgroup h2 { margin-bottom: 12px; }
+  .ssgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: var(--s4); }
+  .ssf { position: relative; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; min-width: 0; }
+  .ssf.picked { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .ssf .gmpic { margin: 0; border: 0; border-radius: 0; position: relative; } .ssf .gmpic img { position: absolute; inset: 0; object-position: 50% 30%; }
+  .ssbody { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px 14px; flex: 1; min-width: 0; }
+  .ssbody h3 { margin: 0; font-size: var(--fs-md); font-weight: 600; } .ssbody p { margin: 0; color: var(--muted); font-size: var(--fs-sm); line-height: 1.45; }
+  .sstitle { font-weight: 500; line-height: 1.35; } select.sstitle { width: 100%; text-overflow: ellipsis; }
+  .ssopt { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--muted); } .ssopt select { width: auto; max-width: 65%; }
+  .ssticks { display: flex; flex-wrap: wrap; gap: 6px 14px; color: var(--muted); }
+  .ssbody details { font-size: var(--fs-sm); } .ssbody summary { cursor: pointer; color: var(--muted); } .ssbody ol { margin: 6px 0 0; padding-left: 20px; line-height: 1.5; }
+  .sstr { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); gap: 20px var(--s4); }
+  .sstrc { display: flex; flex-direction: column; gap: 10px; min-width: 0; } .sstrc h3 { margin: 0; font-size: var(--fs); font-weight: 600; } .sstrc > button { align-self: flex-start; margin-top: auto; } .sstrc > .muted { margin-top: auto; }
+  .sstrv { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; } .sstrv > a, .sstrv > span { grid-column: 1 / -1; }
+  .sstrv button { position: relative; display: grid; place-items: center; padding: 0; border: 0; border-radius: var(--r-sm); overflow: hidden; aspect-ratio: 9/16; background: #000; color: #fff; } .sstrv img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .sstrv .ic { position: relative; width: 30px; height: 30px; padding: 8px; border-radius: 50%; background: rgba(0,0,0,.62); } .sstrv button:hover .ic { background: var(--accent); color: var(--on-accent); }
+  .sstrv small { position: absolute; left: 0; right: 0; bottom: 0; padding: 12px 6px 5px; text-align: left; font-size: var(--fs-xs); background: linear-gradient(transparent, rgba(0,0,0,.8)); }
+  .trdlg .card { width: auto; padding: 14px; margin: 0; max-width: min(94vw, 480px); } .trdlg iframe { display: block; height: min(76vh, 760px); max-width: 100%; aspect-ratio: 9/16; margin: 0 auto 10px; border: 0; border-radius: var(--r-sm); background: #000; }
+  .sstrend p { margin-top: 6px; } .sstrend .trex { grid-template-columns: repeat(2, minmax(0, 1fr)); } .sstrend .trplay { max-width: 100%; margin-inline: auto; }
+  .ssfoot { display: flex; align-items: flex-end; gap: 10px; margin-top: auto; padding-top: 4px; } .ssfoot > span { flex: 1; min-width: 0; }
+  .ssplay { position: absolute; inset: 0; margin: auto; width: 48px; height: 48px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 50%; background: rgba(0,0,0,.62); color: #fff; }
+  .ssplay:hover:not(:disabled) { background: var(--accent); color: var(--on-accent); } .ssplay .ic { width: 22px; height: 22px; }
+  .pvdlg .card { width: min(900px, 94vw); max-height: 94vh; overflow: auto; margin: 0; } .pvdlg .card:focus { outline: none; }
+  .askdlg .pvhead { justify-content: flex-start; margin: 0 0 14px; } .pvhead h2 { margin: 0; }
+  .pvgrid { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(240px, 1fr); gap: 18px; } .pvview { position: relative; background: #000; border-radius: var(--r-sm); overflow: hidden; height: min(60vh, 560px); }
+  .pvview video { width: 100%; height: 100%; object-fit: contain; display: block; cursor: pointer; } .pverr { position: absolute; inset: auto 0 0; padding: 8px 12px; background: rgba(0,0,0,.8); }
+  .pvside { display: flex; flex-direction: column; min-height: 0; height: min(60vh, 560px); } .pvside p { margin: 0 0 10px; }
+  .pvlist { list-style: none; margin: 0; padding: 0; overflow: auto; flex: 1; } .pvlist button { display: flex; align-items: baseline; gap: 10px; width: 100%; min-height: 38px; padding: 8px 10px; border: 0; background: none; text-align: left; white-space: normal; font-weight: 400; }
+  .pvlist button:hover { background: var(--panel2); } .pvlist button.on { background: var(--accent-bg); } .pvlist .small { white-space: nowrap; } .pvn { width: 18px; color: var(--faint); font-variant-numeric: tabular-nums; } .pvlist .on .pvn { color: var(--accent); }
+  .askdlg .pvbar { justify-content: flex-start; margin-top: 14px; } .pvnext .ic { transform: scaleX(-1); } #pvat { font-variant-numeric: tabular-nums; }
+  .pvprog { height: 3px; margin-top: 12px; background: var(--line); border-radius: 2px; overflow: hidden; } .pvprog i { display: block; height: 100%; width: 0; background: var(--accent); }
+  @media (max-width: 760px) { .pvgrid { grid-template-columns: 1fr; } .pvside { height: auto; max-height: 30vh; } .pvview { height: 45vh; } }
+  #ssfilm textarea { width: 100%; resize: vertical; min-height: 84px; font-size: var(--fs-md); line-height: 1.5; padding: 12px 14px; }
+  .sfideas { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0 14px; } .sfopts { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; } .sfopts .ssopt select { max-width: none; }
+  .sfpick { position: relative; font-size: var(--fs-sm); } .sfpick summary { cursor: pointer; color: var(--muted); }
+  .sflist { position: absolute; z-index: 8; top: calc(100% + 6px); left: 0; width: min(460px, 86vw); max-height: 340px; overflow: auto; padding: 8px 12px; background: var(--raised); border: 1px solid var(--line2); border-radius: var(--radius); box-shadow: 0 8px 24px rgba(0,0,0,.4); }
+  .sflist .sstick { display: flex; align-items: flex-start; gap: 8px; padding: 5px 0; line-height: 1.4; } .sfgame { margin-top: 8px; }
+  .ssbar { position: sticky; bottom: 12px; z-index: 6; display: flex; align-items: center; gap: 10px; padding: 10px 14px; background: var(--raised); border: 1px solid var(--line2); border-radius: var(--radius); box-shadow: 0 8px 24px rgba(0,0,0,.4); }
+  .ssbar[hidden] { display: none; }
+  .ssreqs { padding: 4px 14px; } .ssreq { display: flex; align-items: center; gap: 10px; min-height: 44px; } .ssreq + .ssreq { border-top: 1px solid var(--line); } .ssdot { width: 18px; flex: none; }
+  .ssown { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: var(--s3); }
+  .ssown button { display: flex; align-items: center; justify-content: flex-start; gap: 12px; padding: 12px 14px; text-align: left; white-space: normal; } .ssown small { display: block; color: var(--muted); font-weight: 400; margin-top: 2px; }
+  .ssauto { gap: 6px; margin-top: 14px; }
+  .shpic { display: grid; place-items: center; position: relative; aspect-ratio: 9/16; max-height: 440px; width: 100%; background: #000; color: var(--faint); overflow: hidden; } .shpic img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: .55; }
+  .clamp1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  @media (max-width: 900px) { .sshead { flex-wrap: wrap; } #sspick { max-width: 100%; } }
   @media (max-width: 1100px) { .si-row { grid-template-columns: 90px 1fr 70px; } .si-row .si-m { grid-column: 2 / 4; } .si-row img { width: 90px; height: 51px; } }
 </style>
 </head>
 <body>
-<svg width="0" height="0" style="position:absolute"><symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol><symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></symbol><symbol id="i-reel" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 3v18M17 3v18M3 8h4M3 16h4M17 8h4M17 16h4"/></symbol><symbol id="i-music" viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></symbol><symbol id="i-trend" viewBox="0 0 24 24"><path d="M3 17l6-6 4 4 8-8M15 7h6v6"/></symbol><symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z" fill="currentColor"/></symbol><symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></symbol><symbol id="i-scissors" viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4L8.1 15.9M14.5 14.5L20 20M8.1 8.1L12 12"/></symbol><symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></symbol><symbol id="i-text" viewBox="0 0 24 24"><path d="M4 7V4h16v3M9 20h6M12 4v16"/></symbol><symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></symbol><symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol><symbol id="i-edit" viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></symbol><symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4"/></symbol><symbol id="i-back" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></symbol><symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5"/></symbol><symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6L9 17l-5-5"/></symbol><symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></symbol><symbol id="i-up" viewBox="0 0 24 24"><path d="M7 10v11M15 5.9L14 10h5.8a2 2 0 0 1 2 2.3l-1.4 7A2 2 0 0 1 18.4 21H7V10l4-8a3 3 0 0 1 4 3.9z"/></symbol><symbol id="i-down" viewBox="0 0 24 24"><path d="M17 14V3M9 18.1L10 14H4.2a2 2 0 0 1-2-2.3l1.4-7A2 2 0 0 1 5.6 3H17v11l-4 8a3 3 0 0 1-4-3.9z"/></symbol><symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/></symbol><symbol id="i-flame" viewBox="0 0 24 24"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.4-.5-2-1-3-1.1-2.1-.2-4 2-6 .5 2.5 2 4.9 4 6.5s3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.2.4-2.3 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></symbol><symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01"/></symbol><symbol id="i-export" viewBox="0 0 24 24"><path d="M12 15V3M7 8l5-5 5 5M5 21h14"/></symbol><symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol><symbol id="i-layers" viewBox="0 0 24 24"><path d="M12 2l10 5-10 5L2 7zM2 17l10 5 10-5M2 12l10 5 10-5"/></symbol><symbol id="i-video" viewBox="0 0 24 24"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="M16 10l6-4v12l-6-4"/></symbol><symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1"/></symbol><symbol id="i-book" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5zM4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/></symbol><symbol id="i-wave" viewBox="0 0 24 24"><path d="M2 12h2M6 8v8M10 5v14M14 9v6M18 7v10M22 12h-2"/></symbol><symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></symbol><symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></symbol><symbol id="i-redo" viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></symbol><symbol id="i-magnet" viewBox="0 0 24 24"><path d="M6 3v8a6 6 0 0 0 12 0V3M6 7h4M14 7h4M10 3v8a2 2 0 0 0 4 0V3"/></symbol><symbol id="i-loop" viewBox="0 0 24 24"><path d="M17 2l3 3-3 3"/><path d="M4 11V9a4 4 0 0 1 4-4h12M7 22l-3-3 3-3"/><path d="M20 13v2a4 4 0 0 1-4 4H4"/></symbol><symbol id="i-flag" viewBox="0 0 24 24"><path d="M5 21V4M5 4h11l-2 4 2 4H5"/></symbol><symbol id="i-mute" viewBox="0 0 24 24"><path d="M11 5L6 9H3v6h3l5 4zM22 9l-6 6M16 9l6 6"/></symbol><symbol id="i-volume" viewBox="0 0 24 24"><path d="M11 5L6 9H3v6h3l5 4zM15.5 8.5a5 5 0 0 1 0 7M18.4 5.6a9 9 0 0 1 0 12.8"/></symbol><symbol id="i-alert" viewBox="0 0 24 24"><path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01"/></symbol><symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol><symbol id="i-stepb" viewBox="0 0 24 24"><path d="M6 5v14M19 5l-9 7 9 7z"/></symbol><symbol id="i-stepf" viewBox="0 0 24 24"><path d="M18 5v14M5 5l9 7-9 7z"/></symbol><symbol id="i-chev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol><symbol id="i-fit" viewBox="0 0 24 24"><path d="M3 9V5h4M21 9V5h-4M3 15v4h4M21 15v4h-4M8 12h8"/></symbol><symbol id="i-solo" viewBox="0 0 24 24"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></symbol><symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol><symbol id="i-inout" viewBox="0 0 24 24"><path d="M8 4H5v16h3M16 4h3v16h-3"/></symbol><filter id="grease" x="-5%" y="-30%" width="110%" height="160%"><feTurbulence type="fractalNoise" baseFrequency=".09" numOctaves="1" seed="7"/><feDisplacementMap in="SourceGraphic" scale="2.2"/></filter></svg>
+<svg width="0" height="0" style="position:absolute"><symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 21h4"/></symbol><symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol><symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></symbol><symbol id="i-reel" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 3v18M17 3v18M3 8h4M3 16h4M17 8h4M17 16h4"/></symbol><symbol id="i-music" viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></symbol><symbol id="i-trend" viewBox="0 0 24 24"><path d="M3 17l6-6 4 4 8-8M15 7h6v6"/></symbol><symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z" fill="currentColor"/></symbol><symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></symbol><symbol id="i-scissors" viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4L8.1 15.9M14.5 14.5L20 20M8.1 8.1L12 12"/></symbol><symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></symbol><symbol id="i-text" viewBox="0 0 24 24"><path d="M4 7V4h16v3M9 20h6M12 4v16"/></symbol><symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></symbol><symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol><symbol id="i-edit" viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></symbol><symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4"/></symbol><symbol id="i-back" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></symbol><symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5"/></symbol><symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6L9 17l-5-5"/></symbol><symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></symbol><symbol id="i-up" viewBox="0 0 24 24"><path d="M7 10v11M15 5.9L14 10h5.8a2 2 0 0 1 2 2.3l-1.4 7A2 2 0 0 1 18.4 21H7V10l4-8a3 3 0 0 1 4 3.9z"/></symbol><symbol id="i-down" viewBox="0 0 24 24"><path d="M17 14V3M9 18.1L10 14H4.2a2 2 0 0 1-2-2.3l1.4-7A2 2 0 0 1 5.6 3H17v11l-4 8a3 3 0 0 1-4-3.9z"/></symbol><symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/></symbol><symbol id="i-flame" viewBox="0 0 24 24"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.4-.5-2-1-3-1.1-2.1-.2-4 2-6 .5 2.5 2 4.9 4 6.5s3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.2.4-2.3 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></symbol><symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01"/></symbol><symbol id="i-export" viewBox="0 0 24 24"><path d="M12 15V3M7 8l5-5 5 5M5 21h14"/></symbol><symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol><symbol id="i-layers" viewBox="0 0 24 24"><path d="M12 2l10 5-10 5L2 7zM2 17l10 5 10-5M2 12l10 5 10-5"/></symbol><symbol id="i-video" viewBox="0 0 24 24"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="M16 10l6-4v12l-6-4"/></symbol><symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1"/></symbol><symbol id="i-book" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5zM4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/></symbol><symbol id="i-wave" viewBox="0 0 24 24"><path d="M2 12h2M6 8v8M10 5v14M14 9v6M18 7v10M22 12h-2"/></symbol><symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></symbol><symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></symbol><symbol id="i-redo" viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></symbol><symbol id="i-magnet" viewBox="0 0 24 24"><path d="M6 3v8a6 6 0 0 0 12 0V3M6 7h4M14 7h4M10 3v8a2 2 0 0 0 4 0V3"/></symbol><symbol id="i-loop" viewBox="0 0 24 24"><path d="M17 2l3 3-3 3"/><path d="M4 11V9a4 4 0 0 1 4-4h12M7 22l-3-3 3-3"/><path d="M20 13v2a4 4 0 0 1-4 4H4"/></symbol><symbol id="i-flag" viewBox="0 0 24 24"><path d="M5 21V4M5 4h11l-2 4 2 4H5"/></symbol><symbol id="i-mute" viewBox="0 0 24 24"><path d="M11 5L6 9H3v6h3l5 4zM22 9l-6 6M16 9l6 6"/></symbol><symbol id="i-volume" viewBox="0 0 24 24"><path d="M11 5L6 9H3v6h3l5 4zM15.5 8.5a5 5 0 0 1 0 7M18.4 5.6a9 9 0 0 1 0 12.8"/></symbol><symbol id="i-alert" viewBox="0 0 24 24"><path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01"/></symbol><symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol><symbol id="i-stepb" viewBox="0 0 24 24"><path d="M6 5v14M19 5l-9 7 9 7z"/></symbol><symbol id="i-stepf" viewBox="0 0 24 24"><path d="M18 5v14M5 5l9 7-9 7z"/></symbol><symbol id="i-chev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol><symbol id="i-fit" viewBox="0 0 24 24"><path d="M3 9V5h4M21 9V5h-4M3 15v4h4M21 15v4h-4M8 12h8"/></symbol><symbol id="i-solo" viewBox="0 0 24 24"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></symbol><symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol><symbol id="i-inout" viewBox="0 0 24 24"><path d="M8 4H5v16h3M16 4h3v16h-3"/></symbol><filter id="grease" x="-5%" y="-30%" width="110%" height="160%"><feTurbulence type="fractalNoise" baseFrequency=".09" numOctaves="1" seed="7"/><feDisplacementMap in="SourceGraphic" scale="2.2"/></filter></svg>
 <div class="layout">
   <aside>
     <div class="logo">SPHU<span>RA</span></div>
     <button class="primary" onclick="showNew()"><svg class="ic"><use href="#i-plus"/></svg> Import VOD</button>
     <button onclick="openInEditor()" title="Edit any video on this PC; your file is never changed"><svg class="ic"><use href="#i-scissors"/></svg> Open in Editor</button>
-    <h3>Clips</h3>
+    <h3>Games</h3>
     <div id="projects"><div class="muted small" style="padding:0 8px">Loading…</div></div>
     <h3>Tools</h3>
-    <div class="nav" data-nav="review" tabindex="0" onclick="showReview()" title="Shorts waiting for your decision"><svg class="ic"><use href="#i-check"/></svg> Review Queue <span id="rvnav"></span></div>
+    <div class="nav" data-nav="studio" tabindex="0" onclick="showStudio()" title="Create every kind of Short, and review all of them"><svg class="ic"><use href="#i-video"/></svg> Shorts Studio <span id="ssnav" title="Shorts to review"></span></div>
+    <div class="nav" data-nav="trends" tabindex="0" onclick="showTrends()" title="Video formats going round now, and what they become with your gameplay"><svg class="ic"><use href="#i-spark"/></svg> Trend Radar</div>
     <div class="nav" data-nav="downloads" tabindex="0" onclick="showDownloads('queue')" title="Download your own YouTube videos to edit"><svg class="ic"><use href="#i-download"/></svg> Downloads</div>
-    <div class="nav" data-nav="lore" tabindex="0" onclick="showLore()" title="Lore, story and hidden-detail videos from your footage"><svg class="ic"><use href="#i-book"/></svg> Lore Studio</div>
-    <div class="nav" data-nav="reels" tabindex="0" onclick="showReels()" title="Turn many clips into one edited highlight video"><svg class="ic"><use href="#i-reel"/></svg> Highlight reel</div>
-    <div class="nav" data-nav="voice" tabindex="0" onclick="showVoice()" title="Pronunciation, voice personality and delivery for every voice-over"><svg class="ic"><use href="#i-wave"/></svg> Voice Intelligence</div>
-    <div class="nav" data-nav="music" tabindex="0" onclick="showMusic()" title="Your tracks and AI music for Shorts"><svg class="ic"><use href="#i-music"/></svg> Music</div>
-    <div class="nav" data-nav="intel" tabindex="0" onclick="showIntel()" title="What makes gaming Shorts get views, from public YouTube data"><svg class="ic"><use href="#i-trend"/></svg> Shorts research</div>
     <div class="nav" data-nav="published" tabindex="0" onclick="showPublished()" title="Videos SPHURA uploaded to YouTube"><svg class="ic"><use href="#i-export"/></svg> YouTube <span id="pbnav"></span></div>
+    <div class="nav" tabindex="0" role="button" onclick="phoneDlg()" title="A message on your phone when a Short or a check is done"><svg class="ic"><use href="#i-bell"/></svg> Phone alerts</div>
+    <details id="moretools" ontoggle="try { localStorage.setItem('sphura_more', this.open ? 1 : 0) } catch {}">
+    <summary class="nav"><svg class="ic"><use href="#i-more"/></svg> More tools <svg class="ic chev"><use href="#i-chev"/></svg></summary>
+    <div class="nav" data-nav="music" tabindex="0" onclick="showMusic()" title="Your tracks and AI music for Shorts"><svg class="ic"><use href="#i-music"/></svg> Music</div>
+    <div class="nav" data-nav="voice" tabindex="0" onclick="showVoice()" title="Pronunciation, voice personality and delivery for every voice-over"><svg class="ic"><use href="#i-wave"/></svg> Voice Intelligence</div>
+    <div class="nav" data-nav="intel" tabindex="0" onclick="showIntel()" title="What makes gaming Shorts get views, from public YouTube data"><svg class="ic"><use href="#i-trend"/></svg> Shorts research</div>
     <div class="nav" data-nav="storage" tabindex="0" onclick="showStorage()" title="How much space SPHURA uses and what it's for"><svg class="ic"><use href="#i-folder"/></svg> Storage</div>
+    </details>
     <div class="jobs" id="jobs" aria-live="polite" aria-label="Background work"></div>
     <div class="pills" id="pills"></div>
   </aside>
@@ -924,6 +1007,10 @@
 <script src="/textlook.js"></script>
 <script src="/screens.js"></script>
 <script src="/sounds.js"></script>
+<script src="/trends.js"></script>
+<script src="/shorts_studio.js"></script>
+<script src="/superres.js"></script>
+<script src="/phone.js"></script>
 <script src="/storage.js"></script>
 <script src="/publish.js"></script>
 <script src="/lore_script.js"></script>
@@ -933,12 +1020,7 @@ const STAGES = [
   ["extract_audio", "Audio"], ["transcribe", "Speech"], ["signals", "Action"],
   ["judge", "AI judging"], ["compare", "Ranking"],
 ];
-const STYLE_INFO = {
-  meme: ["Meme caption", "~20 s, white caption bar: setup, then the punchline. 3:4"],
-  cinematic: ["Cinematic edit", "~20 s, dark grade, glitch cuts, music on the beat. Square"],
-  hype: ["Hype edit", "Cold open, zooms, shake, slow-mo, sound effects. 9:16"],
-};
-let state = { styleFilter: ["stories", "old", "lore"].includes(localStorage.getItem("cf_style_filter")) ? localStorage.getItem("cf_style_filter") : "stories", project: null, tab: location.hash === "#shorts" ? "shorts" : "make", timer: null, styles: new Set(["meme", "cinematic"]) };
+let state = { project: null, allShorts: false, tab: location.hash === "#shorts" ? "shorts" : "make", timer: null };
 let CF_WORKFLOWS = true; // one-action import -> Shorts; the old path stays as a fallback
 
 function ic(n) { return `<svg class="ic"><use href="#i-${n}"/></svg>`; }
@@ -948,16 +1030,17 @@ function ic(n) { return `<svg class="ic"><use href="#i-${n}"/></svg>`; }
 const NAV = { seq: 0, last: null, fails: 0 };
 function navStale(seq) { return seq !== NAV.seq; }
 function nav(key) {
-  const seq = ++NAV.seq;
-  document.querySelectorAll(".nav").forEach(el => el.classList.toggle("on", el.dataset.nav === key));
+  const seq = ++NAV.seq, at = ["project", "reels", "lore"].includes(key) ? "studio" : key;  // these belong to Shorts Studio
+  state.allShorts = false;
+  document.querySelectorAll(".nav[data-nav]").forEach(el => el.classList.toggle("on", !!key && el.dataset.nav === at));
+  const mt = $("#moretools"); if (mt && mt.querySelector(".nav.on")) mt.open = true;
   if (typeof LS !== "undefined") clearTimeout(LS.timer);
   if (typeof VI !== "undefined") clearTimeout(VI.timer);
-  if (typeof RV !== "undefined") clearTimeout(RV.timer);
   if (typeof RF !== "undefined") clearTimeout(RF.timer);
   if (typeof SI !== "undefined") clearTimeout(SI.timer);
   if (typeof SM !== "undefined") clearTimeout(SM.timer);
-  if (key !== "review") { const m = $("#main"); if (m) delete m.dataset.rv; }
-  if (key !== "project") document.querySelectorAll(".proj.active").forEach(el => el.classList.remove("active"));
+  if (key !== "game") state.game = null;
+  if (key !== "project" && key !== "game") document.querySelectorAll(".gamenav").forEach(el => { el.classList.remove("on"); el.removeAttribute("aria-current"); });
   $("#main").classList.toggle("wide", key === "editor");
   document.body.classList.toggle("edmode", key === "editor"); // the editor takes the whole window
   window.scrollTo(0, 0);
@@ -980,6 +1063,7 @@ function etaLeft(key, p) {
   return left < 60 ? `about ${Math.max(5, Math.ceil(left / 5) * 5)} s left` : left < 3600 ? `about ${Math.round(left / 60)} min left` : `about ${(left / 3600).toFixed(1)} h left`;
 }
 // ---------- Jobs tray: background work stays visible on every screen ----------
+const jobVerb = j => j.type === "render" && !j.deliver ? "Rendering" : JOB_VERB[j.type] || "Working on";
 const JOB_VERB = { analyze: "Analysing", render: "Exporting", lore_index: "Indexing lore for", checksum: "Checking" };
 async function pollJobs() {
   // One loop only: a call while a fetch is in flight just asks for one more pass after it
@@ -1020,12 +1104,12 @@ function renderJobs(list) {
   list = list.filter(j => !mine || j.clip_id !== mine);
   const row = j => {
     const what = j.title ? `“${j.title}”` : j.project || "a stream", live = j.status === "running" || j.status === "queued";
-    const state = j.status === "queued" ? "waiting" : j.status === "running" ? (j.stage === "reframe" ? "framing the camera" : j.type === "analyze" && AN_STAGE[j.stage] ? anStep(j) : pctEta("job:" + j.id, j.progress))
+    const state = j.status === "queued" ? "waiting" : j.status === "running" ? (j.stage === "reframe" ? "framing the camera" : j.stage === "upscale" ? `upscaling with AI ${pctEta("up:" + j.id, j.progress)}` : j.type === "analyze" && AN_STAGE[j.stage] ? anStep(j) : pctEta("job:" + j.id, j.progress))
       : j.status === "succeeded" ? "done" : j.status === "cancelled" ? "cancelled" : "failed";
     const ico = live ? `<span class="spin"></span>` : j.status === "succeeded" ? ic("check") : ic("alert");
     const act = live ? `<button class="ghost icon small" onclick="cancelJob('${j.id}')" aria-label="Cancel" title="Cancel">${ic("x")}</button>`
       : j.status === "succeeded" && j.export_dir ? `<button class="ghost small" onclick="openFolder(${attr(JSON.stringify(j.export_dir))})">Open</button>` : "";
-    return `<div class="job ${j.status}" title="${esc(j.error || "")}">${ico}<div class="grow"><div class="jt">${JOB_VERB[j.type] || "Working on"} ${esc(what)}</div>
+    return `<div class="job ${j.status}" title="${esc(j.error || "")}">${ico}<div class="grow"><div class="jt">${jobVerb(j)} ${esc(what)}</div>
       <div class="js">${esc(state)}</div>${live ? `<i class="jbar"><i style="width:${Math.round((j.progress || 0) * 100)}%"></i></i>` : ""}</div>${act}</div>`;
   };
   const side = $("#jobs"); if (side) side.innerHTML = list.length ? `<h3>Background work</h3>${list.map(row).join("")}` : "";
@@ -1033,8 +1117,8 @@ function renderJobs(list) {
   if (top) {
     const live = list.filter(j => j.status === "running" || j.status === "queued");
     top.hidden = !live.length;
-    top.innerHTML = live.length ? `<span class="spin"></span> ${live.length === 1 ? `${JOB_VERB[live[0].type] || "Working on"} ${esc(live[0].title || live[0].project || "")} · ${live[0].status === "queued" ? "waiting" : pctEta("job:" + live[0].id, live[0].progress)}` : `${live.length} jobs running`}` : "";
-    top.title = live.map(j => `${JOB_VERB[j.type] || "Working on"} ${j.title || j.project}`).join("\n");
+    top.innerHTML = live.length ? `<span class="spin"></span> ${live.length === 1 ? `${jobVerb(live[0])} ${esc(live[0].title || live[0].project || "")} · ${live[0].status === "queued" ? "waiting" : pctEta("job:" + live[0].id, live[0].progress)}` : `${live.length} jobs running`}` : "";
+    top.title = live.map(j => `${jobVerb(j)} ${j.title || j.project}`).join("\n");
   }
 }
 async function cancelJob(id) { try { await api(`/v1/jobs/${id}/cancel`, { method: "POST" }); pollJobs(); } catch (e) { toast(e.message); } }
@@ -1116,26 +1200,168 @@ async function loadStatus() {
 async function loadProjects() {
   const hidden = new Set(await api("/v1/reels/hidden-projects").catch(() => []));
   const ps = (await api("/v1/projects")).filter(p => !hidden.has(p.id)); // reel sources stay in their reel
+  state.pjNames = await api("/v1/games/names").catch(() => state.pjNames || {});
   state.projList = ps; drawProjects();
   return ps;
 }
-const PROJ_SHOWN = 3;
-function drawProjects() {
-  // The 3 newest streams (plus the open one); the rest behind "Show more", remembered per browser
-  const ps = state.projList || [], open = localStorage.getItem("sphura_streams_all") === "1";
-  const shown = open ? ps : ps.filter((p, i) => i < PROJ_SHOWN || state.project?.id === p.id);
-  const more = ps.length - shown.length;
-  $("#projects").innerHTML = ps.length ? shown.map(p => `
-    <div class="proj ${state.project?.id === p.id ? "active" : ""}" onclick="openProject('${p.id}')">
-      <div class="name" title="${esc(p.name)}">${esc(p.name)}</div>
-      <div class="meta">${new Date(p.created_at).toLocaleDateString()}</div>
-    </div>`).join("") + (ps.length > PROJ_SHOWN ? `<button class="ghost small projmore" aria-expanded="${open}" onclick="toggleProjects()">
-      ${open ? "Show less" : `Show ${more} more`} <span aria-hidden="true">${open ? "▴" : "▾"}</span></button>` : "")
-    : `<div class="muted small">No streams yet.</div>`;
+// Streams are grouped by game. The game is the phrase their titles share, so a new game needs
+// no list; words every stream title uses ("live", "day 3") never count as one.
+const PJ_NOISE = new Set("live gameplay walkthrough part day chapter boss bosses fight fights playthrough stream full first time playing final new vs episode ep reel lore video shorts".split(" "));
+const PJ_SMALL = new Set("a an and at for in of on or the to vs".split(" "));
+const pjWords = t => [...t.matchAll(/[\p{L}\p{N}'’]+/gu)].map(m => ({ i: m.index, end: m.index + m[0].length, w: m[0].normalize("NFD").replace(/\p{M}/gu, "").toLowerCase() }));
+const PJ_SHORT = new Set("is it no be by my we up go do me he so as if us".split(" "));
+function pjCase(t) {  // ALL CAPS words are hard to scan; short ones that aren't plain words (RR, NG) stay
+  return t.replace(/[\p{L}\p{N}'’]+/gu, (w, at) => {
+    const l = w.toLowerCase(); if (w === l || w !== w.toUpperCase() || (w.length < 3 && !PJ_SMALL.has(l) && !PJ_SHORT.has(l))) return w;
+    return PJ_SMALL.has(l) && /[\p{L}\p{N},&]\s$/u.test(t.slice(0, at)) ? l : l[0].toUpperCase() + l.slice(1);
+  });
 }
-function toggleProjects() {
-  localStorage.setItem("sphura_streams_all", localStorage.getItem("sphura_streams_all") === "1" ? "0" : "1");
-  drawProjects();
+function pjFind(ws, g) { for (let i = 0; i + g.length <= ws.length; i++) if (g.every((x, k) => ws[i + k].w === x)) return i; return -1; }
+function pjGroups(ps) {
+  let left = ps.map(p => ({ p, ws: pjWords(p.name) })); const out = [];
+  while (left.length > 1) {
+    const seen = new Map();
+    for (const { ws } of left) {
+      const mine = new Set();
+      for (let i = 0; i < ws.length; i++) for (let n = 1; n <= 5 && i + n <= ws.length; n++) {
+        const g = ws.slice(i, i + n).map(x => x.w);
+        if (g.some(w => PJ_NOISE.has(w) || /^\d+$/.test(w)) || PJ_SMALL.has(g[0]) || PJ_SMALL.has(g[n - 1]) || (n === 1 && g[0].length < 5)) continue;
+        mine.add(g.join(" "));
+      }
+      mine.forEach(k => seen.set(k, (seen.get(k) || 0) + 1));
+    }
+    const best = [...seen].filter(([, c]) => c > 1).sort((x, y) => y[1] * y[0].split(" ").length - x[1] * x[0].split(" ").length || y[1] - x[1])[0];
+    if (!best) break;
+    const g = best[0].split(" "), rows = left.filter(x => pjFind(x.ws, g) >= 0);
+    // Most of them carry a longer name ("phantom blade zero"): that is the game, the rest shortened it
+    const long = [...seen].filter(([k, c]) => k.startsWith(best[0] + " ") && c > rows.length / 2).sort((x, y) => y[0].length - x[0].length)[0]?.[0].split(" ");
+    const at = ws => { const w = long && pjFind(ws, long) >= 0 ? long : g, i = pjFind(ws, w); return [ws[i].i, ws[i + w.length - 1].end, w]; };
+    left = left.filter(x => !rows.includes(x));
+    const raw = rows.map(({ p, ws }) => [p, at(ws)]).filter(([, r]) => !long || r[2] === long).map(([p, [i, j]]) => p.name.slice(i, j));
+    const name = raw.find(t => /\p{Ll}/u.test(t) && /[:ö]/u.test(t)) || raw.find(t => /:/.test(t)) || raw.find(t => /\p{Ll}/u.test(t)) || raw[0];
+    out.push({ key: best[0], name: pjCase(name), rows: rows.map(({ p, ws }) => { const [i, j] = at(ws); return { p, name: pjShort(p.name, i, j) }; }) });
+  }
+  if (left.length) out.push({ key: "~other", name: out.length ? "Other" : "All streams", rows: left.map(({ p }) => ({ p, name: pjShort(p.name, 0, 0) })) });
+  return out;
+}
+function pjShort(t, a, b) {  // the title without its game, emoji and the "live gameplay" wording
+  let r = (t.slice(0, a) + " " + t.slice(b)).replace(/[\p{Extended_Pictographic}\u{FE0F}\u{200D}]/gu, " ").replace(/#\w+/g, " ").replace(/\s*[|–-]\s*live\s*$/i, " ");
+  r = r.replace(/^[\s\p{P}\p{S}]*(live gameplay|walkthrough|gameplay)\b/iu, " ").replace(/^[\s|:!?.,_–-]+|[\s|:,_–-]+$/g, "").replace(/\s+/g, " ").replace(/ ([!?,:])/g, "$1");
+  if (/^\([^()]*\)$/.test(r)) r = r.slice(1, -1);
+  return pjCase(r) || t;
+}
+function pjOf(id) {  // from a stream, back to its game
+  const all = state.projList?.length ? pjList() : [], i = all.findIndex(x => x.rows.some(r => r.p.id === id)), g = all[i];
+  return g ? `<button class="ghost gmback" title="All ${esc(g.name)} streams" aria-label="All ${esc(g.name)} streams" onclick="showGame(pjList()[${i}].key)">${ic("back")}</button>` : "";
+}
+const pjKey = g => g.rows.map(r => r.p.id).join();
+// A title that names no game ("Tiger Vanguard deaths…") joins its game by what the analysis found
+async function pjAsk(groups) {
+  const other = groups.find(g => g.key === "~other"); if (!other || groups.length < 2) return;
+  const known = state.pjGame ||= {}, ask = other.rows.filter(r => !(r.p.id in known)); if (!ask.length) return;
+  await Promise.all(ask.map(async r => { known[r.p.id] = await api(`/v1/projects/${r.p.id}/game`).then(g => g.auto ?? g.name ?? "", () => ""); }));
+  state.pjSig = null; drawProjects(); if ($("#gamegrid")) gmDraw();
+}
+function pjPlace(groups) {
+  const known = state.pjGame || {}, other = groups.find(g => g.key === "~other"); if (!other) return groups;
+  other.rows = other.rows.filter(r => {
+    const ws = pjWords(known[r.p.id] || "").map(x => x.w); if (!ws.length) return true;
+    let g = groups.find(x => x !== other && (pjFind(pjWords(x.key), ws) >= 0 || pjFind(ws.map(w => ({ w })), x.key.split(" ")) >= 0));
+    if (!g) groups.push(g = { key: ws.join(" "), name: known[r.p.id], rows: [] });
+    g.rows.push(r); return false;
+  });
+  return groups;
+}
+// Names typed by hand. A renamed game passes its name on to its new streams; a stream corrected
+// on its own moves alone. Two games with one name are one game.
+function pjNamed(groups) {
+  const names = state.pjNames || {}, out = [], same = t => pjWords(t).map(x => x.w).join(" ") || t;
+  const put = g => { const to = g.key !== "~other" && out.find(x => x.key !== "~other" && same(x.name) === same(g.name));
+    if (!to) return out.push(g);
+    if (to.renamed && !g.renamed) to.name = g.name; to.renamed &&= g.renamed; to.keys.push(...g.keys); to.rows.push(...g.rows); };
+  const alone = [];
+  for (const g of groups) {
+    const whole = r => g.key !== "~other" && names[r.p.id]?.group, by = g.rows.find(whole);
+    const rows = g.rows.filter(r => { const n = names[r.p.id]; if (!n || whole(r)) return true; alone.push({ ...r, own: true, to: n.name }); return false; });
+    if (rows.length) put({ key: g.key, keys: [g.key], auto: g.name, name: by ? names[by.p.id].name : g.name, renamed: !!by, rows });
+  }
+  alone.forEach(r => put({ key: "=" + same(r.to), keys: ["=" + same(r.to)], auto: "", name: r.to, renamed: true, rows: [r] }));
+  out.forEach(g => g.rows.sort((x, y) => y.p.created_at.localeCompare(x.p.created_at)));
+  const newest = g => g.key === "~other" ? "" : g.rows[0].p.created_at;
+  return out.sort((x, y) => newest(y).localeCompare(newest(x)));
+}
+function pjList() {
+  const ps = state.projList || [], sig = ps.map(p => p.id + p.name).join() + JSON.stringify(state.pjNames || {});
+  if (state.pjSig !== sig) { state.pjSig = sig; const found = pjPlace(pjGroups(ps)); state.pjGroups = pjNamed(found); pjAsk(found); }
+  return state.pjGroups;
+}
+function drawProjects() {
+  if (state.pjEdit && $("#pjname")) return; // a name is being typed; the list redraws after it
+  const groups = state.projList?.length ? pjList() : [], cur = state.game ? pjFor(state.game)?.key : state.project && groups.find(g => g.rows.some(r => r.p.id === state.project.id))?.key;
+  $("#projects").innerHTML = groups.map((g, i) => `<div class="gamerow" data-i="${i}">` + (state.pjEdit === g.key
+    ? `<input type="text" id="pjname" maxlength="60" value="${attr(g.name)}" placeholder="${attr(g.auto || "Automatic name")}" aria-label="New name for ${attr(g.name)}" title="Enter saves, Esc cancels, empty = automatic name" onkeydown="pjNameKey(event)" onblur="setTimeout(() => this.isConnected && pjEdit(null), 200)">`
+    : `<button class="nav gamenav ${g.key === cur ? "on" : ""}" ${g.key === cur ? `aria-current="page"` : ""} title="${attr(g.name)}" onclick="showGame(pjList()[${i}].key)">
+      <span class="name">${esc(g.name)}</span><span class="cnt">${g.rows.length}</span></button>
+${g.key === "~other" ? "" : `<button class="gameedit" title="Rename" aria-label="Rename ${attr(g.name)}" onclick="pjEdit(pjList()[${i}].key)">${ic("edit")}</button>`}`) + `</div>`).join("")
+    || `<div class="muted small" style="padding:0 8px">No streams yet.</div>`;
+}
+
+const pjFor = key => pjList().find(g => g.keys.includes(key));
+function pjEdit(key) {
+  if (!key && !state.pjEdit) return;
+  state.pjEdit = null; if (key) state.pjEdit = key;
+  drawProjects(); const el = $("#pjname"); if (el) { el.focus(); el.select(); }
+}
+async function pjNameKey(e) {
+  e.stopPropagation(); if (e.isComposing) return;
+  const i = +e.target.closest(".gamerow").dataset.i, g = pjFor(state.pjEdit), back = n => $(`.gamerow[data-i="${n}"] .gameedit`)?.focus();
+  if (e.key === "Escape") { pjEdit(null); back(i); return; }
+  if (e.key !== "Enter" || !g) return;
+  e.preventDefault(); const name = e.target.value.trim().replace(/\s+/g, " "), first = g.rows[0].p.id;
+  if (name === g.name || (!name && !g.renamed && !g.rows.some(r => state.pjNames?.[r.p.id]))) { pjEdit(null); back(i); return; }
+  const here = state.game && pjFor(state.game) === g;
+  pjEdit(null);
+  try { state.pjNames = await api("/v1/games/rename", { method: "POST", body: { name, streams: g.rows.map(r => r.p.id), own: g.rows.filter(r => r.own).map(r => r.p.id) } }); }
+  catch (err) { toast(err.message === "Not Found" ? "Restart SPHURA once to rename games" : err.message, 5000); return; }
+  const n = pjList().findIndex(x => x.rows.some(r => r.p.id === first));
+  if (here && state.game) { state.game = (pjFor(state.game) || pjList()[n]).key; history.replaceState(null, "", "#game/" + encodeURIComponent(state.game)); gmDraw(); }
+  drawProjects(); back(n);
+}
+
+// ---------- One game: every stream of it ----------
+function showGame(key) {
+  if (!edLeaveOk()) return;
+  nav("game"); rlStop(); leaveDownloads(); stopPolling();
+  state.project = null; state.game = key; history.replaceState(null, "", "#game/" + encodeURIComponent(key));
+  $("#main").innerHTML = `<div class="pagehead"><div class="grow"><h1 id="gamename"></h1><div class="sub" id="gamesub"></div></div><button onclick="showNew()">${ic("plus")} Import VOD</button></div><div class="gamegrid" id="gamegrid"></div>`;
+  gmDraw(); loadProjects().then(() => { if (state.game === key && $("#gamegrid")) gmDraw(); }).catch(() => {});
+}
+function gmDraw() {
+  const g = pjFor(state.game), box = $("#gamegrid"); if (!box) return;
+  $("#gamename").textContent = g?.name || "Game"; $("#gamesub").textContent = g ? `${g.rows.length} stream${g.rows.length === 1 ? "" : "s"}, newest first` : "";
+  if (!g) { box.innerHTML = `<div class="empty"><b>No streams here</b>They were removed or moved to another game.</div>`; return; }
+  const sig = pjKey(g); if (box.dataset.sig === sig) return; box.dataset.sig = sig;
+  const twice = n => g.rows.filter(r => r.name === n).length > 1;
+  box.innerHTML = g.rows.map(({ p, name }) => { const d = new Date(p.created_at);
+    return `<button class="gamecard" data-id="${p.id}" title="${esc(p.name)}" onclick="openProject('${p.id}')"><span class="gmpic">${ic("video")}</span>
+      <span class="gmname">${esc(name)}</span><span class="gmmeta">Added ${d.toLocaleDateString("en", { month: "short", day: "numeric", year: "numeric" })}${twice(name) ? ", " + d.toLocaleTimeString("en", { hour: "numeric", minute: "2-digit" }) : ""}<span class="gmmore"></span></span></button>`; }).join("");
+  gmFill(NAV.seq, g.rows.map(r => r.p.id));
+}
+// Length, Shorts and picture arrive after the list, four streams at a time; what's known stays
+async function gmFill(seq, ids) {
+  const seen = state.gmInfo ||= {}, todo = [...ids];
+  const one = async id => {
+    const [as, cl] = await Promise.all([seen[id]?.a || api(`/v1/projects/${id}/assets`).then(x => x[0], () => null), api(`/v1/projects/${id}/clips`).then(x => x.length, () => 0)]);
+    if (as) seen[id] = { a: as };
+    const el = navStale(seq) ? null : document.querySelector(`.gamecard[data-id="${id}"]`); if (!el) return;
+    const len = as?.media_info?.duration_s;
+    $(".gmmore", el).textContent = (len ? " · " + hms(len) : "") + (cl ? ` · ${cl} Short${cl === 1 ? "" : "s"}` : "");
+    if (!as) return;
+    const img = new Image(); img.alt = ""; img.onload = () => $(".gmpic", el)?.replaceChildren(img);
+    img.src = `/v1/lore/frame.jpg?asset=${as.id}&t=${Math.round((len || 0) * .4)}`;
+    await new Promise(r => { img.addEventListener("load", r); img.addEventListener("error", r); });
+  };
+  await Promise.all([1, 2, 3, 4].map(async () => { while (todo.length && !navStale(seq)) await one(todo.shift()); }));
 }
 
 // ---------- New stream ----------
@@ -1147,19 +1373,20 @@ async function showNew() {
   stopPolling(); state.project = null; loadProjects();
   $("#main").innerHTML = `
     <h1>${CF_WORKFLOWS ? "Import VOD" : "New stream"}</h1>
-    <div class="sub">${CF_WORKFLOWS ? "One action: import, analyse, pick the best moments, render Shorts, then review them." : "Pick a recording. SPHURA finds the best moments, then you choose how to cut them."}</div>
+    <div class="sub">${"Pick a recording. SPHURA finds its moments, then Shorts Studio shows every kind of Short it can become."}</div>
     <div class="card">
       <h2>Paste a file path</h2>
       <div class="row"><input type="text" id="path" class="grow" placeholder='D:\\stream\\my recording.mp4'>
         <button class="ghost" onclick="browseVideo(this)">Browse…</button>
-        <button class="primary" onclick="processPath($('#path').value.trim().replace(/^\\"|\\"$/g, ''))">${CF_WORKFLOWS ? "Start workflow" : "Process"}</button>
+        <button class="primary" onclick="processPath($('#path').value.trim().replace(/^\\"|\\"$/g, ''))">${CF_WORKFLOWS ? "Import" : "Process"}</button>
         <button onclick="openInEditor($('#path').value.trim().replace(/^\\"|\\"$/g, ''))" title="Skip the analysis and edit this video yourself">${ic("scissors")} Open in Editor</button></div>
+      ${CF_WORKFLOWS ? `<label class="small" style="display:block;margin-top:10px"><input type="checkbox" id="impmake" ${localStorage.getItem("sphura_impmake") === "1" ? "checked" : ""} onchange="localStorage.setItem('sphura_impmake', this.checked ? 1 : 0)"> Also make the best 4 Shorts right after the analysis</label>` : ""}
     </div>
     ${CF_WORKFLOWS ? `<div class="card">
       <h2>Or import from YouTube</h2>
       <div class="row"><input type="text" id="ytlink" class="grow" placeholder="Paste a YouTube video link"
           onkeydown="if(event.key==='Enter')importYouTube()">
-        <button class="primary" id="ytgo" onclick="importYouTube()">Download &amp; make Shorts</button></div>
+        <button class="primary" id="ytgo" onclick="importYouTube()">Download and import</button></div>
       <label class="small" style="display:block;margin-top:10px"><input type="checkbox" id="ytok"> These are my videos, or I have permission to download and use them</label>
       <div class="small muted" style="margin-top:8px">Playlists and channel videos: <a href="#" onclick="showDownloads('queue');return false">open Downloads</a> · <a href="#" onclick="showPublished('channel');return false">from your channel</a>.</div>
     </div>` : `<div class="card row">
@@ -1190,14 +1417,14 @@ async function browseVideo(btn) {
   finally { btn.disabled = false; }
 }
 
+const impMake = () => localStorage.getItem("sphura_impmake") === "1";
 async function processPath(path) {
   if (!path) return toast("Enter a file path first");
   try {
     if (CF_WORKFLOWS) {
-      toast("One action: importing, analysing and making Shorts…");
-      const r = await api("/v1/workflows", { method: "POST", body: { path } });
-      await loadProjects();
-      toast(r.workflow?.counts?.ready ? "Shorts are ready to review" : "Working in the background — the Review Queue will fill up");
+      toast("Importing…");
+      const r = await api("/v1/workflows", { method: "POST", body: { path, make: impMake() } });
+      await loadProjects(); state.tab = "make";
       openProject(r.project.id);
       return;
     }
@@ -1231,7 +1458,7 @@ async function openInEditor(path = "") {
   }
 }
 
-// Import VOD from YouTube: one link, then the same analysis -> Shorts -> Review Queue run.
+// Import VOD from YouTube: one link, then the same import as a file on this PC.
 async function importYouTube() {
   const url = ($("#ytlink")?.value || "").trim();
   if (!url) return toast("Paste a YouTube link first");
@@ -1247,9 +1474,9 @@ async function importYouTube() {
     if (v.problem) return toast(v.problem);
     const r = await api("/v1/downloads", { method: "POST", body: {
       items: [{ id: v.id, title: v.title, channel: v.channel, duration_s: v.duration_s, thumbnail: v.thumbnail }],
-      confirm_rights: true, workflow: true } });
+      confirm_rights: true, workflow: true, make_shorts: impMake() } });
     if (!r.added) {
-      // Already downloaded before: make the Shorts from the file that is already here.
+      // Already downloaded before: use the file that is already here.
       const data = await api("/v1/downloads");
       const done = data.items.find(d => d.video_id === v.id && d.status === "completed" && d.file_exists);
       if (done) { await dlMakeShorts(done.id); return; }
@@ -1257,10 +1484,10 @@ async function importYouTube() {
       await showDownloads("queue");
       return;
     }
-    toast("Downloading. The Shorts will wait in the Review Queue when ready.");
+    toast("Downloading. It is analysed as soon as it is here.");
     await showDownloads("queue");
   } catch (e) { toast(e.message); }
-  finally { const b = $("#ytgo"); if (b) { b.disabled = false; b.textContent = "Download & make Shorts"; } }
+  finally { const b = $("#ytgo"); if (b) { b.disabled = false; b.textContent = "Download and import"; } }
 }
 
 // Playlists and channels keep their existing picker; just carry the link over.
@@ -1325,14 +1552,21 @@ async function dlWatch(change) {
     const w = change ? await api("/v1/channel-watch", {method: "POST", body: JSON.stringify(change)}) : await api("/v1/channel-watch");
     if (navStale(seq) || !$("#dlwatch")) return;
     const last = w.last_check ? new Date(w.last_check * 1000).toLocaleString() : "not yet";
-    const done = (w.done || []).slice(-3).reverse().map(d => `<a href="#" onclick="openProject('${d.project_id}');return false">${esc(d.title)}</a>`).join(" · ");
+    const done = (w.done || []).slice(-3).reverse().map(d => `<a href="#" onclick="openProject('${d.project_id}');return false">${esc(d.title)}${d.analysis === "waiting" ? " (not analysed)" : ""}</a>`).join(" · ");
     el.innerHTML = `<div class="card row"><div class="grow"><b>Channel watch</b> <span class="muted small">${esc(w.url || "no channel set")} · checked ${esc(last)}${w.waiting ? " · " + w.waiting + " downloading" : ""}</span>
       ${w.last_error ? `<div class="small" style="color:var(--bad,#e5484d)">${esc(w.last_error)}</div>` : ""}
       ${done ? `<div class="small muted">Ready to review: ${done}</div>` : ""}</div>
       <button class="ghost" onclick="dlWatchUrl()">Channel</button>
+      <button class="ghost" title="Automatic: analysis starts as soon as a download finishes. Manual: it waits until you press Analyse." onclick="dlWatch({auto_analyze:${!w.auto_analyze}})">Analysis: ${w.auto_analyze ? "automatic" : "manual"}</button>
+      ${w.to_analyze ? `<button onclick="dlAnalyze()">Analyse now (${w.to_analyze} waiting)</button>` : ""}
       <button class="ghost" onclick="dlWatch({enabled:${!w.enabled}})">${w.enabled ? "Turn off" : "Turn on"}</button>
       <button class="ghost" ${w.enabled ? "" : "disabled"} onclick="api('/v1/channel-watch/run',{method:'POST'}).then(()=>setTimeout(dlWatch,1500))">Check now</button></div>`;
   } catch (e) { console.warn("channel watch", e); }
+}
+async function dlAnalyze() {
+  try { await api("/v1/channel-watch/analyze", {method: "POST", body: "{}"}); toast("Analysis started"); }
+  catch (e) { toast(e.message || "Could not start the analysis"); }
+  dlWatch();
 }
 function dlWatchUrl() {
   const url = prompt("YouTube channel link or @handle"); if (url) dlWatch({url, enabled: true});
@@ -1500,11 +1734,11 @@ function dlRenderQueue(queue) {
   const el = $("#dlqueue");
   if (!queue.length) { el.innerHTML = `<div class="card muted">The queue is empty. Paste a video or playlist link above. Finished downloads move to <a href="#" onclick="dlTab('library');return false">Downloaded videos</a>.</div>`; return; }
   el.innerHTML = `<div class="dllist"><h2>Queue <span class="muted small">${queue.length}</span></h2>${queue.map(d => {
-    const [label, cls] = DST[d.status] || [d.status, "b-maybe"];
-    const live = d.status === "downloading";
+    const live = d.status === "downloading", joining = live && (d.step || "").startsWith("Joining");
+    const [label, cls] = joining ? ["Joining", "b-strong"] : DST[d.status] || [d.status, "b-maybe"];
     const left = d.size_bytes ? Math.max(0, d.size_bytes - (d.done_bytes || 0)) : null;
     const bytes = d.size_bytes ? `${size(d.done_bytes || 0)} of ${size(d.size_bytes)} · ${size(left)} left` : d.total_bytes ? "of " + size(d.total_bytes) : "";
-    const detail = live ? [bytes, speed(d.speed_bps), eta(d.eta_s)].filter(Boolean).join(" · ") : "";
+    const detail = live ? [joining ? "" : bytes, speed(d.speed_bps), eta(d.eta_s)].filter(Boolean).join(" · ") : "";
     const btn = (a, t, p) => `<button class="small ${p ? "" : "ghost"}" onclick="dlAct('${d.id}','${a}')">${t}</button>`;
     const ctl = { downloading: btn("pause", "Pause") + btn("cancel", "Cancel"), queued: btn("pause", "Pause") + btn("remove", "Remove"),
       paused: btn("resume", "Resume", 1) + btn("cancel", "Cancel") + btn("remove", "Remove"),
@@ -1561,11 +1795,9 @@ function dlRenderLibrary(force) {
           <div class="row" style="gap:6px;flex-wrap:wrap">
             ${CF_WORKFLOWS
               ? (d.editing === "shorts"
-                  ? `<button class="primary" ${d.file_exists ? "" : "disabled"} onclick="dlMakeShorts('${d.id}')">Make more Shorts</button>
-                     <button ${d.file_exists ? "" : "disabled"} onclick="dlReview('${d.id}')">Review Shorts</button>
-                     <button ${d.file_exists ? "" : "disabled"} onclick="dlEdit('${d.id}')">Open in editor</button>`
-                  : `<button class="primary" ${d.file_exists ? "" : "disabled"} onclick="dlMakeShorts('${d.id}')">Make Shorts</button>
-                     <button ${d.file_exists ? "" : "disabled"} onclick="dlEdit('${d.id}')">${d.project_id ? "Open editor" : "Edit video"}</button>`)
+                  ? `<button class="primary" ${d.file_exists ? "" : "disabled"} onclick="dlMakeShorts('${d.id}')">Create Shorts</button>
+                     <button onclick="dlShorts('${d.id}')">Your Shorts</button>`
+                  : `<button class="primary" ${d.file_exists ? "" : "disabled"} onclick="dlMakeShorts('${d.id}')">Create Shorts</button>`)
               : `<button class="primary" ${d.file_exists ? "" : "disabled"} onclick="dlEdit('${d.id}')">${d.project_id ? "Open in editor" : "Edit video"}</button>`}
             <button ${d.file_exists ? "" : "disabled"} onclick="dlAct('${d.id}','reveal')">Show in folder</button>${del}</div></div></div>`; }).join("")}</div>`;
 }
@@ -1582,24 +1814,8 @@ async function dlEdit(id) {
     await loadProjects(); openProject(r.project_id);
   } catch (e) { toast(e.message); }
 }
-async function dlMakeShorts(id) {
-  try {
-    toast("One action: analysing, picking moments and making Shorts.");
-    const r = await api(`/v1/downloads/${id}/workflow`, { method: "POST" });
-    await loadProjects();
-    toast(r.workflow?.counts?.ready ? "Shorts are ready to review" : "Working in the background - the Review Queue will fill up");
-    await showReview("all", 90000);
-  } catch (e) { toast(e.message); }
-}
-async function dlReview(id) {
-  try {
-    const r = await api(`/v1/downloads/${id}/review`, { method: "POST" });
-    toast(r.added
-      ? `Added ${r.added} Short${r.added > 1 ? "s" : ""} to the Review Queue.`
-      : "Everything from this video is already in the Review Queue.");
-    await showReview("all");
-  } catch (e) { toast(e.message); }
-}
+async function dlMakeShorts(id) { state.tab = "make"; await dlEdit(id); }
+async function dlShorts(id) { const d = state.dl?.data?.items.find(x => x.id === id); if (d?.project_id) { state.tab = "shorts"; SS.state = "ready"; openProject(d.project_id); } }
 
 // --- settings ---
 function dlToggleSettings() { const el = $("#dlsettings"); el.hidden = !el.hidden; if (!el.hidden) dlRenderSettings(); }
@@ -1643,14 +1859,10 @@ async function openProject(id) {
   stopPolling();
   const p = await api(`/v1/projects/${id}`);
   if (navStale(seq)) return;
-  state.project = p; loadProjects();
-  const tab = (k, label) => `<div class="tab ${state.tab === k ? "active" : ""}" data-tab="${k}" tabindex="0" onclick="setTab('${k}')">${label}<span class="n" id="tn-${k}"></span></div>`;
-  $("#main").innerHTML = `
-    <div class="pagehead"><div class="grow"><h1>${esc(p.name)}</h1><div class="sub" id="psub"></div></div><div class="row" id="pipehead"></div></div>
-    <div id="pipeline"></div>
-    <div class="tabs">${tab("make", "Make Shorts")}${tab("shorts", "Shorts")}${tab("moments", "Moments")}${tab("boss", "Boss Highlights")}</div>
-    <div id="tabbody"></div>`;
-  state._momentsShown = false; refresh();
+  state.project = p; try { localStorage.setItem("sphura_stream", id); } catch { /* private window */ }
+  await (state.projList?.length ? null : loadProjects()); if (navStale(seq)) return;
+  loadProjects();
+  ssShell(p); state._momentsShown = false; refresh();
   // The file line is a detail: it fills in when it arrives and never holds the screen back
   api(`/v1/projects/${id}/assets`).then(assets => {
     if (navStale(seq) || !assets[0] || !$("#psub")) return;
@@ -1668,23 +1880,24 @@ async function openProject(id) {
       const name = prompt("Game name", g.name); if (name === null) return;
       const genre = prompt("Genre (soulslike, action_rpg, action_adventure, fps, battle_royale, fighting, racing, horror, sports, platformer; empty = auto)", g.genre || "");
       if (genre === null) return;
-      const r = await api(`/v1/projects/${id}/game`, {method: "POST", body: JSON.stringify({name, genre})});
+      const r = await api(`/v1/projects/${id}/game`, {method: "POST", body: {name, genre}});
+      loadProjects();
       el.textContent = ` · ${r.name}${r.genre ? " · " + r.label : ""}`;
     };
     $("#psub").appendChild(el);
   }).catch(() => {});
 }
 function setTab(t) {
-  state.tab = t; history.replaceState(null, "", t === "shorts" ? "#shorts" : location.pathname);
+  state.tab = t; history.replaceState(null, "", state.allShorts ? "#shorts/all" : t === "shorts" ? "#shorts" : location.pathname);
   document.querySelectorAll(".tab").forEach(el => el.classList.toggle("active", el.dataset.tab === t));
-  $("#tabbody") && ($("#tabbody").innerHTML = "", delete $("#tabbody").dataset.filter);
+  $("#tabbody") && ($("#tabbody").innerHTML = "", delete $("#tabbody").dataset.sig); SS.key = SS.sig = ""; state._editing = false;
   renderTab();
 }
 async function refresh() {
-  const id = state.project?.id; if (!id) return;
-  try { await refreshOnce(id); NAV.fails = 0; }
+  const id = state.project?.id, all = state.allShorts; if (!id && !all) return;
+  try { if (all) { await renderShorts(); if (state.allShorts) schedule(state._shortsBusy ? 2000 : 0); } else await refreshOnce(id); NAV.fails = 0; }
   catch (e) {
-    if (state.project?.id !== id) return;
+    if (state.project?.id !== id || state.allShorts !== all) return;
     // A failed poll used to end the loop for good: the page then showed old progress forever
     NAV.fails++; console.warn("refresh", e);
     if (NAV.fails === 1) toast(e.message + " Retrying…", 4000);
@@ -1700,12 +1913,12 @@ async function refreshOnce(id) {
   // Redraw Best moments only when the analysis changes: a redraw closes any open dropdown
   const key = an ? `${an.id}|${an.status}` : "";
   if (state.tab === "shorts") await renderShorts();
-  else if (state.tab === "boss") await renderBoss();
+  else if (state.tab === "make") await ssCreate(an);
   else if (!state._momentsShown || state._momKey !== key) { state._momKey = key; await renderMoments(an); }
-  schedule(busy || (state.tab === "shorts" && state._shortsBusy) || (state.tab === "boss" && state._bossBusy) ? 1500 : 0);
+  schedule(busy || (state.tab !== "moments" && state._shortsBusy) ? 1500 : 0);
 }
 function schedule(ms) { stopPolling(); if (ms) { state.timer = pollLater(refresh, EV.up ? Math.max(ms, 5000) : ms); state.timerFn = refresh; } }
-function leaveDownloads() { state.dl = null; if (/^#(downloads|edit\/)/.test(location.hash)) history.replaceState(null, "", location.pathname); }
+function leaveDownloads() { state.dl = null; if (/^#(downloads|edit\/|game\/)/.test(location.hash)) history.replaceState(null, "", location.pathname); }
 function stopPolling() { clearTimeout(state.timer); state.timer = null; state.timerFn = null; }
 function renderTab() { state._momentsShown = false; refresh(); }
 
@@ -1716,7 +1929,7 @@ function renderPipeline(job) {
   head.innerHTML = done ? `<span class="small muted">${ic("check")} Analysed</span><button class="ghost small" onclick="analyze()" title="Find the moments again, e.g. after an update">${ic("refresh")} Re-run</button>` : "";
   if (done) { el.innerHTML = ""; return; }
   if (!job) {
-    el.innerHTML = `<div class="card row"><div class="grow"><b>Analyse this stream</b><div class="small muted">SPHURA listens to the speech, reads the action and judges every moment, then plans the Shorts worth making. About 10–15 min for a 2 h stream.</div></div>
+    el.innerHTML = `<div class="card row"><div class="grow"><b>Analyse this stream</b><div class="small muted">SPHURA listens to the speech, reads the action and judges every moment, then shows every kind of Short it can become. About 10–15 min for a 2 h stream.</div></div>
       <button class="primary" onclick="analyze()">${ic("spark")} Find best moments</button></div>`;
     return;
   }
@@ -1740,23 +1953,17 @@ async function analyze(restart = false) { try { await api(`/v1/projects/${state.
 async function cancelJob(id) { await api(`/v1/jobs/${id}/cancel`, { method: "POST" }); refresh(); }
 
 async function renderMoments(job) {
-  const body = $("#tabbody"); if (!body || state.tab === "shorts") return;
+  const body = $("#tabbody"); if (!body || state.tab !== "moments") return;
   const id = state.project.id;
   let hs = [];
   try { hs = await api(`/v1/projects/${id}/highlights?limit=30`); } catch {}
   $("#tn-moments") && ($("#tn-moments").textContent = hs.length || "");
   if (!hs.length) {
     const busy = job && !["succeeded", "failed", "cancelled"].includes(job.status);
-    body.innerHTML = `<div class="empty"><b>${busy ? "Working on it" : "No moments yet"}</b>${busy ? "Planned Shorts and moments appear here when the analysis finishes." : job ? "The analysis found nothing worth a Short. Try re-running it." : "Analyse the stream first."}</div>`;
+    body.innerHTML = `<div class="empty"><b>${busy ? "Working on it" : "No moments yet"}</b>${busy ? "The moments appear here when the analysis finishes." : job ? "The analysis found nothing worth a Short. Try re-running it." : "Analyse the stream first."}</div>`;
     return;
   }
   state._momentsShown = true;
-  if (state.tab === "make") {
-    body.innerHTML = `<div id="planbox"><div class="card"><span class="spin"></span> Ranking the Shorts worth making…</div></div>
-      <details class="card" style="margin-top:16px"><summary>Other ways to make Shorts <span class="faint">· styles and trend formats</span></summary><div id="makeShorts" style="margin-top:12px">${makeShortsForm(hs)}</div></details>`;
-    planLoad(id);
-    return;
-  }
   const ratings = await api(`/v1/projects/${id}/ratings`);
   let stories = []; try { stories = await api(`/v1/projects/${id}/stories`); } catch {}
   body.innerHTML = `${storiesCard(stories, hs)}<div class="grid">${hs.map(h => momentCard(h, ratings[h.id])).join("")}</div>`;
@@ -1765,71 +1972,7 @@ async function renderMoments(job) {
     if (el) { el.scrollIntoView({ block: "center", behavior: "smooth" }); el.classList.add("flash"); setTimeout(() => el.classList.remove("flash"), 1600); }
   }
 }
-const PL = { data: null, picks: {} };
-function planRow(p, i) {
-  const a = p.appeal || {}, hot = a.lift >= 0.5;
-  const tip = `${p.reason}\n\nHow it's cut: ${p.structure}`;
-  return `<div class="plan">
-    <div class="n">${i + 1}</div>
-    <div style="min-width:0">
-      <div class="row" style="gap:8px"><span class="badge b-viral">${esc(p.format_label)}</span><span class="t">${esc(p.title)}</span></div>
-      <div class="why clamp2" title="${esc(tip)}">${esc(p.reason)}</div>
-      <div class="appeal">
-        ${a.n ? `<span class="${hot ? "hot" : ""}" title="From public YouTube Shorts of this game. Shows what the audience watches, it can't promise views.">${hot ? ic("flame") : ic("trend")} ${esc(a.basis)}</span>` : ""}
-        ${(p.trending || []).length ? `<span class="trend" title="In Shorts trending right now">· trending now: ${esc(p.trending.join(", "))}</span>` : ""}
-        ${p.moments.map(m => `<a href="#" class="faint" onclick="return goMoment('${m.id}')">${hms(m.start_s)}</a>`).join(" ")}
-      </div>
-    </div>
-    <div class="vers">${p.variants.map(v => `<button class="${PL.picks[p.key].has(v.id) ? "on" : ""} ${p.made[v.id] ? "made" : ""}" title="${esc(v.label)}: ${esc(v.about)}${p.made[v.id] ? " (already made)" : ""}"
-      onclick="planPick('${p.key}','${v.id}',!PL.picks['${p.key}'].has('${v.id}'));this.classList.toggle('on')">${v.id}</button>`).join("")}</div>
-  </div>`;
-}
 function goMoment(id) { state._goto = id; setTab("moments"); return false; }
-async function planLoad(id) {
-  try { PL.data = await api(`/v1/projects/${id}/plans`); } catch (e) { PL.data = { plans: [], error: e.message }; }
-  // One clean version each by default; nothing for Shorts already made
-  PL.picks = {};
-  for (const p of PL.data.plans) PL.picks[p.key] = new Set(Object.keys(p.made).length ? [] : p.variants.slice(0, 1).map(v => v.id));
-  planRender();
-}
-function planRender() {
-  const el = $("#planbox"); if (!el || !PL.data) return;
-  const ps = PL.data.plans;
-  if (!ps.length) {
-    el.innerHTML = `<div class="empty"><b>No Short worth making yet</b>${esc(PL.data.error || "No moment here is strong enough on its own. Check Moments, or try the other ways below.")}
-      ${PL.data.error ? `<div class="row"><button onclick="planLoad('${state.project.id}')">${ic("refresh")} Try again</button></div>` : ""}</div>`;
-    return;
-  }
-  const upd = PL.data.research_updated, age = upd ? Math.floor((Date.now() - new Date(upd)) / 864e5) : null;
-  const research = upd ? `YouTube research ${age < 1 ? "from today" : `${age} day${age > 1 ? "s" : ""} old`}${PL.data.research_refreshing ? " · refreshing now" : ""}`
-    : `<a href="#" onclick="showIntel('setup');return false">Add YouTube research</a> to rank by what gets views`;
-  el.innerHTML = `<div class="row" style="margin-bottom:10px"><div class="grow"><h2 style="margin:0">Shorts worth making</h2>
-      <div class="small muted">Best first: how strong the moment is, and how Shorts about it do on YouTube. Each is one continuous beat in 9:16.</div></div>
-      <span class="small faint">${research}</span></div>
-    <label class="small muted row" style="gap:6px;margin:0 0 10px" title="After each analysis, the top Shorts are cut and rendered in their first version, ready to review. Nothing is published.">
-      <input type="checkbox" id="automake" onchange="autoMakeSet(this.checked)"> Make the top 3 automatically after each analysis</label>
-    <div class="plans">${ps.map((p, i) => planRow(p, i)).join("")}
-      <div class="actionbar"><div class="grow small muted" id="planCount"></div>
-        <span class="seg-note">C clean · A cinematic · B edit</span>
-        <button class="primary" id="planGo" onclick="planMake()">${ic("scissors")} Make selected</button></div></div>`;
-  planCount(); autoMakeLoad();
-}
-function planPick(key, v, on) { PL.picks[key][on ? "add" : "delete"](v); planCount(); }
-function planCount() {
-  const n = Object.values(PL.picks).reduce((a, s) => a + s.size, 0);
-  const el = $("#planCount"); if (el) el.textContent = `${n} Short${n === 1 ? "" : "s"} to make`;
-  const b = $("#planGo"); if (b) b.disabled = !n;
-}
-async function planMake() {
-  const picks = Object.entries(PL.picks).filter(([, s]) => s.size).map(([key, s]) => ({ key, variants: [...s] }));
-  const game = ($("#game") && $("#game").value.trim()) || localStorage.getItem("cf_game") || "";
-  const b = $("#planGo"); if (b) { b.disabled = true; b.innerHTML = `<span class="spin"></span> Starting…`; }
-  try {
-    await api(`/v1/projects/${state.project.id}/plans`, { method: "POST", body: { picks, game } });
-    toast("Cutting your Shorts. They appear in Shorts as they finish.");
-    state.styleFilter = "stories"; localStorage.setItem("cf_style_filter", "stories"); setTab("shorts");
-  } catch (e) { toast(e.message); if (b) { b.disabled = false; b.innerHTML = `${ic("scissors")} Make selected`; } }
-}
 const STORY_KIND = { boss: "Boss fight", combat: "Fight", story: "Story", unexpected: "Unexpected" };
 const FORMAT_LABEL = { story: "story", combat: "combat", boss: "boss", unexpected: "unexpected", lore: "lore", discovery: "discovery" };
 function storiesCard(stories, hs) {
@@ -1901,153 +2044,38 @@ async function rate(cid, good) {
   state._momentsShown = false; refresh();
 }
 
-function makeShortsForm(hs) {
-  const game = localStorage.getItem("cf_game") || "";
-  const worthy = hs.filter(h => h.tier === "top" || h.tier === "strong").length;
-  return `<div id="trendbox"></div>
-    <div class="row"><h2 class="grow">Make Shorts</h2><button onclick="trendOpen()" title="Shorts from your moments in the kinds of Shorts that get the most views for this game, from public YouTube research">${ic("trend")} Formats that get views</button></div>
-    <div class="muted small">${worthy} moment${worthy === 1 ? "" : "s"} rated TOP/STRONG. Pick one or more styles:</div>
-    <div class="styles">${Object.entries(STYLE_INFO).map(([k, [name, desc]]) => `
-      <div class="style ${state.styles.has(k) ? "on" : ""}" onclick="toggleStyle('${k}', this)"><b>${name}</b><span class="small muted">${desc}</span>
-        ${lengthPicker(k)}</div>`).join("")}</div>
-    <div class="row">
-      <label>Game <input type="text" id="game" value="${esc(game)}" placeholder="e.g. Phantom Blade Zero" style="width:220px"></label>
-      <label>Moments <input type="number" id="top" value="4" min="1" max="20" style="width:70px"></label>
-
-      <label class="small"><input type="checkbox" id="maybe"> include MAYBE moments</label>
-      <label class="small"><input type="checkbox" id="plain"> no effects</label>
-      <label class="small" title="White meme-style caption bar on top of Hype and Cinematic Shorts too. Unticked: each Short keeps its own setting (change it in the editor)."><input type="checkbox" id="cbar" ${localStorage.getItem("cf_cbar") === "1" ? "checked" : ""} onchange="localStorage.setItem('cf_cbar', this.checked ? '1' : '')"> caption bar on Hype/Cinematic</label>
-      <div class="grow"></div>
-      <button class="primary" onclick="makeShorts()">Make Shorts</button>
-    </div>`;
+// Picking several Shorts to delete; Shift picks everything between two boxes
+const SHP = { pid: null, ids: new Set(), last: null, busy: false };
+const shpAll = () => [...document.querySelectorAll(".short")].map(e => e.dataset.id);
+function shpPick(id, on, shift) {
+  const all = shpAll(), a = all.indexOf(SHP.last), b = all.indexOf(id);
+  for (const x of shift && a >= 0 ? all.slice(Math.min(a, b), Math.max(a, b) + 1) : [id]) SHP.ids[on ? "add" : "delete"](x);
+  SHP.last = id; shpDraw();
 }
-function toggleStyle(k, el) { state.styles.has(k) ? state.styles.delete(k) : state.styles.add(k); el.classList.toggle("on"); }
-
-const LEN_OPTS = [["", "Auto"], ["15", "up to 15 s"], ["20", "up to 20 s"], ["30", "up to 30 s"], ["45", "up to 45 s"], ["58", "up to 58 s (under 1 min)"], ["90", "up to 90 s"], ["custom", "Custom…"]];
-const LEN_AUTO = { hype: "Auto: the whole moment", meme: "Auto: ~20 s", cinematic: "Auto: ~20 s" };
-function lengthPicker(k) {
-  const v = localStorage.getItem("cf_len_" + k) || "", c = localStorage.getItem("cf_lenc_" + k) || "25";
-  return `<div class="row small" style="margin-top:8px;gap:6px" onclick="event.stopPropagation()" title="${LEN_AUTO[k] || "Auto"}. A limit: each Short keeps the length its moment needs, and only longer moments are cut down.">Max length
-    <select id="slen-${k}" style="width:auto;padding:4px 6px" onchange="localStorage.setItem('cf_len_${k}', this.value); $('#slenc-${k}').hidden = this.value !== 'custom'">
-      ${LEN_OPTS.map(([x, l]) => `<option value="${x}" ${x === v ? "selected" : ""}>${l}</option>`).join("")}</select>
-    <input type="number" id="slenc-${k}" min="5" max="180" step="1" style="width:62px;padding:4px 6px" value="${esc(c)}" ${v === "custom" ? "" : "hidden"}
-      onchange="localStorage.setItem('cf_lenc_${k}', this.value)"></div>`;
+function shpEvery(on) { SHP.ids = new Set(on ? shpAll() : []); shpDraw(); }
+function shpDraw() {
+  const el = $("#shbar"), all = shpAll(), n = SHP.ids.size; if (!el) return;
+  document.querySelectorAll(".short").forEach(e => { const on = SHP.ids.has(e.dataset.id); e.classList.toggle("picked", on); $(".shpick input", e).checked = on; });
+  if (!$("#shpall")) el.innerHTML = `<label><input type="checkbox" id="shpall" onchange="shpEvery(this.checked)"> Select all</label><span class="grow small muted" id="shpn" aria-live="polite"></span>
+    <button class="ghost" id="shpclear" onclick="shpEvery(false)">Clear</button><button class="primary" id="shpok" onclick="shpApprove()"></button><button id="shpdel" onclick="shpDelete()"></button>`;
+  const box = $("#shpall"); box.checked = n > 0 && n === all.length; box.indeterminate = n > 0 && n < all.length;
+  $("#shpn").textContent = n ? `${n} of ${all.length} selected` : "";
+  $("#shpclear").hidden = !n; const ok = $("#shpok"); ok.hidden = !n || SS.state !== "ready"; ok.disabled = SHP.busy; ok.innerHTML = `${ic("check")} Approve ${n}`;
+  const d = $("#shpdel"); d.hidden = !n; d.disabled = SHP.busy;
+  d.innerHTML = SHP.busy ? `<span class="spin"></span> Deleting…` : `${ic("trash")} Delete ${n}`;
 }
-function shortLengths() {
-  const out = {};
-  for (const k of Object.keys(STYLE_INFO)) {
-    const v = $("#slen-" + k)?.value;
-    const n = !v ? null : v === "custom" ? +$("#slenc-" + k).value : +v;
-    out[k] = n >= 5 && n <= 180 ? n : null;
-  }
-  return out;
+async function shpApprove() {
+  if (SHP.busy) return; SHP.busy = true; shpDraw(); let bad = "";
+  for (const id of [...SHP.ids]) { try { await api(`/v1/clips/${id}/approve`, { method: "POST" }); SHP.ids.delete(id); } catch (e) { bad = e.message; } }
+  SHP.busy = false; toast(bad || "Approved and saved in your Shorts folder"); refresh(); ssBadge();
 }
-
-async function makeShorts() {
-  const game = $("#game").value.trim(); localStorage.setItem("cf_game", game);
-  try {
-    await api(`/v1/projects/${state.project.id}/shorts`, { method: "POST", body: {
-      styles: [...state.styles], top: +$("#top").value || 4, game: game || null,
-      include_maybe: $("#maybe").checked, plain: $("#plain").checked, lengths: shortLengths(),
-      caption_bar: $("#cbar").checked ? true : null } });
-    state.styleFilter = "old"; localStorage.setItem("cf_style_filter", "old");
-    state._shortsBusy = true; setTab("shorts"); toast("Making your Shorts…");
-  } catch (e) { toast("Error: " + e.message); }
-}
-
-async function renderShorts() {
-  const body = $("#tabbody"); if (!body) return;
-  // Fetched together: the list, ratings and music (cached) were awaited one after another
-  const pid = state.project.id;
-  const ratingsP = api(`/v1/projects/${pid}/ratings`).catch(() => ({}));
-  const musicP = loadMusic().catch(() => null);
-  const s = await api(`/v1/projects/${pid}/shorts`);
-  if (state.project?.id !== pid || state.tab !== "shorts") return;  // left while loading
-  const b = s.batch;
-  const making = s.shorts.filter(c => c.music.work && c.music.work.busy).length;
-  state._shortsBusy = !!(b && b.running) || s.rendering > 0 || making > 0;
-  let head = "";
-  $("#tn-shorts") && ($("#tn-shorts").textContent = s.shorts.filter(c => c.plan).length || "");
-  if (b && b.error) head = `<div class="card row"><div class="grow"><b class="err">Making Shorts failed</b><div class="small err">${esc(b.error)}</div></div><button onclick="setTab('make')">${ic("refresh")} Try again</button></div>`;
-  else if (state._shortsBusy) {
-    const pct = s.progress.length ? Math.round(s.progress.reduce((a, p) => a + p.progress, 0) / s.progress.length * 100) : 0;
-    head = `<div class="card"><div class="row"><span class="spin"></span> <b>${b && b.running ? esc(b.step) : s.rendering ? `Rendering ${s.rendering} Short${s.rendering > 1 ? "s" : ""}… ${pctEta("shorts:" + state.project.id, pct / 100)}` : `Making music for ${making} Short${making > 1 ? "s" : ""}… the first one after a restart can take a few minutes while the AI music model loads`}</b>
-</div>
-      ${pct ? `<div class="overall" style="margin-top:10px"><i style="width:${pct}%"></i></div>` : ""}<div class="muted small" style="margin-top:6px">New Shorts appear below as they finish.</div></div>`;
-  } else if (b && b.folder) {
-    head = `<div class="row small muted" style="margin-bottom:12px"><span class="grow">${ic("check")} Saved to <b style="color:var(--text)">${esc(b.folder)}</b>, each with a .txt of its title, description and hashtags</span>
-      <button class="small" data-path="${esc(b.folder)}" onclick="openFolder(this.dataset.path)">${ic("folder")} Open folder</button></div>`;
-  }
-  const filter = ["old", "lore"].includes(state.styleFilter) && !s.shorts.some(c => shortIn(c, state.styleFilter)) ? "stories" : state.styleFilter;
-  const visible = s.shorts.filter(c => shortIn(c, filter)).sort((a, b) => b.created - a.created);
-  const shown = new Set([...body.querySelectorAll(".short")].map(e => e.dataset.key));
-  const keys = visible.map(c => c.id + ":" + c.modified);
-  const sameFilter = body.dataset.filter === filter && body.dataset.total === String(s.shorts.length);
-  if (state._editing || (sameFilter && keys.length === shown.size && keys.every(k => shown.has(k)))) { $("#shortsHead") && ($("#shortsHead").innerHTML = head); return; }
-  const [ratings] = await Promise.all([ratingsP, musicP]);
-  if (state.project?.id !== pid || state.tab !== "shorts") return;
-  body.dataset.filter = filter; body.dataset.total = String(s.shorts.length);
-  const bar = s.shorts.length ? filterBar(s.shorts) : "";
-  let list;
-  if (visible.length) list = `<div class="shorts">${visible.map(c => shortCard(c, ratings[c.candidate_id])).join("")}</div>`;
-  else if (state._shortsBusy) list = "";
-  else list = `<div class="empty"><b>No ${s.shorts.length ? "new " : ""}Shorts yet</b>Pick the ones worth making and SPHURA cuts them.<div class="row"><button class="primary" onclick="setTab('make')">${ic("scissors")} Make Shorts</button></div></div>`;
-  body.innerHTML = `<div id="shortsHead">${head}</div>${bar}${list}`;
-}
-
-// Boss fights have their own flow: boss bars, parries, entrances and finishers only.
-// It reuses the reel review screen for preview, trim, reorder and render.
-const BOSS_STATUS = { picking: "Reading boss fights", review: "Ready to review", rendering: "Generating", done: "Done" };
-async function renderBoss() {
-  const body = $("#tabbody"); if (!body) return;
-  const pid = state.project.id;
-  let reels = [];
-  try { reels = await api(`/v1/projects/${pid}/boss-reels`); } catch (e) { body.innerHTML = `<div class="card err">${esc(e.message)}</div>`; return; }
-  if (state.project?.id !== pid || state.tab !== "boss") return;
-  state._bossBusy = reels.some(r => r.status === "picking" || r.status === "rendering");
-  $("#tn-boss") && ($("#tn-boss").textContent = reels.length || "");
-  body.innerHTML = `
-    <div class="card"><div class="row">
-      <div class="grow"><h2 style="margin:0">Boss fight highlights</h2>
-        <div class="small muted">Bosses only: entrances, parry chains, the cleanest exchanges and the finisher, with the aftermath. Regular enemies, cutscenes and deaths stay out. Everything below is editable before export.</div></div>
-      <button class="primary" onclick="bossNew(this)">${ic("plus")} New boss montage</button></div></div>
-    ${reels.length ? reels.map(r => `
-      <div class="rec"><div class="grow"><div class="name">${esc(r.name)}</div>
-        <div class="small muted">${esc(BOSS_STATUS[r.status] || r.status)} · ${r.moments} boss moment${r.moments === 1 ? "" : "s"} · ${r.picks} in the cut${r.created_at ? " · " + new Date(r.created_at).toLocaleString() : ""}</div></div>
-        <button onclick="openReel('${r.id}', 3)">${r.status === "done" ? "Open" : "Review"}</button>
-        <button class="ghost" onclick="bossDelete('${r.id}')">Delete</button></div>`).join("")
-      : `<div class="empty"><b>No boss montage yet</b>SPHURA reads the boss bar, parry timing and the AI's boss verdicts from this project's footage, then builds a montage you can trim and rearrange.<div class="row"><button class="primary" onclick="bossNew(this)">${ic("spark")} Find the boss fights</button></div></div>`}`;
-}
-async function bossNew(btn) {
-  if (btn) { btn.disabled = true; btn.textContent = "Starting…"; }
-  try {
-    const r = await api(`/v1/projects/${state.project.id}/boss-reels`, { method: "POST" });
-    openReel(r.id, 3);
-  } catch (e) { toast(e.message); if (btn) { btn.disabled = false; btn.textContent = "New boss montage"; } }
-}
-async function bossDelete(id) {
-  if (!await askBox({ title: "Delete this boss montage?", ok: "Delete montage", danger: true, body: "The exported video and your original files stay. Only this montage and its edit are removed." })) return;
-  try { await api(`/v1/reels/${id}`, { method: "DELETE" }); toast("Deleted"); renderBoss(); } catch (e) { toast(e.message); }
-}
-
-// New (planned, one-beat) Shorts by default; everything made the old way sits under "Old"
-function shortIn(c, k) {
-  if (k === "all") return true;
-  if (k === "stories") return !!c.plan;
-  if (k === "lore") return !!c.lore;
-  if (k === "old") return !c.plan && !c.lore;
-  return !c.plan && !c.lore && (k === "formats" ? !!c.trend : !c.trend && c.style === k);
-}
-function filterBar(all) {
-  const count = k => all.filter(c => shortIn(c, k)).length;
-  if (!count("old") && !count("lore")) return "";
-  const opts = [["stories", "New"], ["old", "Older"], ["lore", "Lore"]].filter(([k]) => k === "stories" || count(k));
-  return `<div class="filters">${opts.map(([k, label]) => `
-    <button class="chip ${state.styleFilter === k ? "on" : ""}" onclick="setStyleFilter('${k}')">${label} <span>${count(k)}</span></button>`).join("")}</div>`;
-}
-function setStyleFilter(k) {
-  state.styleFilter = k; localStorage.setItem("cf_style_filter", k);
-  $("#tabbody").dataset.filter = ""; renderShorts();
+async function shpDelete() {
+  const ids = [...SHP.ids], n = ids.length; if (!n || SHP.busy) return;
+  if (!confirm(`Delete ${n} Short${n > 1 ? "s" : ""} and ${n > 1 ? "their video files" : "its video file"} for good?\n\nThey don't go to the Recycle Bin. Your VOD and anything on YouTube stay.`)) return;
+  SHP.busy = true; shpDraw(); let bad = 0, why = "";
+  for (const id of ids) { try { await api(`/v1/clips/${id}`, { method: "DELETE" }); SHP.ids.delete(id); } catch (e) { bad++; why = e.message; } }
+  SHP.busy = false; shpDraw();
+  toast(bad ? `${n - bad} deleted, ${bad} couldn't be: ${why}` : `${n} Short${n > 1 ? "s" : ""} deleted`); refresh();
 }
 
 function planBadge(c) {
@@ -2062,24 +2090,34 @@ async function chooseVersion(id) {
 
 function shortCard(c, rating) {
   const p = c.publish || {}, title = p.youtube_title || c.title;
-  return `<div class="short ${c.chosen ? "chosen" : ""}" data-key="${c.id}:${c.modified}">
-    <video src="${c.video_url}?v=${Math.round(c.modified)}" poster="/v1/clips/${c.id}/poster.jpg?v=${Math.round(c.modified)}" controls preload="none" playsinline></video>
+  return `<div class="short ${c.chosen ? "chosen" : ""}" data-id="${c.id}" data-key="${c.id}:${c.modified}">
+    <label class="shpick" title="Select (Shift selects a range)"><input type="checkbox" aria-label="Select ${esc(title)}" onclick="shpPick('${c.id}', this.checked, event.shiftKey)"></label>
+    ${c.video_url ? `<video src="${c.video_url}?v=${Math.round(c.modified)}" poster="/v1/clips/${c.id}/poster.jpg?v=${Math.round(c.modified)}" controls preload="none" playsinline></video>`
+      : `<div class="shpic">${ic("video")}<img alt="" loading="lazy" src="/v1/lore/frame.jpg?asset=${c.asset_id}&t=${c.at_s}" onerror="this.remove()"></div>`}
     <div class="body">
-      <div class="row" style="gap:6px">${c.plan ? planBadge(c) : `<span class="badge b-${c.style}">${c.style}</span>`}${c.trend ? `<span class="badge b-viral" title="${esc(c.trend.label)} format${c.trend.evidence && c.trend.evidence.n ? `, ${c.trend.evidence.n} researched Shorts with a median of ${siNum(c.trend.evidence.median_views)} views` : ""}">${esc(c.trend.label)}</span>` : ""}
+      <div class="row" style="gap:6px">${c.plan ? planBadge(c) : `<span class="badge">${esc(c.made_by || c.style)}</span>`}${c.trend && !c.made_by ? `<span class="badge b-viral" title="${esc(c.trend.label)} format${c.trend.evidence && c.trend.evidence.n ? `, ${c.trend.evidence.n} researched Shorts with a median of ${siNum(c.trend.evidence.median_views)} views` : ""}">${esc(c.trend.label)}</span>` : ""}
         <span class="grow"></span><span class="meta">${c.duration_s}s · ${c.aspect}</span></div>
       <b class="clamp2" title="${esc(title)}">${esc(title)}</b>
+      ${state.allShorts ? `<a href="#" class="small muted clamp1" title="Open this stream" onclick="state.tab='shorts';openProject('${c.project_id}');return false">${esc(c.project)}</a>` : ""}
+      ${c.error ? `<div class="small err">${esc(c.error)}</div>` : c.progress ? `<div class="small"><span class="spin"></span> Rendering ${Math.round((c.progress.progress || 0) * 100)}%</div>` : c.stale && c.state !== "working" ? `<div class="small muted">Edited after this render. Approving renders it again.</div>` : ""}
+      ${c.youtube?.status ? `<div class="small muted">YouTube: ${esc(c.youtube.status)}${c.youtube.error ? " · " + esc(c.youtube.error) : ""}</div>` : ""}
       <div class="small muted">${c.text ? `On screen: <span class="ontext">${esc(c.text)}</span>` : "No on-screen text"}${p.edited ? " · edited" : ""}${c.voiceover ? " · voice-over" : ""}</div>
-      ${musicControls(c, (musicCache && musicCache.tracks) || [])}
+      ${c.film?.why?.length || c.film?.note ? `<details class="small muted"><summary>Why it is cut this way</summary>${[...(c.film.why || []), c.film.note].filter(Boolean).map(w => `<p>${esc(w)}</p>`).join("")}</details>` : ""}
+      ${c.film && !c.film.narrated ? `<div class="small muted">${ic("music")} Its own score, written to the cut</div>` : musicControls(c, (musicCache && musicCache.tracks) || [])}
       <div class="copyrow" style="margin-top:auto;gap:0">
         <button class="ghost icon" data-tip="Copy title" data-t="${esc(title)}" onclick="copy(this.dataset.t, 'Title')">${ic("copy")}</button>
         <button class="ghost icon" data-tip="Copy description + hashtags" data-t="${esc((p.description || "") + "\n\n" + (p.hashtags || ""))}" onclick="copy(this.dataset.t, 'Description')">${ic("text")}</button>
         <button class="ghost icon" data-tip="Title, description, on-screen text" onclick="toggleEdit('${c.id}')">${ic("edit")}</button>
-        <button class="ghost icon" data-tip="Voice-over${c.voiceover ? " (on)" : ""}" style="${c.voiceover ? "color:var(--accent)" : ""}" onclick="toggleVoice('${c.id}')">${ic("mic")}</button>
-        <button class="ghost icon" data-tip="Show file" onclick="reveal('${c.id}')">${ic("folder")}</button>
+        <button class="ghost icon" data-tip="Voice-over${c.voiceover ? " (on)" : ""}" style="${c.voiceover ? "color:var(--accent)" : ""}" data-name="${esc(c.project)}" onclick="SS.voName=this.dataset.name;toggleVoice('${c.id}')">${ic("mic")}</button>
+        ${c.video_url ? `<button class="ghost icon" data-tip="Show file" onclick="reveal('${c.id}')">${ic("folder")}</button>` : ""}
+        ${c.again && c.state !== "working" ? `<button class="ghost icon" data-tip="Another version" onclick="ssAct('again','${c.id}',this)">${ic("refresh")}</button>` : ""}
+        ${c.film && c.state !== "working" ? `<button class="ghost icon" data-tip="Change it in words" onclick="sfChange('${c.id}')">${ic("spark")}</button>` : ""}
+        ${c.film && !c.film.narrated && c.state !== "working" ? `<button class="ghost icon" data-tip="Fit its music to the cut again" onclick="sfScore('${c.id}',this)">${ic("music")}</button>` : ""}
         <button class="ghost icon" data-tip="Delete this Short" onclick="deleteShort('${c.id}')">${ic("trash")}</button>
-        <button class="ghost icon" data-tip="Publish to YouTube" onclick="pbOpen('clip','${c.id}')">${ic("export")}</button>
+        ${c.video_url && c.state !== "exported" ? `<button class="ghost icon" data-tip="Publish to YouTube" onclick="pbOpen('clip','${c.id}')">${ic("export")}</button>` : ""}
       </div>
       <div class="edit" id="vo-${c.id}" hidden></div>
+      <div class="edit" id="chg-${c.id}" hidden></div>
       <div class="edit" id="edit-${c.id}" hidden>
         <label class="small muted">On-screen text <span class="faint">(empty for none)</span></label>
         <input type="text" maxlength="120" id="et-${c.id}" value="${esc(c.text)}">
@@ -2091,11 +2129,11 @@ function shortCard(c, rating) {
           <button class="ghost" onclick="toggleEdit('${c.id}')">Cancel</button></div>
       </div>
       <div class="vote" style="align-items:center">
-        <button class="primary" onclick="openEditor('${c.id}')" title="Trim, add footage, text and effects">${ic("scissors")} Edit</button>
+        ${ssActions(c)}
         ${c.plan && !c.chosen ? `<button onclick="chooseVersion('${c.id}')" title="Mark this version as the one to post">${ic("check")} Choose</button>` : ""}
         <span class="grow"></span>
-        <button class="icon ${rating === true ? "on-good" : ""}" onclick="rateShort('${c.candidate_id}', true)" title="More Shorts like this">${ic("up")}</button>
-        <button class="icon ${rating === false ? "on-bad" : ""}" onclick="rateShort('${c.candidate_id}', false)" title="Fewer Shorts like this">${ic("down")}</button>
+        ${c.candidate_id && state.project ? `<button class="icon ${rating === true ? "on-good" : ""}" onclick="rateShort('${c.candidate_id}', true)" title="More Shorts like this">${ic("up")}</button>
+        <button class="icon ${rating === false ? "on-bad" : ""}" onclick="rateShort('${c.candidate_id}', false)" title="Fewer Shorts like this">${ic("down")}</button>` : ""}
       </div>
     </div></div>`;
 }
@@ -2213,7 +2251,7 @@ async function uploadMusic(files) {
 
 function musicControls(c, tracks) {
   const m = c.music || {};
-  const opts = [...(m.choice === "auto" ? [["auto", "Kept from before"]] : []), ["none", "No music"], ["score", "New SPHURA music (makes a different track each time)"], ...tracks.map(t => [t.path, t.name + (t.bpm ? ` · ${t.bpm} BPM` : "")])];
+  const opts = [...(m.choice === "auto" ? [["auto", "Kept from before"]] : []), ["none", "No music"], ...tracks.map(t => [t.path, t.name + (t.bpm ? ` · ${t.bpm} BPM` : "")])];
   const vol = m.gain_db ?? (c.style === "cinematic" ? -7 : c.style === "meme" ? -16 : -15);
   return `<div class="musicrow">
     <span class="small muted">${ic("music")} ${m.score ? `${m.score.ai ? "AI music" : "SPHURA score"} · ${esc(m.score.label || MOOD_LABEL[m.score.mood] || m.score.mood)} · ${m.score.bpm} BPM` : m.name ? esc(m.name) : "no music"}${m.choice === "auto" && m.ai && m.name === m.ai.name ? " (AI pick)" : ""}${m.credit ? " · credited" : ""}${m.choice === "none" && m.ai && m.ai.fits_well && m.ai.name ? ` · suggested: ${esc(m.ai.name)}` : ""}</span>
@@ -2275,7 +2313,7 @@ async function showReels() {
   const reels = all.filter(r => (r.kind || "reel") !== "boss");
   const label = { importing: "Adding videos", analysing: "Analysing", picking: "Picking moments", review: "Ready to review", rendering: "Generating", done: "Done" };
   $("#main").innerHTML = `
-    <div class="row"><div class="grow"><h1>Highlight reel</h1>
+    <div class="row"><button class="ghost gmback" title="Shorts Studio" aria-label="Back to Shorts Studio" onclick="showStudio()">${ic("back")}</button><div class="grow"><h1>Highlight reel</h1>
       <div class="sub" style="margin:0">Give SPHURA a bunch of clips or recordings. It finds the best moments across all of them and edits one highlight video: hook first, best moment last, cuts on the beat.</div></div>
       <button class="primary" onclick="rlNew()">+ New highlight reel</button></div>
     <div style="margin-top:16px">${reels.length ? reels.map(r => `
@@ -2315,7 +2353,7 @@ function rlStepList() {
 function rlBack() {
   if (rlIsBoss() && RL.r.project_id) {
     const pid = RL.r.project_id;
-    RL.r = null; rlStop(); state.tab = "boss"; openProject(pid);
+    RL.r = null; rlStop(); state.tab = "shorts"; openProject(pid);
   } else showReels();
 }
 function rlPoll() {
@@ -2340,7 +2378,7 @@ function rlRender() {
   const can = [!busy, r.status === "analysing" || r.status === "picking", !busy && hasM, !busy && hasM, r.status === "rendering", !!r.output && !busy];
   const done = [r.sources.length > 0, hasM, hasM && r.picks_edited, false, !!r.output, false];
   $("#main").innerHTML = `
-    <div class="row"><button onclick="rlBack()">← ${rlIsBoss() ? "Boss highlights" : "All reels"}</button>
+    <div class="row"><button onclick="rlBack()">← ${rlIsBoss() ? "Shorts Studio" : "All reels"}</button>
       <input type="text" class="grow" style="font-size:18px;font-weight:700" value="${esc(r.name)}" onchange="rlCall('', {name: this.value}, 'PATCH')" title="Rename">
       <button class="ghost" onclick="rlDelete('${r.id}')">Delete</button></div>
     <div class="rlsteps">${rlStepList().map(s => `<div class="rlstep ${RL.step === s.step ? "on" : ""} ${done[s.step - 1] && RL.step !== s.step ? "done" : ""} ${can[s.step - 1] && RL.step !== s.step ? "click" : ""}"
@@ -2699,7 +2737,7 @@ async function voInstall(eng) {
     document.querySelectorAll(".vo-setup").forEach(el => el.innerHTML = voSetup(s, el.dataset.voice));
     if (!s.engines[eng].setup.running) {
       clearInterval(VO.timer);
-      if (s.engines[eng].ready) { toast("Voice ready"); if ($("#trendbox") && TR.plan) trendRender(); }
+      if (s.engines[eng].ready) toast("Voice ready");
       else if (s.engines[eng].setup.error) toast(s.engines[eng].setup.error);
     }
   }, 2500);
@@ -2707,8 +2745,8 @@ async function voInstall(eng) {
 function voReady(voice) { return !!(VO.status.voices.find(v => v.id === voice) || {}).ready; }
 const VO_MOODS = ["neutral", "calm", "warm", "reflective", "sad", "tense", "mysterious", "excited", "epic", "angry", "playful", "urgent"];
 function voGame() {
-  const n = (state.project?.name || "").toLowerCase();
-  return /ragnar|god of war|kratos/.test(n) ? "gow" : /phantom ?blade/.test(n) ? "pbz" : (TR.game || "");
+  const n = (state.project?.name || SS.voName || "").toLowerCase();
+  return /ragnar|god of war|kratos/.test(n) ? "gow" : /phantom ?blade/.test(n) ? "pbz" : "";
 }
 function voLines(lines, facts) {
   const fx = Object.fromEntries((facts || []).map(f => [f.id, f]));
@@ -2789,77 +2827,6 @@ async function voApply(id) {
 async function voRemove(id) {
   await api(`/v1/clips/${id}/voiceover`, { method: "DELETE" });
   state._editing = false; state._shortsBusy = true; toast("Voice-over removed. Re-rendering…"); $("#tabbody").innerHTML = ""; refresh();
-}
-
-// ---------- Formats that get views ----------
-const TR = { plan: null, picks: new Set(), game: "" };
-async function trendOpen(game) {
-  const box = $("#trendbox"); if (!box) return;
-  box.innerHTML = `<div class="card"><span class="spin"></span> Matching your moments to the kinds of Shorts that get views… (the AI reads every moment; this can take a minute)</div>`;
-  try { TR.plan = await api(`/v1/projects/${state.project.id}/trending${game ? "?game=" + game : ""}`); }
-  catch (e) {
-    box.innerHTML = `<div class="card"><div class="err">${esc(e.message)}</div><div class="row" style="margin-top:8px">Game:
-      <button onclick="trendOpen('gow')">God of War Ragnarök</button><button onclick="trendOpen('pbz')">Phantom Blade Zero</button>
-      <div class="grow"></div><button onclick="$('#trendbox').innerHTML=''">Close</button></div></div>`; return;
-  }
-  TR.picks = new Set(TR.plan.moments.filter(m => m.suggested).map(m => m.candidate_id));
-  TR.scripts = null; TR.voice = localStorage.getItem("cf_tvoice") ?? "qwen_gamer";
-  await voStatus(true).catch(() => null);
-  trendRender();
-}
-function trendRender() {
-  const p = TR.plan, box = $("#trendbox");
-  const fmts = Object.fromEntries(p.formats.map(f => [f.id, f]));
-  const noResearch = !p.research_count;
-  box.innerHTML = `<div class="card" style="border-color:var(--accent)">
-    <div class="row"><h2 class="grow" style="margin:0">${ic("trend")} Formats that get views · ${esc(p.game_name)}</h2><button onclick="$('#trendbox').innerHTML=''">Close</button></div>
-    <div class="small muted" style="margin:4px 0 10px">Every kind of Short in the research, ranked by its median views for this game, with your moments that fit each one. From ${p.research_count} researched Shorts (updated ${siWhen(p.research_updated)}). Matched by ${p.ai ? esc(p.ai) : "keywords (AI judge off)"}. Titles follow the style of what works; nothing is copied.</div>
-    <div class="row small" data-voice-root="1" style="margin-bottom:6px">${ic("mic")} Voice-over <select id="trVoice" onchange="TR.voice=this.value; localStorage.setItem('cf_tvoice', this.value); TR.scripts=null; trendRender()">${VO.status ? voVoiceOptions(TR.voice, true) : ""}</select>
-      <span class="muted">${TR.voice ? "A narrator adds a hook, a sourced fact and a reaction. You review every script before anything is made. The first line in a natural voice takes a minute while the voice loads." : "Off"}</span></div>
-    ${TR.voice && VO.status ? `<div class="vo-setup" data-voice="${TR.voice}">${voSetup(VO.status, TR.voice)}</div>` : ""}
-    ${noResearch ? `<div class="small" style="color:var(--accent2)">No research yet for this game: open Shorts research and refresh, so formats are backed by evidence.</div>` : ""}
-    ${p.formats.filter(f => f.makeable).map(f => {
-      const ms = p.moments.filter(m => m.format === f.id), ev = f.evidence;
-      return `<div style="margin-top:14px"><div class="row" style="align-items:flex-start"><div class="grow">
-          <b>${esc(f.label)}</b> <span class="badge b-${f.style}">${f.style}</span>${ev.n && ev.n < 5 ? ` <span class="badge b-warn" title="Fewer than 5 researched Shorts of this kind: the numbers could be luck">few examples</span>` : ""} <span class="small muted">~${f.length_s}s · ${esc(f.edit)}</span>
-          <div class="small muted">${ev.n ? `Evidence: ${ev.n} of ${ev.of} researched Shorts, median ${siNum(ev.median_views)} views, median OPS ${ev.median_ops ?? "—"}, typical length ${ev.median_length_s}s. Examples: ${ev.examples.map(x => `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title.slice(0, 50))}</a> (${siNum(x.views)})`).join(" · ")}` : "No researched Shorts in this format yet."}</div></div></div>
-        ${ms.length ? ms.slice(0, 8).map(m => `<label class="row" style="padding:6px 0;border-bottom:1px solid var(--line);gap:10px;cursor:pointer">
-            <input type="checkbox" ${TR.picks.has(m.candidate_id) ? "checked" : ""} onchange="this.checked ? TR.picks.add('${m.candidate_id}') : TR.picks.delete('${m.candidate_id}'); trendCount()">
-            <img src="${m.thumb_url}" style="width:96px;height:54px;object-fit:cover;border-radius:4px" loading="lazy">
-            <div class="grow"><b>${esc(m.title)}</b> <span class="small muted">${hms(m.start_s)} · quality ${m.quality ?? "—"}/10 · match ${Math.round(m.fit * 100)}%</span>
-              <div class="small">${esc(m.why)}</div>${m.dialogue.length ? `<div class="small muted">“${esc(m.dialogue[0].slice(0, 110))}”</div>` : ""}</div>
-            <div class="si-ops" style="width:54px">${m.score}<small>SCORE</small></div></label>
-            ${TR.scripts && TR.scripts[m.candidate_id] && TR.picks.has(m.candidate_id) ? `<div class="tr-script" data-cid="${m.candidate_id}" data-voice-root="1" style="margin:0 0 10px 34px"><select hidden>${voVoiceOptions(TR.voice)}</select>${TR.scripts[m.candidate_id].note ? `<div class="small" style="color:var(--accent2)">${esc(TR.scripts[m.candidate_id].note)}</div>` : ""}${voLines(TR.scripts[m.candidate_id].lines, TR.scripts[m.candidate_id].facts)}</div>` : ""}`).join("") : `<div class="small muted" style="padding:6px 0">None of your moments fit this format.</div>`}</div>`;
-    }).join("")}
-    ${p.formats.filter(f => !f.makeable && f.evidence.n).map(f => `<div class="small muted" style="margin-top:12px">${ic("spark")} <b>${esc(f.label)}</b>: ${f.evidence.n} researched Shorts, median ${siNum(f.evidence.median_views)} views (e.g. ${f.evidence.examples.slice(0, 2).map(x => `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title.slice(0, 45))}</a>`).join(", ")}). ${esc(f.edit)}.</div>`).join("")}
-    <div class="row" style="margin-top:14px"><div class="grow small muted">Score = how well the moment fits (45%) + its quality (30%) + how many views the format gets (25%). Ticked: up to 3 per strong format, 2 per weaker one, plus every moment rated 8+.</div>
-      <button class="primary" id="trendGo" onclick="trendMake()">Make Shorts</button></div></div>`;
-  trendCount();
-}
-function trendCount() {
-  const b = $("#trendGo"); if (!b) return;
-  const n = TR.picks.size, s = n === 1 ? "" : "s";
-  b.textContent = TR.voice && !TR.scripts ? `Write ${n} voice-over script${s}` : `Make ${n} Short${s}${TR.voice ? " with voice-over" : ""}`;
-  b.disabled = !n;
-}
-async function trendMake() {
-  const chosen = TR.plan.moments.filter(m => TR.picks.has(m.candidate_id)).map(m => ({ candidate_id: m.candidate_id, format: m.format }));
-  if (TR.voice && !TR.scripts) {  // step 1 of 2: scripts to review
-    const b = $("#trendGo"); b.disabled = true; b.innerHTML = `<span class="spin"></span> Writing scripts…`;
-    try { TR.scripts = await api(`/v1/projects/${state.project.id}/trending/scripts`, { method: "POST", body: { game: TR.plan.game, voice: TR.voice, picks: chosen } }); }
-    catch (e) { toast(e.message); }
-    trendRender(); document.querySelectorAll(".tr-script").forEach(voWarm); return;
-  }
-  if (TR.voice) { await voStatus(true); if (!voReady(TR.voice)) { toast("Install this voice first"); return; } }
-  const picks = chosen.map(p => {
-    const box = document.querySelector(`.tr-script[data-cid="${p.candidate_id}"]`);
-    return TR.voice && box ? { ...p, voiceover: { voice: TR.voice, lines: voCollect(box) } } : p;
-  });
-  try {
-    await api(`/v1/projects/${state.project.id}/trending`, { method: "POST", body: { game: TR.plan.game, picks } });
-    $("#trendbox").innerHTML = ""; state._shortsBusy = true;
-    state.styleFilter = "old"; localStorage.setItem("cf_style_filter", "old"); setTab("shorts"); toast(`Making ${picks.length} Shorts…`);
-  } catch (e) { toast("Error: " + e.message); }
 }
 
 // ---------- Shorts Intelligence ----------
@@ -3122,7 +3089,7 @@ async function loreLoad() {
 }
 function loreShell() {
   $("#main").innerHTML = `
-    <div class="pagehead"><div class="grow"><h1>Lore Studio</h1><div class="sub">Stories, lore and hidden details, found in your own footage and backed by sources.</div></div>
+    <div class="pagehead"><button class="ghost gmback" title="Shorts Studio" aria-label="Back to Shorts Studio" onclick="showStudio()">${ic("back")}</button><div class="grow"><h1>Lore Studio</h1><div class="sub">Stories, lore and hidden details, found in your own footage and backed by sources.</div></div>
       <div class="row" id="loregames"></div></div>
     <div id="lorewarn"></div>
     <div class="tabs" id="loretabs"></div>
@@ -3852,136 +3819,9 @@ async function viKeep(which) {
   catch (e) { toast(e.message); }
 }
 
-// ---------- Review Queue: the persisted state of every Short ----------
-const RV = { status: "ready", data: null, timer: null, badgeT: null, pendingUntil: 0, playing: null, empty: "" };
-const RV_TABS = [["ready", "Ready"], ["processing", "Processing"], ["approved", "Approved"], ["exported", "Exported"], ["published", "Published"], ["rejected", "Rejected"], ["failed", "Failed"], ["removed", "Removed"]];
-const RV_LABEL = Object.fromEntries(RV_TABS);
-
-async function showReview(status, pendingMs) {
-  nav("review");
-  if (typeof leaveDownloads === "function") leaveDownloads();
-  if (typeof rlStop === "function") rlStop();
-  history.replaceState(null, "", "#review");
-  RV.status = status || RV.status || "ready";
-  RV.playing = null;
-  if (pendingMs) RV.pendingUntil = Date.now() + pendingMs;
-  await rvLoad();
-}
-
-function rvShow(status) { RV.status = status; RV.playing = null; rvLoad(true); }
-
-function rvBadge(counts) {
-  const n = (counts && counts.ready) || 0;
-  const el = $("#rvnav");
-  if (el) el.textContent = n ? String(n) : "";
-}
-
-async function rvBadgeLoad() {
-  try { rvBadge(await api("/v1/review/counts")); } catch {}
-  clearTimeout(RV.badgeT);
-  RV.badgeT = setTimeout(rvBadgeLoad, 15000);
-}
-
-async function rvLoad(force) {
-  clearTimeout(RV.timer);
-  if (RV.playing && !force) return;
-  const el = $("#main");
-  if (!el) return;
-  const seq = NAV.seq;
-  if (!el.dataset.rv) el.innerHTML = `<div class="muted small"><span class="spin"></span> Loading the Review Queue…</div>`;
-  const query = RV.status === "all" ? "?limit=200" : `?status=${encodeURIComponent(RV.status)}&limit=200`;
-  let d;
-  try { d = await api("/v1/review" + query); }
-  catch (e) {
-    if (navStale(seq)) return;
-    if (!el.dataset.rv) el.innerHTML = `<div class="empty"><b>The Review Queue couldn't load</b><span class="err">${esc(e.message)}</span><div class="row"><button class="primary" onclick="rvLoad(true)">Try again</button></div></div>`;
-    else toast(e.message + " Retrying…", 4000);
-    RV.timer = setTimeout(rvLoad, 6000);  // keep trying: a failed poll must not end the queue's updates
-    return;
-  }
-  if (navStale(seq)) return;
-  el.dataset.rv = "1";
-  RV.data = d;
-  const counts = d.counts || {};
-  rvBadge(counts);
-  const tab = (key, label, n) => `<div class="tab ${RV.status === key ? "active" : ""}" tabindex="0" onclick="rvShow('${key}')">${label}<span class="n">${n ?? (counts[key] || "")}</span></div>`;
-  const total = Object.values(counts).reduce((a, b) => a + b, 0);
-  const tabs = RV_TABS.map(([key, label]) => tab(key, label)).join("") + tab("all", "All", total || "");
-  const items = d.items || [];
-  const empty = `<div class="empty"><b>${RV.status === "all" ? "No Shorts yet" : RV.status === "ready" ? "No Shorts ready for review" : "Nothing in " + esc(RV_LABEL[RV.status] || RV.status)}</b>${RV.status === "ready" ? "Make Shorts from a stream and they will wait here for your decision." : "Items move here automatically as their state changes."}${RV.status === "ready" ? `<div class="row"><button class="primary" onclick="showNew()">${ic("plus")} Import VOD</button></div>` : ""}</div>`;
-  RV.empty = empty;
-  el.innerHTML = `<div class="row"><h1 class="grow">Review Queue</h1><button class="ghost" onclick="rvLoad(true)" title="Check again">${ic("refresh")} Refresh</button></div>
-    <div class="sub">Every Short SPHURA makes, with its real state. Approving never uploads.</div>
-    <div class="tabs rvtabs">${tabs}</div>
-    <div class="rvlist" id="rvlist">${items.map(rvCard).join("") || empty}</div>`;
-  const live = (counts.processing || 0) + (counts.approved || 0) > 0;
-  const waiting = (counts.exported || 0) > 0;
-  const pending = Date.now() < RV.pendingUntil;
-  const active = (d.active_workflows || 0) > 0;
-  if ((live || waiting || pending || active) && location.hash.startsWith("#review")) RV.timer = setTimeout(rvLoad, active || pending ? 2000 : live ? 4000 : 10000);
-}
-
-function rvCard(i) {
-  const label = RV_LABEL[i.status] || i.status;
-  const canPlay = !!(i.video_url && i.file_exists);
-  const media = RV.playing === i.id && canPlay
-    ? `<video src="${esc(i.video_url)}" controls autoplay playsinline style="width:100%;aspect-ratio:16/9;background:#000;display:block;object-fit:contain"></video>`
-    : `<div class="thumb" style="background-image:url('${esc(i.thumb_url || "")}');cursor:${canPlay ? "pointer" : "default"}" ${canPlay ? `onclick="rvPlay('${attr(i.id)}')" title="Play this Short"` : ""}>
-        ${i.duration_s ? `<span class="when">${Math.round(i.duration_s)}s</span>` : ""}${canPlay ? `<span class="rvplay">▶</span>` : ""}</div>`;
-  const meta = [i.project, i.style, i.duration_s ? `${i.duration_s}s` : null, i.rank ? `#${i.rank}` : null].filter(Boolean).map(esc).join(" · ");
-  const file = i.file_exists ? (i.stale ? "The file is older than the latest edit" : "Export file ready") : (i.export_path ? "Export file is missing" : "No export file yet");
-  const err = i.error ? `<div class="err small">${esc(i.error)}</div>` : "";
-  const note = i.note ? `<div class="small faint">Note: ${esc(i.note)}</div>` : "";
-  const pub = i.publish ? `<div class="small faint">YouTube: ${esc(i.publish.status || "")}${i.publish.error ? " · " + esc(i.publish.error) : ""}</div>` : "";
-  return `<div class="card" style="padding:0;overflow:hidden;margin:0">${media}
-    <div style="padding:12px">
-      <div class="row" style="gap:8px;align-items:center"><b class="grow" style="font-weight:600">${esc(i.title || "Untitled Short")}</b><span class="rvbadge ${esc(i.status)}">${esc(label)}</span></div>
-      <div class="small muted" style="margin:4px 0">${meta}</div>
-      ${i.stage ? `<div class="small faint">Step: ${esc(i.stage)}</div>` : ""}
-      <div class="small faint">${esc(file)}</div>
-      ${err}${note}${pub}
-      <div class="row" style="gap:6px;flex-wrap:wrap;margin-top:8px">${rvActions(i)}</div>
-    </div>
-  </div>`;
-}
-
-function rvPlay(id) {
-  RV.playing = RV.playing === id ? null : id;
-  clearTimeout(RV.timer);
-  if (RV.playing) {
-    const el = $("#rvlist");
-    if (el && RV.data) el.innerHTML = (RV.data.items || []).map(rvCard).join("") || RV.empty;
-  } else {
-    rvLoad(true);
-  }
-}
-
-function rvActions(i) {
-  const b = [];
-  if (i.video_url && i.file_exists) b.push(`<button onclick="rvPlay('${attr(i.id)}')">${ic(RV.playing === i.id ? "pause" : "play")} ${RV.playing === i.id ? "Pause" : "Play"}</button>`);
-  if (i.clip_id) b.push(`<button onclick="openEditor('${attr(i.clip_id)}')">${ic("edit")} Open</button>`);
-  if (i.status === "ready" || i.status === "approved") b.push(`<button class="primary" onclick="rvAct('approve','${attr(i.id)}')">${ic("check")} Approve</button>`);
-  if (["ready", "approved", "exported"].includes(i.status)) b.push(`<button class="ghost" onclick="rvAct('reject','${attr(i.id)}')">${ic("x")} Reject</button>`);
-  if (i.status === "exported" && i.clip_id) b.push(`<button class="primary" onclick="pbOpen('clip','${attr(i.clip_id)}')">${ic("video")} Publish</button>`);
-  if (i.status === "rejected") b.push(`<button onclick="rvAct('reopen','${attr(i.id)}')">${ic("undo")} Reopen</button>`);
-  if (i.status === "failed") b.push(`<button class="primary" onclick="rvAct('retry','${attr(i.id)}')">${ic("refresh")} Retry</button>`);
-  if (i.publish?.video_id) b.push(`<a class="btn ghost" href="https://youtu.be/${attr(i.publish.video_id)}" target="_blank" rel="noopener">${ic("export")} YouTube</a>`);
-  return b.join("");
-}
-
-async function rvAct(act, id) {
-  if (act === "reject" && !await askBox({ title: "Reject this Short?", ok: "Reject", danger: true, body: "It stays on disk and in the queue. You can reopen it later." })) return;
-  try {
-    const r = await api(`/v1/review/${encodeURIComponent(id)}/${act}`, { method: "POST", body: act === "reject" ? {} : undefined });
-    const msg = act === "approve" ? (r.status === "exported" ? "Approved — export verified" : "Approved — re-rendering") : act === "reject" ? "Rejected" : act === "retry" ? "Retrying" : "Reopened";
-    toast(msg);
-    await rvLoad(true);
-  } catch (e) { toast(e.message); }
-}
-
 // Screen openers remember how to run again (the Try again button) and report any failure
 // that escapes them, so a screen can't stay on "Loading…" without an answer.
-for (const name of ["showNew", "showDownloads", "openProject", "showMusic", "showReels", "openReel", "showIntel", "showLore", "showVoice", "showReview"]) {
+for (const name of ["showNew", "showDownloads", "openProject", "showMusic", "showReels", "openReel", "showIntel", "showLore", "showVoice", "showStudio", "showAllShorts"]) {
   const fn = window[name];
   if (typeof fn !== "function") continue;
   window[name] = function (...args) {
@@ -3993,20 +3833,23 @@ for (const name of ["showNew", "showDownloads", "openProject", "showMusic", "sho
 
 // ---------- Start ----------
 (async () => {
-  loadStatus(); localStorage.removeItem("sphura_theme"); evConnect(); pollJobs(); pbWatch(); rvBadgeLoad();
+  loadStatus(); localStorage.removeItem("sphura_theme"); evConnect(); pollJobs(); pbWatch(); ssBadge();
+  try { $("#moretools").open = localStorage.getItem("sphura_more") === "1"; } catch { /* private window */ }
   const ps = await loadProjects().catch(() => []);
-  if (location.hash.startsWith("#review")) showReview();
+  if (location.hash === "#review" || location.hash === "#shorts/all") showAllShorts();
   else if (location.hash === "#music") showMusic();
   else if (location.hash === "#reels") showReels();
   else if (location.hash === "#lore") showLore();
   else if (location.hash === "#voice") showVoice();
   else if (location.hash === "#storage") showStorage();
   else if (location.hash.startsWith("#published")) showPublished();
+  else if (location.hash.startsWith("#trends")) showTrends();
   else if (location.hash.startsWith("#intel")) showIntel(location.hash.split("/")[1] || "overview");
+  else if (location.hash.startsWith("#game/")) showGame(decodeURIComponent(location.hash.slice(6)));
   else if (location.hash.startsWith("#reel/")) openReel(location.hash.slice(6));
   else if (location.hash.startsWith("#edit/")) openEditor(location.hash.slice(6));
   else if (location.hash.startsWith("#downloads")) showDownloads(location.hash === "#downloads/library" ? "library" : "queue");
-  else if (ps.length) openProject(ps[0].id); else showNew();
+  else if (ps.length) showStudio(); else showNew();
 })();
 </script>
 </body>

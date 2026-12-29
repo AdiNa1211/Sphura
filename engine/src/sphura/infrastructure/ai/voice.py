@@ -31,9 +31,14 @@ VOICES: dict[str, tuple[str, str, str, str, str]] = {
     "qwen_story": ("", "en", "English · Storyteller (natural)", "en", "qwen"),
     "en_michael": ("am_michael", "en-us", "English · Michael (fast)", "en", "kokoro"),
     "en_george": ("bm_george", "en-gb", "English · George, British (fast)", "en", "kokoro"),
+    "en_town": ("am_adam", "en-us", "English · Town story (fast, pitched up)", "en", "kokoro"),
     "hi_psi": ("hm_psi", "hi", "Hinglish · Psi", "hi", "kokoro"),
 }
 DEFAULT_VOICE = "en_michael"
+# Voices played back faster like a tape, so the pitch rises with the speed ("In this town")
+TAPE = {"en_town": 1.38}
+CHANT = re.compile(r"(?:huss\W*)+", re.I)  # a line of only this is panted, not read
+CHANT_STEP_S, CHANT_SET, CHANT_REST_S = 0.27, 3, 0.16
 
 
 class KokoroVoice:
@@ -133,9 +138,17 @@ class KokoroVoice:
         kv, lang, *_ = VOICES.get(voice, VOICES[DEFAULT_VOICE])
         with self._lock:
             k = self._load()
-            samples, sr = k.create(self.phonemes(text, lang, lexicon), voice=kv,
-                                   speed=min(max(speed, 0.5), 2.0), is_phonemes=True)  # fmt: skip
+            tape = TAPE.get(voice)
+            chant = len(re.findall("huss", text, re.I)) if tape and CHANT.fullmatch(text) else 0
+            said = "Huss!" if chant else text
+            samples, sr = k.create(self.phonemes(said, lang, lexicon), voice=kv,
+                                   speed=1.0 if tape else min(max(speed, 0.5), 2.0),
+                                   is_phonemes=True)  # fmt: skip
         audio = _trim(np.asarray(samples, dtype=np.float32), sr)
+        if tape:
+            audio = _faster(audio, tape)
+        if chant:
+            audio = _pant(audio, sr, chant)
         out_path.parent.mkdir(parents=True, exist_ok=True)
         with wave.open(str(out_path), "wb") as w:
             w.setnchannels(1)
@@ -143,6 +156,42 @@ class KokoroVoice:
             w.setframerate(sr)
             w.writeframes((np.clip(audio, -1, 1) * 32767).astype(np.int16).tobytes())
         return float(len(audio) / sr)
+
+
+def _faster(a: np.ndarray, k: float) -> np.ndarray:
+    """Tape speed-up: shorter and higher together. Resampled in the spectrum, so no aliasing."""
+    n = round(len(a) / k)
+    spec = np.fft.rfft(a)[: n // 2 + 1]
+    return (np.fft.irfft(spec, n) * (n / len(a))).astype(np.float32)
+
+
+def _breathy(a: np.ndarray) -> np.ndarray:
+    """The word as a pant: its own spectrum with the voicing scrambled, over a little voice."""
+    win, hop = 512, 128
+    x = np.concatenate([np.zeros(win), a, np.zeros(win)])
+    w = np.hanning(win)
+    rng = np.random.default_rng(7)
+    out = np.zeros(len(x))
+    for i in range(0, len(x) - win, hop):
+        mag = np.abs(np.fft.rfft(x[i : i + win] * w))
+        mag = np.convolve(mag, np.ones(7) / 7, "same")  # smooths the pitch away
+        phase = np.exp(2j * np.pi * rng.random(len(mag)))
+        out[i : i + win] += np.fft.irfft(mag * phase, win) * w
+    out = out[win : win + len(a)]
+    return np.asarray(0.75 * out / (np.abs(out).max() or 1) + 0.3 * a / (np.abs(a).max() or 1))
+
+
+def _pant(word: np.ndarray, sr: int, times: int) -> np.ndarray:
+    """"Huss, huss, huss": hard breaths in sets of three, the first of each set the loudest."""
+    one = _breathy(word[: int(CHANT_STEP_S * 1.15 * sr)])
+    fade = int(0.04 * sr)
+    one[-fade:] *= np.linspace(1, 0, fade)
+    at = [i * CHANT_STEP_S + (i // CHANT_SET) * CHANT_REST_S for i in range(times)]
+    out = np.zeros(int(at[-1] * sr) + len(one))
+    for i, t in enumerate(at):
+        k = int(t * sr)
+        out[k : k + len(one)] += one * (1.0 if i % CHANT_SET == 0 else 0.82)
+    return (out / (np.abs(out).max() or 1) * 0.8).astype(np.float32)
 
 
 def _trim(a: np.ndarray, sr: int) -> np.ndarray:

@@ -51,6 +51,7 @@ class Step:
 
 
 Progress = Callable[[Step], None]
+VIDEO_SHARE, JOIN_FROM = 0.78, 0.85  # of the bar: picture, sound, then joining
 
 
 class ImportError_(SphuraError):
@@ -257,6 +258,8 @@ class YouTubeImporter:
             "-f", format_for(quality, hls),
             "-S", "res,fps,hdr:sdr",  # SDR: HDR footage would wash out the colour grade
             "--merge-output-format", "mp4",
+            # The default moves the index to the front by writing the whole file a second time
+            "--postprocessor-args", "Merger+ffmpeg_o:-movflags -faststart",
             "--concurrent-fragments", "8",
             "--newline", "--progress", "--color", "no_color",
             "--progress-template",
@@ -274,6 +277,7 @@ class YouTubeImporter:
         )  # fmt: skip
         watcher = threading.Thread(target=_kill_on, args=(stop, proc), daemon=True)
         watcher.start()
+        threading.Thread(target=_watch_join, args=(work_dir, proc, progress), daemon=True).start()
         tail: list[str] = []
         assert proc.stdout is not None
         for line in proc.stdout:
@@ -289,8 +293,6 @@ class YouTubeImporter:
                 throttled = True
             elif line.startswith("SPHURA-FILE"):
                 final = Path(line.split(" ", 1)[1].strip())
-            elif "[Merger]" in line:
-                progress(Step("Joining video and audio", 0.97))
         proc.wait()
         ok = (
             proc.returncode == 0 and final is not None and final.is_file()
@@ -328,7 +330,7 @@ def _parse_progress(line: str, throttled: bool) -> Step:
         done = size * pct
     return Step(
         "Downloading audio" if audio else "Downloading video",
-        0.85 + 0.1 * pct if audio else 0.85 * pct,
+        VIDEO_SHARE + (JOIN_FROM - VIDEO_SHARE) * pct if audio else VIDEO_SHARE * pct,
         speed_bps=_num(speed), eta_s=_num(eta),
         total_bytes=size, part="audio" if audio else "video", throttled=throttled,
         done_bytes=done,
@@ -340,6 +342,30 @@ def _num(s: str) -> float | None:
         return float(s)
     except ValueError:
         return None  # "NA" while yt-dlp doesn't know yet
+
+
+def _watch_join(folder: Path, proc: subprocess.Popen[str], progress: Progress) -> None:
+    """Progress of joining picture and sound, from the size of the file being written: the
+    downloader says nothing during it."""
+    seen: list[tuple[float, int]] = []
+    while proc.poll() is None:
+        time.sleep(1)
+        try:
+            files = {f.name: f.stat().st_size for f in folder.iterdir() if f.is_file()}
+        except OSError:
+            continue
+        done = max((n for name, n in files.items() if ".temp." in name), default=0)
+        whole = sum(n for name, n in files.items() if re.search(r"\.f[\w-]+\.\w+$", name))
+        if not done or not whole:
+            continue
+        seen = [*seen, (time.monotonic(), done)][-8:]
+        (t0, n0), (t1, n1) = seen[0], seen[-1]
+        speed = (n1 - n0) / (t1 - t0) if t1 > t0 else 0.0
+        share = min(done / whole, 1.0)
+        progress(Step(
+            f"Joining video and audio, {share:.0%}", JOIN_FROM + (0.99 - JOIN_FROM) * share,
+            speed_bps=speed or None, eta_s=max(whole - done, 0) / speed if speed else None,
+        ))  # fmt: skip
 
 
 def _kill_on(stop: threading.Event, proc: subprocess.Popen[str]) -> None:

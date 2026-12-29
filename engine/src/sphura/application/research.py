@@ -39,6 +39,10 @@ class ResearchService:
 
     # --- API key -------------------------------------------------------------------------
 
+    def api_key(self) -> tuple[str | None, str]:
+        """The user's key and where it comes from (Trend Radar shares it)."""
+        return self._key()
+
     def _key(self) -> tuple[str | None, str]:
         try:
             key = json.loads(self._file.read_text(encoding="utf-8")).get("youtube_api_key")

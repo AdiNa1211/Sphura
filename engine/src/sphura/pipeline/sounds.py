@@ -79,4 +79,10 @@ def render_events(clip: Clip) -> tuple[list[dict[str, Any]], list[tuple[float, f
         if s.get("duck", True):
             # The dip covers the sound's body, not its long tail
             spans.append((a, a + min(length, 1.6), DUCK_DB.get(s.get("role", "custom"), 6.0)))
+    for e in clip.effects:
+        if e.get("type") == "duck":
+            a = clip.to_output_time(float(e["start_s"]))
+            b = clip.to_output_time(float(e["end_s"]))
+            if b > a and a < total:
+                spans.append((a, b, float(e.get("db", 9.0))))
     return events, spans

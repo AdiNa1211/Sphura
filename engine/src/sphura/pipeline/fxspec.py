@@ -81,6 +81,7 @@ KINDS: dict[str, Kind] = {
         ),
         0.0,
     ),
+    "duck": Kind("Game audio dip", "sound", RANGE, (Param("db", "Dip (dB)", 3, 24, 9, 0.5),), 0.4),
     "sfx": Kind(
         "Sound effect",
         "sound",
@@ -133,7 +134,7 @@ def to_block(e: dict[str, Any]) -> dict[str, Any] | None:
     return {
         "type": e["type"], "start_s": round(a, 3), "end_s": round(b, 3),
         "params": {p.key: _value(e, p) for p in k.params},
-        "owner": e.get("owner", "ai"), "src_s": e.get("src_s"),
+        "owner": e.get("owner", "ai"), "src_s": e.get("src_s"), "ref": e.get("ref"),
     }  # fmt: skip
 
 
@@ -171,6 +172,8 @@ def from_block(b: dict[str, Any], total_s: float) -> dict[str, Any] | None:
                 e["dur_s"] = round(end - a, 3)
         else:
             e["start_s"], e["end_s"] = round(a, 3), round(end, 3)
+    if b.get("ref"):
+        e["ref"] = str(b["ref"])
     if b.get("owner") == "user":
         e["owner"] = "user"
         e["src_s"] = None if b.get("src_s") is None else round(float(b["src_s"]), 3)

@@ -26,6 +26,7 @@ packages = ["src/sphura"]
 
 [tool.hatch.build.targets.wheel.force-include]
 "src/sphura/infrastructure/persistence/sqlite/migrations" = "sphura/infrastructure/persistence/sqlite/migrations"
+"src/sphura/data" = "sphura/data"
 
 [tool.ruff]
 line-length = 100

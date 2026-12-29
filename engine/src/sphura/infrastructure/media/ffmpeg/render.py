@@ -13,16 +13,24 @@ import math
 import time
 import uuid
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from sphura.domain.errors import ToolchainError
-from sphura.domain.models import AspectRatio, Clip, CropKeyframe, MediaInfo, TextOverlay
+from sphura.domain.models import (
+    AspectRatio,
+    Clip,
+    CropKeyframe,
+    MediaInfo,
+    TextOverlay,
+    VideoStream,
+)
 from sphura.infrastructure.media.ffmpeg.ass import cover_ass, overlays_ass
-from sphura.infrastructure.media.ffmpeg.banner import banner_chain
+from sphura.infrastructure.media.ffmpeg.banner import banner_chain, logo_chain
 from sphura.infrastructure.media.ffmpeg.process import run_with_progress
 from sphura.infrastructure.media.ffmpeg.toolchain import FFmpegToolchain
-from sphura.pipeline import enhance, keyframes, looks, sfx, textlook
+from sphura.pipeline import enhance, keyframes, looks, scenes, sfx, textlook
 from sphura.pipeline.reframe import crop_x_expression, framed, framing_spans
 from sphura.pipeline.sounds import render_events as render_sound_events
 from sphura.pipeline.styles import Geometry, geometry
@@ -32,8 +40,9 @@ from sphura.ports.media import RenderOutcome
 log = logging.getLogger(__name__)
 
 MAX_FPS = 60
-MAX_HEIGHT = 1080
-MAX_SOURCE_HEIGHT = 2160
+MAX_SOURCE_HEIGHT = 2160  # the most of a source's short side that is kept
+BASE_SHORT_SIDE = 1080  # the layouts (and the 1080p presets) are drawn for this short side
+MAX_DETAIL = 2.0  # 4K
 TARGET_LUFS = -14  # what TikTok/Shorts/Reels normalise towards
 
 # Exports go to YouTube, which re-encodes everything: upload well above its own bitrate so
@@ -71,6 +80,44 @@ _DRAFT_ARGS: dict[str, list[str]] = {
 
 
 EXPORT_PRESETS = {"1080p60": (1.0, MAX_FPS), "1080p30": (1.0, 30), "720p": (2 / 3, 30)}
+
+
+@dataclass(frozen=True, slots=True)
+class SuperSource:
+    """AI-upscaled footage standing in for the recording's picture (its sound is still used)."""
+
+    files: list[tuple[float, float, Path]]  # recording start, end, file
+    height: int  # of the upscaled frame; parts left as they are get scaled to it
+    detail: float  # output size against the 1080 layout
+
+    def find(self, a: float, b: float) -> tuple[float, float, Path] | None:
+        return next((f for f in self.files if f[0] <= a + 0.002 and f[1] >= b - 0.002), None)
+
+
+def _detail(v: VideoStream) -> float:
+    """Output size factor that keeps a bigger source's detail: 1.0 up to 1080p, 1.33 for QHD,
+    2.0 for 4K. A smaller source is never upscaled to more than the 1080 layout."""
+    return min(MAX_DETAIL, max(1.0, min(v.display_width, v.display_height) / BASE_SHORT_SIDE))
+
+
+def _out_scale(clip: Clip, draft: bool, detail: float) -> float:
+    """Size of the output against the 1080 layout: the preview and preset factors, else the
+    source's own detail (the 1080p30 preset asks for plain 1080p)."""
+    scale = _export(clip, draft)[0]
+    if draft or scale != 1.0 or clip.publish.get("export_preset") == "1080p30":
+        return scale
+    return detail
+
+
+def _encoder_args(encoder: str, draft: bool, scale: float) -> list[str]:
+    """Encoder settings; the bitrate caps grow with the picture's area."""
+    args = list((_DRAFT_ARGS if draft else _ENCODER_ARGS).get(encoder, []))
+    if draft or scale <= 1.0:
+        return args
+    for i, a in enumerate(args[:-1]):
+        if a in ("-b:v", "-maxrate", "-bufsize") and args[i + 1].endswith("M"):
+            args[i + 1] = f"{round(float(args[i + 1][:-1]) * scale * scale)}M"
+    return args
 
 
 def _export(clip: Clip, draft: bool) -> tuple[float, int]:
@@ -245,9 +292,9 @@ def _canvas_chain(layers: list[dict[str, Any]], out_w: int, out_h: int,
     return parts
 
 
-def _geo(clip: Clip, frame_w: int, frame_h: int, draft: bool) -> Geometry:
+def _geo(clip: Clip, frame_w: int, frame_h: int, draft: bool, detail: float = 1.0) -> Geometry:
     g = geometry(clip, frame_w, frame_h)
-    scale = _export(clip, draft)[0]
+    scale = _out_scale(clip, draft, detail)
     if scale == 1.0:
         return g
 
@@ -258,9 +305,15 @@ def _geo(clip: Clip, frame_w: int, frame_h: int, draft: bool) -> Geometry:
 
 
 class FFmpegRenderer:
-    def __init__(self, toolchain: FFmpegToolchain) -> None:
+    def __init__(
+        self, toolchain: FFmpegToolchain, logo: Callable[[], Path | None] = lambda: None
+    ) -> None:
         self._tc = toolchain
+        self._logo = logo
         self._gpu_failed: set[str] = set()  # source codecs the GPU draft path failed on
+
+    def _banner_logo(self, cv: dict[str, Any] | None) -> Path | None:
+        return self._logo() if cv and cv.get("brand") and cv.get("logo", True) else None
 
     def _gpu_draft(self, codec: str) -> bool:
         """Previews only: decode, drop frames and shrink on the GPU (NVIDIA)."""
@@ -277,6 +330,7 @@ class FFmpegRenderer:
         out_path: Path,
         on_progress: Callable[[float], None],
         draft: bool = False,
+        sr: SuperSource | None = None,
     ) -> RenderOutcome:
         profile = self._tc.profile()
         encoders = list(profile.h264_encoders) or ["libx264"]
@@ -288,7 +342,7 @@ class FFmpegRenderer:
         for enc, hw in tries:  # hardware first; fall back if the GPU path fails mid-render
             try:
                 done = self._run(clip, source_uri, info, audio_stream, out_path, enc,
-                                 on_progress, draft, hw)  # fmt: skip
+                                 on_progress, draft, hw, sr)  # fmt: skip
                 return RenderOutcome(done, enc, clip.output_duration_s)
             except ToolchainError as e:
                 log.warning("render with %s (decode %s) failed, trying the next way: %s",
@@ -404,6 +458,7 @@ class FFmpegRenderer:
         draft: bool = False,
         hw: str = "auto",
         cover_file: str | None = None,
+        sr: SuperSource | None = None,
     ) -> list[str]:
         """text_file / sfx_file / cover_file: names relative to the directory ffmpeg runs in.
         hw: "auto" (FFmpeg picks the decoder) or "gpu" (previews: see _gpu_draft)."""
@@ -438,10 +493,40 @@ class FFmpegRenderer:
             loop = ["-loop", "1"] if still else ["-stream_loop", "-1"]  # a GIF plays on repeat
             cmd += [*loop, "-t", f"{clip.output_duration_s + 1:.3f}", "-i", str(cv["path"])]
         scr_in = media_in + (1 if media else 0)
+        logo = self._banner_logo(cv)
+        logo_in = scr_in if logo else None
+        if logo:
+            cmd += ["-i", str(logo)]
+            scr_in += 1
         for slot in scr:
             cmd += ["-i", str(scr[slot]["path"])]
+        picture_in = {i: f"{i}:{v.index}" for i in range(len(segments))}  # part -> its video
+        if sr:
+            first = scr_in + len(scr)
+            for i, s in enumerate(segments):
+                if hit := sr.find(s.start_s, s.end_s):
+                    cmd += [*flags, "-ss", f"{max(0.0, s.start_s - hit[0]):.3f}",
+                            "-t", f"{s.duration_s:.3f}", "-i", str(hit[2])]  # fmt: skip
+                    picture_in[i] = f"{first}:v:0"
+                    first += 1
+        lead = len(segments) - len(clip.segments)
+        sets = scenes.of(clip.segment_audio, len(clip.segments), lead)
+        if landscape or len(sets) != len(segments):
+            sets = []  # no part has a framing of its own
+        stills: dict[int, dict[int, str]] = {}  # part -> layer -> the input that holds it
+        at = sum(1 for c in cmd if c == "-i")
+        for i, sc in enumerate(sets):
+            for k, ly in enumerate(sc["layers"] if sc else []):
+                if ly.get("hold_s") is not None:
+                    cmd += ["-ss", f"{max(0.0, ly['hold_s']):.3f}", "-t", "0.5", "-i", source_uri]
+                    stills.setdefault(i, {})[k] = f"{at}:{v.index}"
+                    at += 1
         # Vertical/square crop a slice of the frame, so keep source detail until the crop
-        height = min(MAX_HEIGHT if landscape else MAX_SOURCE_HEIGHT, v.display_height) // 2 * 2
+        short = min(v.display_width, v.display_height)  # only a 4K+ picture is ever shrunk
+        height = round(v.display_height * min(1.0, MAX_SOURCE_HEIGHT / short)) // 2 * 2
+        detail = _detail(v)
+        if sr:
+            height, detail = sr.height, sr.detail
         cap = _export(clip, draft)[1]
         capped = v.fps > cap + 0.5
         # With slow motion the cap waits until after the speed plan: capping first leaves
@@ -459,14 +544,22 @@ class FFmpegRenderer:
             chain = f"{gpu_fps},scale_cuda=-2:{height}:format=nv12,hwdownload,format=nv12"
         else:
             scale = (f",scale=-2:{height}:flags=lanczos"
-                     if landscape or height < v.display_height else "")  # fmt: skip
+                     if landscape or sr or height < v.display_height else "")  # fmt: skip
             chain = scale + (f",fps={cap}" if pre_fps else "")
         parts: list[str] = []
         if any(plan.joins):  # xfade needs both sides at one rate, format and time base
             rate = cap if pre_fps else v.fps
             chain += f",format=yuv420p,fps={rate:g},settb=AVTB"
+        full = _geo(clip, round(height * v.display_width / v.display_height) // 2 * 2, height,
+                    draft, detail)  # fmt: skip
         for i, a in enumerate(_audio_parts(clip, segments, audio_stream)):
-            parts += [f"[{i}:{v.index}]setpts=PTS-STARTPTS{chain},setsar=1[v{i}]", a]
+            pic = f"w{i}" if sets else f"v{i}"
+            parts += [f"[{picture_in[i]}]setpts=PTS-STARTPTS{chain},setsar=1[{pic}]", a]
+            if sets and (sc := sets[i]):
+                parts += scenes.chain(sc, pic, f"v{i}", f"z{i}_", full.out_w, full.video_h,
+                                      stills.get(i, {}))  # fmt: skip
+            elif sets:
+                parts += scenes.plain(pic, f"v{i}", full.out_w, full.video_h)
         n = len(segments)
         if plan.any:
             parts += join_filters(plan, video=True, audio=True)
@@ -475,8 +568,9 @@ class FFmpegRenderer:
             parts.append(f"{joined}concat=n={n}:v=1:a=1[vc][ac]")
         frame_h = height
         frame_w = round(frame_h * v.display_width / v.display_height) // 2 * 2
-        parts += self._frame_chain(clip, frame_w, frame_h, draft, prescaled)
-        g = _geo(clip, frame_w, frame_h, draft)
+        parts += (["[vc]format=yuv420p[vf]"] if sets else
+                  self._frame_chain(clip, frame_w, frame_h, draft, prescaled, detail))  # fmt: skip
+        g = _geo(clip, frame_w, frame_h, draft, detail)
         if sp and parts[-1].endswith("[vf]"):
             parts[-1] = parts[-1][: -len("[vf]")] + "[vsm]"
             parts += _split_chain(sp, nxt, g.out_w, g.video_h)
@@ -487,6 +581,9 @@ class FFmpegRenderer:
                 cv, g.out_w, g.video_h, cover_file, self._tc.has_filter("gradients"),
                 media_in if media else None,
             )
+            if logo_in is not None:
+                parts[-1] = parts[-1][: -len("[vf]")] + "[vlg]"
+                parts += logo_chain(logo_in, g.out_w, g.video_h, float(cv["top"]))
         parts += _effects_chain(
             clip, g.out_w, g.video_h, text_file, g.bar_h, post_fps, stk, nxt + (1 if sp else 0),
             motion=not draft,  # the editor moves the preview itself (CSS transform)
@@ -501,7 +598,7 @@ class FFmpegRenderer:
         cmd += [
             "-filter_complex", ";".join(parts),
             "-map", "[vout]", "-map", "[aout]",
-            "-c:v", encoder, *(_DRAFT_ARGS if draft else _ENCODER_ARGS).get(encoder, []),
+            "-c:v", encoder, *_encoder_args(encoder, draft, _out_scale(clip, draft, detail)),
             *([] if v.hdr else _BT709),
             "-c:a", "aac", "-b:a", "192k" if draft else "256k", "-ar", "48000",
             "-movflags", "+faststart",
@@ -511,7 +608,7 @@ class FFmpegRenderer:
 
     @staticmethod
     def _frame_chain(clip: Clip, frame_w: int, frame_h: int, draft: bool = False,
-                     prescaled: bool = False) -> list[str]:  # fmt: skip
+                     prescaled: bool = False, detail: float = 1.0) -> list[str]:  # fmt: skip
         """[vc] (concatenated, source framing) -> [vout] in the clip's aspect and layout.
         prescaled: a landscape preview already shrunk on the GPU."""
         if clip.aspect == AspectRatio.LANDSCAPE:
@@ -520,7 +617,7 @@ class FFmpegRenderer:
                 w, h = round(frame_w * scale) // 2 * 2, round(frame_h * scale) // 2 * 2
                 return [f"[vc]scale={w}:{h},format=yuv420p[vf]"]
             return ["[vc]format=yuv420p[vf]"]
-        g = _geo(clip, frame_w, frame_h, draft)
+        g = _geo(clip, frame_w, frame_h, draft, detail)
         out_w, out_h = g.out_w, g.video_h  # footage area; a caption bar is added later
         if layers := canvas_of(clip):
             return _canvas_chain(layers, out_w, out_h, frame_w, frame_h)
@@ -554,6 +651,7 @@ class FFmpegRenderer:
         on_progress: Callable[[float], None],
         draft: bool = False,
         hw: str = "auto",
+        sr: SuperSource | None = None,
     ) -> Path:
         out_path.parent.mkdir(parents=True, exist_ok=True)
         # Unique temp names: two renders of one clip must never write the same file
@@ -580,8 +678,9 @@ class FFmpegRenderer:
         cv = None if draft else cover_of(clip)
         if cv and cv.get("brand") and self._tc.has_filter("ass"):
             g = geometry(clip, 1920, 1080)
+            name = "" if self._banner_logo(cv) else str(cv.get("name") or "")
             cover.write_text(
-                cover_ass(g.out_w, g.video_h, float(cv["top"]), str(cv.get("name") or ""),
+                cover_ass(g.out_w, g.video_h, float(cv["top"]), name,
                           str(cv.get("tag") or ""), bool(cv.get("live"))),
                 encoding="utf-8",
             )  # fmt: skip
@@ -589,7 +688,7 @@ class FFmpegRenderer:
         sounds = out_path.with_name(f"{out_path.stem}.{tag}.sfx.wav")
         sfx_name = self._write_sfx(clip, sounds)
         cmd = self.build_command(clip, source_uri, info, audio_stream, part, encoder, text_name,
-                                 sfx_name, draft, hw, cover_name)  # fmt: skip
+                                 sfx_name, draft, hw, cover_name, sr)  # fmt: skip
         try:
             run_with_progress(
                 cmd, clip.output_duration_s, lambda frac, _t: on_progress(frac), out_path.parent
@@ -897,6 +996,7 @@ def _audio_mix(
     else:
         parts = [f"[as]{enh}volume={game:.3f}{dip}{pad}[g0]"]
     mix = ["[g0]"]
+    over: list[str] = []  # tracks the narrator doesn't push down
     if music_in is not None and music is not None:
         dur = clip.output_duration_s
         gain = 10 ** ((music["gain_db"] + um["music_db"]) / 20)
@@ -942,7 +1042,10 @@ def _audio_mix(
                 chain += f",adelay={ms}|{ms}"
             label = f"[ta{n}]"
             parts.append(chain + label)
-            (duck_l if t.get("duck", True) else plain_l).append(label)
+            if voice_in is not None and t.get("over"):
+                over.append(label)
+            else:
+                (duck_l if t.get("duck", True) else plain_l).append(label)
         if duck_l:
             if len(duck_l) == 1:
                 parts.append(f"{duck_l[0]}anull[impd]")
@@ -973,11 +1076,15 @@ def _audio_mix(
         f"afade=t=out:st={end - END_FADE_S:.3f}:d={END_FADE_S},"
         if end > END_FADE_S * 4 and tail <= 0 else ""
     )  # fmt: skip
-    # Previews are loudness-matched like exports, so what you hear is what gets published
-    tail = fade + (
+    # Previews are loudness-matched like exports, so what you hear is what gets published.
+    # A scored film keeps its own quiet and loud: loudnorm would lift the silences
+    level = clip.publish.get("level")
+    even = (
+        f"volume={float(level):.1f}dB,alimiter=limit=0.84:attack=3:release=60:level=disabled,"
+        if isinstance(level, (int, float)) else
         f"loudnorm=I={enhance.lufs(clip.publish.get('enhance')):g}:TP=-1.5:LRA=11,"
-        "aresample=48000[aout]"
-    )
+    )  # fmt: skip
+    finish = fade + even + "aresample=48000[aout]"
     if voice_in is not None:
         dur = clip.output_duration_s
         bed = (
@@ -994,11 +1101,12 @@ def _audio_mix(
         # The game and music back off while the narrator speaks
         parts.append("[bed][vsc]sidechaincompress=threshold=0.015:ratio=10:attack=20:"
                      "release=400:makeup=1[bd]")  # fmt: skip
-        parts.append(f"[bd][vo]amix=inputs=2:duration=first:normalize=0,{tail}")
+        parts.append(f"[bd][vo]{''.join(over)}amix=inputs={2 + len(over)}:duration=first:"
+                     f"normalize=0,{finish}")  # fmt: skip
     elif len(mix) == 1:
-        parts.append(f"[g0]{tail}")
+        parts.append(f"[g0]{finish}")
     else:
-        parts.append(f"{''.join(mix)}amix=inputs={len(mix)}:duration=first:normalize=0,{tail}")
+        parts.append(f"{''.join(mix)}amix=inputs={len(mix)}:duration=first:normalize=0,{finish}")
     return parts
 
 
@@ -1032,12 +1140,46 @@ def _dialogue_captions(clip: Clip) -> list[TextOverlay]:
     ]  # fmt: skip
 
 
+BITE_Y, BITE_SIZE = 0.5, 1.7  # the editor (edBites) draws them the same way
+BITE_WORDS, BITE_CHARS = 3, 15
+
+
+def bites(text: str, start: float, end: float) -> list[tuple[str, float, float]]:
+    """A spoken line in groups of up to three words, breaking at punctuation; each group gets
+    its share of the line's time by length."""
+    groups: list[list[str]] = [[]]
+    for w in text.split():
+        g = groups[-1]
+        if g and (len(g) >= BITE_WORDS or len(" ".join([*g, w])) > BITE_CHARS
+                  or g[-1][-1] in ".,!?:;"):  # fmt: skip
+            groups.append([w])
+        else:
+            g.append(w)
+    said = [" ".join(g) for g in groups if g]
+    total = sum(len(s) + 1 for s in said) or 1
+    out, t = [], start
+    for s in said:
+        t2 = t + (end - start) * (len(s) + 1) / total
+        out.append((s, round(t, 2), round(t2, 2)))
+        t = t2
+    return out
+
+
 def _narration_captions(clip: Clip) -> list[TextOverlay]:
     """Each spoken narration line as a subtitle, higher than the characters' captions."""
     voice = next((e for e in clip.effects if e["type"] == "voiceover"), None)
     if not voice or voice.get("captions") is False:
         return []
     y = 0.86 if clip.aspect == AspectRatio.LANDSCAPE else 0.62  # 16:9: subtitles at the bottom
+    if clip.publish.get("narr_bites"):  # story Shorts: a few big words at a time
+        return [
+            TextOverlay(text, a, b, "narr", y=BITE_Y, size=BITE_SIZE)
+            for ln in voice.get("lines", [])
+            if not ln.get("dropped") and "start" in ln
+            for text, a, b in bites(
+                str(ln.get("caption") or ln.get("text")), float(ln["start"]), float(ln["end"])
+            )
+        ]
     return [
         TextOverlay(str(ln.get("caption") or ln.get("text")), ln["start"], ln["end"], "narr", y=y)
         for ln in voice.get("lines", [])

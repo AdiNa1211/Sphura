@@ -9,23 +9,34 @@ from pathlib import Path
 from sphura.application.analytics import AnalyticsService
 from sphura.application.analyze import AnalysisService, AnalyzeHandler
 from sphura.application.automake import AutoMakeService
-from sphura.application.clips import ClipService, RenderHandler
 from sphura.application.channel_watch import ChannelWatcher
+from sphura.application.clips import ClipService, RenderHandler
+from sphura.application.direction import DirectorService
 from sphura.application.downloads import DownloadManager
 from sphura.application.events import EventService
 from sphura.application.feedback import FeedbackService
+from sphura.application.filmgather import Watcher
+from sphura.application.filmmaker import FilmService
+from sphura.application.found_files import FoundAssets
 from sphura.application.hud import HudService
 from sphura.application.ingest import ChecksumHandler, IngestService
 from sphura.application.lore import LoreIndexHandler, LoreService
 from sphura.application.lore_script import LoreScriptService
+from sphura.application.phone import PhoneService
 from sphura.application.publish import PublishService
 from sphura.application.queries import QueryService
 from sphura.application.reels import ReelService
 from sphura.application.research import ResearchService
 from sphura.application.screens import ScreenService
+from sphura.application.short_formats import all_sources
 from sphura.application.shortcheck import ShortCheckService
+from sphura.application.shorts_studio import ShortsStudioService
+from sphura.application.stages import StageService
 from sphura.application.stickers import StickerService
 from sphura.application.storage import StorageService, build_references
+from sphura.application.studio import StudioService
+from sphura.application.superres import SuperResService
+from sphura.application.trend_radar import TrendRadarService
 from sphura.application.trending import TrendingService
 from sphura.application.viral import ViralIntelService
 from sphura.application.voice_bench import VoiceBenchService
@@ -39,10 +50,12 @@ from sphura.infrastructure.ai.accel import WhisperAccelChecker
 from sphura.infrastructure.ai.acestep import AceStep
 from sphura.infrastructure.ai.acestep import default_root as default_acestep_root
 from sphura.infrastructure.ai.anthropic import AnthropicProvider
+from sphura.infrastructure.ai.http import post_json
 from sphura.infrastructure.ai.ollama import OllamaProvider
 from sphura.infrastructure.ai.people import YoloxPeopleDetector
 from sphura.infrastructure.ai.qwen_voice import QwenVoice
 from sphura.infrastructure.ai.speaker import SpeakerEmbedder
+from sphura.infrastructure.ai.superres import SuperResEngine
 from sphura.infrastructure.ai.voice import KokoroVoice
 from sphura.infrastructure.ai.whisper import FasterWhisperProvider
 from sphura.infrastructure.events.bus import InProcessEventBus
@@ -119,9 +132,15 @@ class LocalEngine:
     channel_watch: ChannelWatcher
     ai_music: AceStep
     reels: ReelService
+    studio: StudioService
+    radar: TrendRadarService
+    films: FilmService
+    shorts: ShortsStudioService
+    director: DirectorService
     research: ResearchService
     viral: ViralIntelService
     stickers: StickerService
+    super_res: SuperResService
     screens: ScreenService
     trending: TrendingService
     voiceover: VoiceoverService
@@ -134,6 +153,7 @@ class LocalEngine:
     publish: PublishService
     analytics: AnalyticsService
     automake: AutoMakeService
+    phone: PhoneService
     workflows: SqliteWorkflowRepository
     reviews: SqliteReviewRepository
     workflow: WorkflowService
@@ -167,9 +187,9 @@ def build_local_engine(settings: Settings) -> LocalEngine:
     settings = migrate_legacy(settings, default_data_dir())
     db = SqliteDatabase(settings.db_path)
     projects = SqliteProjectRepository(db)
-    assets = SqliteMediaAssetRepository(db)
     jobs = SqliteJobRepository(db)
     reader = LocalSourceReader()
+    assets = FoundAssets(SqliteMediaAssetRepository(db), reader)
     storage = LocalWorkspaceStorage(settings.workspace_dir)
     events = InProcessEventBus()
     toolchain = FFmpegToolchain(settings.ffmpeg_dir, cache_path=settings.data_dir / "hardware.json")
@@ -205,25 +225,48 @@ def build_local_engine(settings: Settings) -> LocalEngine:
     queue.register(JobType.ANALYZE, analyze_handler)
 
     clip_repo = SqliteClipRepository(db)
+    stickers = StickerService(settings.data_dir)
     people = YoloxPeopleDetector(settings.models_dir / "people")
+    qwen_voice = QwenVoice(default_acestep_root().parent / "qwen-tts", default_acestep_root())
+    super_res = SuperResService(
+        clip_repo,
+        assets,
+        storage,
+        SuperResEngine(
+            settings.models_dir / "superres",
+            default_acestep_root().parent / "superres",
+            qwen_voice,
+            toolchain,
+        ),
+        settings.data_dir,
+    )
     queue.register(
         JobType.RENDER,
         RenderHandler(
             clip_repo,
             assets,
             storage,
-            FFmpegRenderer(toolchain),
+            FFmpegRenderer(toolchain, stickers.logo),
             FFmpegFrameDecoder(toolchain),
             people,
+            super_res.prepare,
         ),
     )
     feedback_repo = SqliteFeedbackRepository(db)
     queries = QueryService(projects, assets, jobs, storage, candidates, clip_repo, feedback_repo)
-    music = MusicLibrary(settings.music_dir, toolchain, settings.data_dir / "music_cache.json")
+    music = MusicLibrary(
+        settings.music_dir,
+        toolchain,
+        settings.data_dir / "music_cache.json",
+        settings.data_dir / "music_folders.json",
+    )
     ai_music = AceStep(default_acestep_root())
     ingest = IngestService(projects, assets, reader, storage, MagicBytesSniffer(), probe, queue)
     analysis = AnalysisService(projects, assets, jobs, queue, storage)
-    screen_events = EventService(assets, storage, FFmpegFrameDecoder(toolchain), queries.candidates)
+    stages = StageService(assets, storage, FFmpegFrameDecoder(toolchain))
+    screen_events = EventService(
+        assets, storage, FFmpegFrameDecoder(toolchain), queries.candidates, stages.eyes
+    )
     queries.events_stats = screen_events.stats_of
     clips = ClipService(
         queries,
@@ -276,6 +319,7 @@ def build_local_engine(settings: Settings) -> LocalEngine:
         downloads,
     )
     clips.viral = viral.targets_for
+    clips.stage = stages.canvas
     lore_repo = SqliteLoreRepository(db)
     queue.register(
         JobType.LORE_INDEX,
@@ -303,7 +347,6 @@ def build_local_engine(settings: Settings) -> LocalEngine:
         settings.data_dir,
     )
     kokoro = KokoroVoice(settings.models_dir / "kokoro")
-    qwen_voice = QwenVoice(default_acestep_root().parent / "qwen-tts", default_acestep_root())
     voiceover = VoiceoverService(
         clip_repo,
         queries,
@@ -328,7 +371,7 @@ def build_local_engine(settings: Settings) -> LocalEngine:
         queue,
         assets,
         clips,
-        FFmpegRenderer(toolchain),
+        FFmpegRenderer(toolchain, stickers.logo),
         FFmpegReelCompiler(toolchain),
         FFmpegFrameDecoder(toolchain),
         probe,
@@ -338,6 +381,19 @@ def build_local_engine(settings: Settings) -> LocalEngine:
         people,
         screen_events,
     )
+    shortcheck = ShortCheckService(
+        clips,
+        queries,
+        VideoMeter(toolchain),
+        GrayFrameSampler(toolchain),
+        lambda uri, times: sampler.sample(uri, times, 720),
+    )
+    director = DirectorService(clips, shortcheck, clip_repo, assets)
+    studio = StudioService(
+        queries, assets, screen_events, clips, llm, director.budget, voiceover,
+        settings.data_dir / "trend_sounds",
+    )  # fmt: skip
+    radar = TrendRadarService(settings.data_dir, research, studio, llm)
     automake = AutoMakeService(settings.data_dir, clips, queries)
     publish = PublishService(
         SqlitePublishRepository(db),
@@ -363,6 +419,55 @@ def build_local_engine(settings: Settings) -> LocalEngine:
         publish,
     )
 
+    lore_scripts = LoreScriptService(
+        lore_repo,
+        llm,
+        settings.data_dir / "lore" / "scripts",
+        voiceover,
+        clips,
+        clip_repo,
+        assets,
+        queries,
+        lambda parts, out, w, h, fps: stitch(toolchain.ffmpeg, parts, out, w, h, fps),
+        ingest,
+    )
+    trending = TrendingService(queries, clips, research, llm)
+    films = FilmService(
+        queries,
+        assets,
+        studio,
+        clips,
+        clip_repo,
+        stages,
+        Watcher(
+            FFmpegFrameDecoder(toolchain), sampler.sample, clips.sound_of, llm,
+            settings.data_dir / "films" / "seen",
+        ),
+        llm,
+        ingest,
+        lambda parts, out, w, h, fps: stitch(toolchain.ffmpeg, parts, out, w, h, fps, fine=True),
+        analysis,
+        settings.data_dir / "films",
+    )  # fmt: skip
+    sources = all_sources(
+        radar=radar, studio=studio, clips=clips, queries=queries, research=research,
+        trending=trending, voiceover=voiceover, workflow=workflow, reels=reels,
+        lore_scripts=lore_scripts, films=films,
+    )  # fmt: skip
+    shorts = ShortsStudioService(
+        sources, studio, queries, clips, clip_repo, review_repo, workflow, reels, films
+    )
+
+    phone = PhoneService(
+        settings.data_dir,
+        jobs,
+        queries,
+        lambda url, body, tries: post_json(url, body, None, 15.0, tries),
+    )
+    events.subscribe(phone.on_job)
+    screen_events.on_found = phone.fights_found
+    shorts.on_failed = phone.short_failed
+
     def after_analysis(project_id: str) -> None:
         automake.after_analysis(project_id)
         workflow.wake()
@@ -375,7 +480,8 @@ def build_local_engine(settings: Settings) -> LocalEngine:
             # Import VOD -> YouTube: the download finishing is the import.
             if not d.file_path:
                 raise RuntimeError("the downloaded file is missing")
-            run = workflow.start_run(d.file_path, project_name=d.title)
+            only = {"make": False} if d.workflow == 2 else None
+            run = workflow.start_run(d.file_path, project_name=d.title, options=only)
             downloads.attach_project(d.id, run.project_id)
 
         downloads.workflow_start = start_download_workflow
@@ -392,13 +498,8 @@ def build_local_engine(settings: Settings) -> LocalEngine:
         ingest=ingest,
         analysis=analysis,
         clips=clips,
-        shortcheck=ShortCheckService(
-            clips,
-            queries,
-            VideoMeter(toolchain),
-            GrayFrameSampler(toolchain),
-            lambda uri, times: sampler.sample(uri, times, 720),
-        ),
+        shortcheck=shortcheck,
+        director=director,
         feedback=FeedbackService(clip_repo, candidates, feedback_repo),
         queries=queries,
         sampler=sampler,
@@ -408,15 +509,21 @@ def build_local_engine(settings: Settings) -> LocalEngine:
         downloads=downloads,
         channel_watch=ChannelWatcher(downloads, settings.data_dir),
         reels=reels,
+        studio=studio,
+        radar=radar,
+        films=films,
+        shorts=shorts,
         publish=publish,
         analytics=AnalyticsService(publish, clips),
         automake=automake,
+        phone=phone,
         workflows=workflow_repo,
         reviews=review_repo,
         workflow=workflow,
         research=research,
         viral=viral,
-        stickers=StickerService(settings.data_dir),
+        stickers=stickers,
+        super_res=super_res,
         screens=ScreenService(
             settings.data_dir,
             toolchain,
@@ -425,19 +532,8 @@ def build_local_engine(settings: Settings) -> LocalEngine:
             clips.screen_context,
         ),
         lore=lore,
-        lore_scripts=LoreScriptService(
-            lore_repo,
-            llm,
-            settings.data_dir / "lore" / "scripts",
-            voiceover,
-            clips,
-            clip_repo,
-            assets,
-            queries,
-            lambda parts, out, w, h, fps: stitch(toolchain.ffmpeg, parts, out, w, h, fps),
-            ingest,
-        ),
-        trending=TrendingService(queries, clips, research, llm),
+        lore_scripts=lore_scripts,
+        trending=trending,
         voiceover=voiceover,
         voice_qa=voice_qa,
         voice_bench=VoiceBenchService(

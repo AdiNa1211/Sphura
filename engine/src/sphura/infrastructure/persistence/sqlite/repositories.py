@@ -243,17 +243,19 @@ class SqliteJobRepository:
             ),
         )
 
-    def claim_next(self, previews_only: bool = False) -> Job | None:
+    def claim_next(self, previews_only: bool = False, exports_only: bool = False) -> Job | None:
         now = _ts(utcnow())
-        only = (
-            "AND type = 'render' AND json_extract(payload, '$.draft') = 1" if previews_only else ""
-        )
+        only = ""  # an export you asked for goes before renders for review
+        if previews_only or exports_only:
+            only = "AND type = 'render' AND coalesce(json_extract(payload, '$.draft'), 0) = "
+            only += "1" if previews_only else "0"
         with self._db.tx() as c:
             r = c.execute(
                 f"""UPDATE jobs SET status = 'running', started_at = ?, heartbeat_at = ?,
                      attempts = attempts + 1
                    WHERE id = (SELECT id FROM jobs WHERE status = 'queued' {only}
-                               ORDER BY created_at LIMIT 1)
+                               ORDER BY coalesce(json_extract(payload, '$.deliver'), 0) DESC,
+                                        created_at LIMIT 1)
                    RETURNING *""",
                 (now, now),
             ).fetchone()
@@ -277,6 +279,15 @@ class SqliteJobRepository:
             (_ts(utcnow()), job_id),
         )
         return cur.rowcount == 1
+
+    def stop_interrupted(self, types: tuple[JobType, ...]) -> int:
+        marks = ",".join("?" * len(types))
+        cur = self._db.conn.execute(
+            f"""UPDATE jobs SET status = 'cancelled', finished_at = ?
+                WHERE status IN ('queued', 'running') AND type IN ({marks})""",
+            (_ts(utcnow()), *(str(t) for t in types)),
+        )
+        return cur.rowcount
 
     def requeue_stale(self, older_than_s: float) -> int:
         cutoff = _ts(utcnow() - timedelta(seconds=older_than_s))
@@ -422,6 +433,15 @@ class SqliteClipRepository:
             ),
         )
 
+    def shelf(self, project_id: str | None = None) -> list[tuple[Clip, str | None, str]]:
+        """Every clip (of one project, or all), newest first: clip, rendered file, made when."""
+        where, args = ("WHERE project_id = ?", (project_id,)) if project_id else ("", ())
+        rows = self._db.conn.execute(
+            f"SELECT edl, output_path, created_at FROM clips {where} ORDER BY created_at DESC", args
+        ).fetchall()
+        return [(clip_from_dict(json.loads(r["edl"])), r["output_path"], r["created_at"])
+                for r in rows]  # fmt: skip
+
     def titles(self, clip_ids: list[str]) -> dict[str, str]:
         """Titles only, from the column: no EDL decoding."""
         if not clip_ids:
@@ -492,8 +512,9 @@ class SqliteClipRepository:
         stale = [
             r["id"]
             for r in rows
-            if r["candidate_id"] not in candidate_ids
-            and not str(r["candidate_id"] or "").startswith(("lore:", KEPT_PREFIX))
+            if r["candidate_id"]  # an edit of the whole stream isn't cut from a moment
+            and r["candidate_id"] not in candidate_ids
+            and not str(r["candidate_id"]).startswith(("lore:", KEPT_PREFIX))
             and r["version"] <= 1
             and r["id"] not in keep
         ]

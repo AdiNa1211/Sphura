@@ -123,6 +123,21 @@ class LoreScriptService:
             "can_approve": bool(segs) and not open_ and s.get("status") != "writing",
         }
 
+    def approved(self, project_id: str) -> list[dict[str, Any]]:
+        """Scripts ready to become a Short, told with this stream's footage."""
+        out = []
+        for p in self._root.glob("*.json"):
+            try:
+                s = json.loads(p.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            scenes = (s.get("scenes") or {}).values()
+            if s.get("status") == "approved" and any(
+                x.get("project_id") == project_id for x in scenes
+            ):
+                out.append(self._view(s))
+        return out
+
     def list(self, game: str) -> list[dict[str, Any]]:
         out = []
         for p in sorted(self._root.glob("*.json"), key=lambda p: -p.stat().st_mtime):
@@ -153,6 +168,9 @@ class LoreScriptService:
         self._path(sid).unlink(missing_ok=True)
 
     # ---------- writing ----------
+
+    def clip(self, clip_id: str) -> Any:
+        return self._queries.clip(clip_id)
 
     def create(self, game: str, idea_id: str, style: str, minutes: int = 0) -> dict[str, Any]:
         """minutes 0: a Short; 3/5/8: a long 16:9 video in chapters."""

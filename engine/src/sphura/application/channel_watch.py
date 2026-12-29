@@ -44,10 +44,13 @@ class ChannelWatcher:
         self._thread: threading.Thread | None = None
         self._state: dict[str, Any] = {
             "url": "", "enabled": False, "last_check": 0.0, "last_error": "", "started": False,
-            "seen": [], "pending": {}, "done": [],
+            "seen": [], "pending": {}, "done": [], "auto_analyze": False, "v": 2,
         }  # fmt: skip
         with contextlib.suppress(OSError, ValueError):
-            self._state.update(json.loads(self._path.read_text(encoding="utf-8")))
+            saved = json.loads(self._path.read_text(encoding="utf-8"))
+            if saved.get("v", 1) < 2:  # automatic used to be the default; now it's a choice
+                saved.update(auto_analyze=False, v=2)
+            self._state.update(saved)
 
     # ---------- lifecycle ----------
 
@@ -69,9 +72,13 @@ class ChannelWatcher:
             s = self._state
             return {"url": s["url"], "enabled": s["enabled"], "last_check": s["last_check"],
                     "last_error": s["last_error"], "waiting": len(s["pending"]),
+                    "auto_analyze": bool(s["auto_analyze"]),
+                    "to_analyze": sum(1 for d in s["done"] if d.get("analysis") == "waiting"),
                     "done": s["done"][-10:]}  # fmt: skip
 
-    def configure(self, url: str | None, enabled: bool | None) -> dict[str, Any]:
+    def configure(
+        self, url: str | None, enabled: bool | None, auto_analyze: bool | None = None
+    ) -> dict[str, Any]:
         with self._lock:
             if url is not None:
                 new = streams_url(url)
@@ -81,6 +88,8 @@ class ChannelWatcher:
                     self._state.update(url=new, started=False, seen=[], pending={})
             if enabled is not None:
                 self._state["enabled"] = bool(enabled)
+            if auto_analyze is not None:
+                self._state["auto_analyze"] = bool(auto_analyze)
             self._save()
         self._wake.set()
         return self.status()
@@ -153,30 +162,54 @@ class ChannelWatcher:
         d = float(e.get("duration_s") or 0)
         return MIN_DURATION_S <= d <= MAX_HOURS * 3600
 
+    def _analysing(self) -> bool:
+        return any(i.get("editing") == "analysing" for i in self._dl.items())
+
     def _open_finished(self) -> None:
-        """A finished download becomes a project and its analysis starts; the Shorts plans
-        are then ready under Make Shorts."""
+        """A finished download becomes a project. With automatic analysis its analysis starts
+        (one at a time) and the Shorts plans are then ready under Make Shorts; otherwise it
+        waits until you start the analysis yourself."""
         with self._lock:
             pending = dict(self._state["pending"])
-        if not pending:
-            return
-        busy = any(i.get("editing") == "analysing" for i in self._dl.items())
+            auto = bool(self._state["auto_analyze"])
+        busy = self._analysing()
         done = {d.video_id: d for d in self._dl.completed() if d.video_id in pending}
         for vid, d in done.items():
-            if busy:  # one analysis at a time: two at once share the GPU and both crawl
+            if auto and busy:  # one analysis at a time: two at once share the GPU and both crawl
                 break
             try:
-                project_id = self._dl.edit(d.id)
+                project_id = self._dl.edit(d.id) if auto else self._dl.link(d.id)
             except SphuraError as e:
                 log.warning("channel watch could not open %s: %s", vid, e)
                 continue
-            busy = True
+            busy = busy or auto
+            entry = {"title": pending[vid]["title"], "project_id": project_id, "at": time.time(),
+                     "download_id": d.id}  # fmt: skip
+            if not auto:
+                entry["analysis"] = "waiting"
             with self._lock:
                 self._state["pending"].pop(vid, None)
-                self._state["done"].append(
-                    {"title": pending[vid]["title"], "project_id": project_id, "at": time.time()}
-                )
+                self._state["done"].append(entry)
                 self._save()
+        if auto and not busy:
+            self.analyze_next()
+
+    def analyze_next(self, project_id: str | None = None) -> str | None:
+        """Start the analysis of the oldest project that is waiting for it (or the named one).
+        Returns its project id, or None when nothing is waiting."""
+        with self._lock:
+            waiting = [d for d in self._state["done"] if d.get("analysis") == "waiting"
+                       and (project_id is None or d["project_id"] == project_id)]  # fmt: skip
+        if not waiting:
+            return None
+        if self._analysing():
+            raise SphuraError("Another analysis is running. Wait for it to finish.")
+        entry = waiting[0]
+        self._dl.edit(entry["download_id"])
+        with self._lock:
+            entry["analysis"] = "started"
+            self._save()
+        return str(entry["project_id"])
 
     def _save(self) -> None:
         self._path.write_text(json.dumps(self._state), encoding="utf-8")

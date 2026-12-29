@@ -353,4 +353,8 @@ Older `SPHURI_*` and `CLIPFORGE_*` names are still read.
 
 ## License
 
-No license has been chosen yet. All rights reserved by the author until one is added.
+SPHURA is source available under the [PolyForm Noncommercial License 1.0.0](LICENSE). You may use, change and share it for noncommercial purposes, as long as you pass on the license and its `Required Notice` line.
+
+**Commercial use** needs a separate license. Write to [aditya.mob.developer@gmail.com](mailto:aditya.mob.developer@gmail.com).
+
+The bundled fonts keep their own license, the SIL Open Font License (see `engine/src/sphura/assets/fonts/OFL-*.txt`). Tools and AI models that SPHURA downloads or works with, such as FFmpeg, yt-dlp, Whisper and Gemma, have their own licenses too.

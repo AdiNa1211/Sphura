@@ -19,6 +19,16 @@ Development history: [CHANGELOG.md](CHANGELOG.md) · Technical design: [docs/ARC
 
 ## Features
 
+**Prompt to video**
+
+| | |
+|---|---|
+| **One prompt, one finished Short** | Describe the video you want in **Shorts Studio → Create**. SPHURA picks the footage, writes the story, cuts it, adds the few words it needs and composes an original score that lands on the hits. If the AI's edit doesn't match the footage, SPHURA writes the edit itself and tells you. |
+| **Finds the right streams** | It uses the stream you have open and adds others in which the boss you name is on screen. Tick streams to choose them yourself. |
+| **Boss fights** | Reads every attempt, the boss's health, deaths and win banners, so a video can show your closest tries and end on the real final blow. Tuned on Black Myth: Wukong in a vertical stream layout; other games and layouts work with fewer details. |
+| **Good moments only** | Ask for "only the good moments" or "no deaths" and it uses only the winning fight. Above 15 deaths it never shows the count unless your prompt names the number. |
+| **Refine or try again** | Type a change ("shorter", "no text") or press the circular arrow under a Short for another version. |
+
 **Finding and planning Shorts**
 
 | | |
@@ -33,6 +43,9 @@ Development history: [CHANGELOG.md](CHANGELOG.md) · Technical design: [docs/ARC
 
 | | |
 |---|---|
+| **Shorts Studio** | One place to create every kind of Short, follow what is being made and review the results: approve, change, make another version or open in the editor. |
+| **Trend Radar** | Video formats that are going round now, and what each could become with your recording. |
+| **Super resolution** | AI upscaling of a Short to 1080p, QHD or 4K, with a before/after preview. Captions and effects are drawn after it, so text stays sharp. |
 | **Edit styles** | **Hype** (cold open, zoom punches, shake, slow-mo, sound effects), **Meme** (white caption bar with setup and punchline) and **Cinematic** (graded, glitch cuts, music on the beat). |
 | **Context-matched effects** | Each moment is classified (finisher, clutch, explosion, death, funny, story, action) and gets effects to match, such as freeze-frames, letterbox bars or bigger flashes. |
 | **People-aware reframing** | The 9:16 crop follows the characters and the action with a smoothed virtual camera, or switches to a full-frame layout over a blurred background. |
@@ -59,13 +72,16 @@ Development history: [CHANGELOG.md](CHANGELOG.md) · Technical design: [docs/ARC
 | | |
 |---|---|
 | **YouTube downloads** | A queue and library for videos, playlists and channels you own or have permission to use: one link box that detects which it is, live progress with what's left, quality choice, any download folder (external drives included), pause/resume, crash recovery, and **Open in editor**. |
+| **Channel watch** | Checks your YouTube channel for new streams and downloads them. Nothing is analysed, rendered or published by itself. |
+| **YouTube upload** | Upload a finished Short or reel to your own channel from the app, only when you press the button. |
+| **Phone alerts** | A message through the free [ntfy](https://ntfy.sh) app when a Short, an analysis or a boss fight check finishes. Off by default; only a title and a status leave the PC. |
+| **Finds renamed recordings** | A recording you rename or move to a nearby folder is found again by its content. |
 | **Taste learning** | 👍 / 👎 on moments and Shorts, and future rankings learn what you like. |
 | **Hardware-aware** | Tests which GPU encoders actually work (NVENC, QSV, AMF, …) and uses the GPU for transcription when it can, falling back to the CPU safely. |
-| **Themes** | Four colour themes (Graphite, Midnight, Mono, Ember), switchable at the bottom of the sidebar. |
 
 ## Screenshots
 
-All screenshots are of the real app, working on God of War Ragnarök recordings.
+All screenshots are of the real app, working on God of War Ragnarök recordings. They were taken before Shorts Studio, so some pages look different now.
 
 **Make Shorts:** the Shorts worth making, ranked by moment strength and how similar Shorts perform on YouTube, with the cut styles to make for each.
 
@@ -185,12 +201,24 @@ cd engine
 
 Then:
 
-1. **New stream:** paste a recording's path or **Browse…** for it, or pick one from **Recent recordings** or **Downloads**. Press **Find best moments**; SPHURA analyses it with live progress.
-2. **Make Shorts:** tick the Shorts worth making and the cut for each (clean, cinematic or edited), then **Make selected**. **Other ways to make Shorts** has the classic styles and the trend formats.
-3. **Shorts:** preview, copy the title and description, change music, add on-screen text or a **voice-over**, or open the editor.
+1. **Import VOD:** paste a recording's path or **Browse…** for it, or pick one from **Downloads**. SPHURA analyses it with live progress.
+2. **Shorts Studio → Create:** describe the video you want, or pick one of the other kinds of Short. The first boss video from a stream takes longer, because its fights are read once.
+3. **Your Shorts:** preview, approve, change or remake each Short, copy the title and description, add a **voice-over**, or open the editor.
+4. **Moments:** browse everything the AI found and 👍 / 👎 it to teach SPHURA your taste.
+
+**A prompt that works well** names the boss, what to show, how it ends and the length:
+
+```text
+Epic. Only the good moments from my Yaksha King fight: my hardest hits and the final blow uncut.
+Quick cuts on the beat, building to the win. No deaths. End on my happy reaction.
+Only Yaksha King, no other bosses. I won. 25 to 30 seconds.
+```
+
+Say "I won" only if you did. In a horizontal stream, prompt videos use the middle of the picture and don't show your camera yet.
 
 **Editor:** edits save on their own; press **Update preview** to render them (fast by default; pick **Preview: full quality** for the exact export look), then **Export**. Drag a part's edge to trim it or its middle to move it, click a speed badge to retime it, press `B` for a marker, right-click anything for its actions, and `?` for the shortcuts.
-4. **Moments:** browse everything the AI found and 👍 / 👎 it to teach SPHURA your taste.
+
+**Phone alerts:** press **Phone alerts** in the sidebar, turn them on, and subscribe to the topic name it shows in the ntfy app. Keep that name private: anyone who has it can read the alerts.
 
 **Voice-overs:** on a Short, press the 🎙 button, pick a voice, **Write script with AI**, edit the lines (each has a mood), then **Apply & re-render**. The **Voice quality** report appears underneath; **Redo** re-records one line. Names, personality and delivery are set in **Voice Intelligence**.
 
@@ -234,7 +262,7 @@ Sphura/
 │   └── screenshots/            # README screenshots
 ├── engine/                     # the application (Python)
 │   ├── pyproject.toml          # dependencies, `sphura` command, ruff/mypy config
-│   ├── tests/                  # pytest: Voice Intelligence and voice quality
+│   ├── tests/                  # pytest: editing, selection, fights, voice, workflow
 │   └── src/sphura/
 │       ├── domain/             # entities: projects, clips (edit lists), jobs — no I/O
 │       ├── ports/              # interfaces the core depends on
@@ -243,12 +271,14 @@ Sphura/
 │       │                       #   Voice Intelligence (+ quality checks, benchmark), Lore Studio
 │       ├── pipeline/           # analysis and editing logic: signals, candidates, AI judge,
 │       │                       #   ranking, planner, stories, styles, effects, reframing, music,
-│       │                       #   copywriting, reels, narration, voice_intel, voice_audio, lore
+│       │                       #   copywriting, reels, narration, voice_intel, voice_audio, lore,
+│       │                       #   prompt to video (film, filmlook, cinescore), boss fights, trends
 │       ├── infrastructure/     # adapters: FFmpeg, Whisper, Ollama/Anthropic, ACE-Step,
 │       │                       #   Qwen3-TTS, Kokoro, speaker model, YouTube, wikis, yt-dlp,
 │       │                       #   SQLite (+ migrations), job queue, storage
 │       ├── api/                # FastAPI app and the browser UI's endpoints
-│       ├── web/index.html      # the browser UI (single file)
+│       ├── web/                # the browser UI (plain HTML and JavaScript)
+│       ├── assets/, data/      # fonts, and the built-in song and trend lists
 │       ├── container.py        # wires adapters to the core
 │       ├── config.py           # settings from environment variables
 │       ├── migrate.py          # moves data from the old names (SPHURI, ClipForge)
@@ -316,6 +346,9 @@ Older `SPHURI_*` and `CLIPFORGE_*` names are still read.
 | **Lore indexing failed with "Drive E: isn't connected" or "The video isn't at … any more"** | Reconnect the drive and press **Retry**. A file moved after it was added needs adding again from its new place. |
 | **The narrator says a name wrong** | Fix it in **Voice Intelligence → Pronunciation** (your version always wins), then **Redo** the line. If the name check flags a name that sounds right, press **It sounds right**. |
 | **"Speech recognition unavailable" in the voice report** | The Whisper model downloads on first use; check your internet connection. Voice-overs still work without the check. |
+| **A download shows "Joining video and audio"** | High quality YouTube videos come as two files that are joined at the end. On a long stream this takes some minutes; don't cancel it. |
+| **A prompt video took a while to start** | The stream's fights are read once before the first video. Keep SPHURA open: Shorts that are still waiting are lost when it closes. |
+| **Phone alerts don't arrive** | Press **Send a test**. On Android, turn on **Instant delivery** for the topic and set ntfy's battery use to unrestricted. |
 | **Downloads stopped after a restart** | They resume by themselves: interrupted downloads go back to the queue and continue from their partial files. |
 
 ## License

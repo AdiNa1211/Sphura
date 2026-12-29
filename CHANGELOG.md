@@ -2,6 +2,14 @@
 
 The full development history of SPHURA, phase by phase. This was the project README until the docs were reorganised; the new [README](README.md) covers setup and usage.
 
+## 2026-12-29
+
+- **Prompt to video:** one written idea becomes a finished Short with a story, an original score and framing for any vertical stream layout; "good moments only" mode; no death count above 15 deaths; streams chosen by the boss on screen.
+- **Shorts Studio:** creating, following and reviewing Shorts in one place.
+- **Boss fights:** health bar and win banner reading, and a scan of the whole stream for fights.
+- **Trend Radar, super resolution, phone alerts (ntfy)** and channel watch.
+- **Downloads:** progress while video and audio are joined, without writing the file twice. Renamed or moved recordings are found again, and file names with emoji can be imported.
+
 ## 2026-11-22
 
 - **Shorts Intelligence (phase 1):** a new section that researches public YouTube Shorts for God of War Ragnarök, Phantom Blade Zero and similar action games through the official YouTube Data API (your own free key). Every refresh stores public metrics as a snapshot, so changes are tracked; Shorts are never duplicated. Each Short gets an Observed Performance Score (reach vs channel size, age-adjusted views, engagement), categories (viral, trending, small creator, consistent) with the reason, and metadata patterns of the top quarter. See section 20 of the architecture doc.

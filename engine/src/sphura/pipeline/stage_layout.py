@@ -22,6 +22,8 @@ SIZE = (180, 320)  # what `find` expects of a vertical stream
 # The layout SPHURA's fight, death and banner readers were tuned on
 USUAL: Rect = (0.0, 0.062, 1.0, 0.643)
 
+WIDE_X, WIDE_W = 0.26, 0.48
+
 
 @dataclass(frozen=True, slots=True)
 class StageLayout:
@@ -55,6 +57,13 @@ class StageLayout:
             return (float(v[0]), float(v[1]), float(v[2]), float(v[3])) if v else None
 
         return cls(rect(d["game"]) or (0.0, 0.0, 1.0, 1.0), rect(d.get("cam")), rect(d.get("face")))
+
+
+def in_wide(crop: Rect) -> Rect:
+    """Where a crop (width, height, x, y) of the usual layout lies in a horizontal stream, whose
+    middle is what a vertical one shows of the game."""
+    w, h, x, y = crop
+    return (w * WIDE_W, h / USUAL[3], WIDE_X + x * WIDE_W, (y - USUAL[1]) / USUAL[3])
 
 
 FULL = StageLayout((0.0, 0.0, 1.0, 1.0))

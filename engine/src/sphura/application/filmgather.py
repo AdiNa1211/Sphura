@@ -13,20 +13,21 @@ from collections import Counter, defaultdict
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
+from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
 from sphura.domain.errors import NotFoundError, SphuraError
-from sphura.pipeline import bossbar, impact
+from sphura.pipeline import bossbar, film, impact
 from sphura.pipeline.film import Brief, Material, Take
 from sphura.pipeline.stage_layout import FULL, USUAL, Rect, StageLayout
 from sphura.pipeline.story import Beat, Bible
 from sphura.ports.ai import ImageInput, LLMProvider, LLMRequest
 
 log = logging.getLogger(__name__)
-VERSION = 7  # bump when reading changes, so kept readings are redone
+VERSION = 9  # bump when reading changes, so kept readings are redone
 WORKERS = 3
 CLOSE_FALLS, TOLD_FALLS = 30, 16  # read closely; offered to the writer
 STRIKES, FACES_LOW, FACES_UP, MOMENTS = 16, 7, 3, 12
@@ -95,6 +96,7 @@ class Battle:
     boss: str
     falls: list[tuple[Reel, Beat]] = field(default_factory=list)
     win: tuple[Reel, Beat] | None = None
+    start: float | None = None  # where the winning attempt begins, when the request says it
 
 
 def order_key(name: str) -> tuple[str, list[int], str]:
@@ -211,6 +213,55 @@ def choose(found: list[Battle], b: Brief) -> Battle | None:
     return max(good, key=score, default=None)
 
 
+def _alike(a: set[str], b: set[str]) -> float:
+    """How much of the shorter name is in the other, also when misspelled or misread."""
+    few, many = sorted((a, b), key=len)
+    same = [w for w in few if any(SequenceMatcher(None, w, x).ratio() >= 0.8 for x in many)]
+    return len(same) / max(len(few), 1)
+
+
+def only_named(found: list[Battle], b: Brief, reels: list[Reel], home: str) -> list[Battle]:
+    """The fights with the boss the request names. Another boss never stands in for him."""
+    said = {w for w in re.findall(r"[A-Z][a-z]{3,}", b.prompt)}
+    names = [f for f in b.focus if words_of(f) and words_of(f) <= {w.lower() for w in said}]
+    if not names and (one := film.boss_in(b.prompt)):
+        names = [one]
+    game = set().union(*(words_of(r.bible.game) for r in reels))
+    want = set().union(*(words_of(n) for n in names)) - game
+    if not want:
+        return found
+    alike = [(_alike(words_of(x.boss), want), x) for x in found]
+    if his := [x for n, x in alike if n == 1]:
+        return his
+    here = next((r for r in reels if r.project_id == home), None)
+    if here is not None and _alike(words_of(here.name), want) == 1:
+        # this stream is about him, so a fight without a name in it is his
+        ends = [(x, [*x.falls, *([x.win] if x.win else [])]) for x in found if not _plain(x.boss)]
+        if mine := [x for x, seen in ends if any(r is here for r, _ in seen)]:
+            return mine
+    if his := [x for n, x in alike if n >= 0.5]:
+        return his
+    raise SphuraError(
+        f"SPHURA can't tell which fight is {names[0]}. Open the stream with that fight and add "
+        "when you won to your words, like \u201cat 15:20\u201d"
+    )
+
+
+def led_to(bible: Any, start: float, boss: str) -> list[Beat]:
+    """The deaths of the attempts right before the fight that starts there."""
+    at, out = start, []
+    for f in sorted(bible.fights, key=lambda f: -f.start_s):
+        if f.end_s > start:
+            continue
+        if at - f.end_s > 180:
+            break
+        at = f.start_s
+    for arc in bible.arcs:
+        if not _plain(arc.boss) or _alike(words_of(arc.boss), words_of(boss)) >= 0.5:
+            out += [d for d in arc.deaths if at <= d.t_s < start]
+    return sorted(out, key=lambda d: d.t_s)
+
+
 def _fell(r: Reel, d: Beat) -> tuple[float, float]:
     """Where the blow of a death is to be looked for: the end of its fight when that is known, else
     the seconds before the death shows."""
@@ -234,6 +285,7 @@ class Watcher:
         self._d, self._sample, self._sound, self._llm = decoder, sample, sound, llm
         self._folder = folder
         self._bar: bossbar.Bar | None = None  # of the fight being watched
+        self._fell: tuple[float, list[float]] = (0.0, [])  # its win: start, health by the second
         self._busy = threading.Lock()
 
     # ---- pixels
@@ -321,6 +373,8 @@ class Watcher:
     def _span(self, x: Battle) -> tuple[float, float]:
         assert x.win is not None
         r, w = x.win
+        if x.start is not None:
+            return max(x.start, w.t_s - LONGEST_FIGHT_S), w.t_s
         f = r.bible.fight_at(w.t_s, 3.0, 16.0)
         a = f.start_s if f is not None else w.t_s - 100
         died = max((d.t_s for q, d in x.falls if q is r and d.t_s < w.t_s - 5), default=0.0) + 12
@@ -365,16 +419,17 @@ class Watcher:
         cuts = [(s, min(s + 40, b + 2.5)) for s in map(float, np.arange(a, b + 2.4, 40.0))]
         looks = [k for k in self._each(lambda q: self._look(r, *q), cuts) if k is not None]
         out: list[Take] = []
-        final = max(
-            (h for k in looks for h in impact.hits(k, b - 6, b + 1.2)),
-            key=lambda h: h.power,
-            default=None,
-        )
+        late = [h for k in looks for h in impact.hits(k, b - 6, b + 1.2)]
+        last = [h for h in late if h.t_s > b - 2]  # the win shows right after the last blow
+        final = max(last or late, key=lambda h: h.power, default=None)
         end = final.t_s if final else b
         raw = hp = np.zeros(0, np.float32)
+        if self._bar is None:
+            self._bar = bossbar.learn(self._frames(r, a + 3, end - 3, 2.0, BAR_SIZE))
         if self._bar is not None:
             raw = bossbar.read(self._frames(r, a, end, 1.0, BAR_SIZE), self._bar)
             hp = bossbar.settle(raw)
+        self._fell = (a, [round(float(h), 3) for h in hp] if np.isfinite(hp).all() else [])
 
         def dealt(t: float) -> float:
             n = int(t - a)
@@ -756,6 +811,7 @@ class Watcher:
             if x
             else sorted(words_of(b.prompt)),
             round(x.win[1].t_s, 1) if x and x.win else None,
+            *([x.boss, x.start] if x and x.start is not None else []),
         ]
         return hashlib.sha1(json.dumps(about).encode()).hexdigest()[:16]
 
@@ -804,6 +860,7 @@ class Watcher:
         step: Step,
     ) -> Material:
         self._bar = None
+        self._fell = (0.0, [])
         by_id = {r.project_id: r for r in reels}
         takes = self.fight(x, step) if x else []
         want = words_of(b.prompt + " " + " ".join(b.focus)) | {
@@ -812,7 +869,7 @@ class Watcher:
         near = {(t.src, int(t.t // 20)) for t in takes}
         more = (
             []
-            if x and not funny and len(takes) > 12
+            if x and (x.start is not None or (not funny and len(takes) > 12))
             else [
                 t
                 for t in self.moments(reels, judged, want, funny, step)
@@ -852,6 +909,7 @@ class Watcher:
                     t.text += f"; the streamer then says: {' '.join(heard)[:110]}"
         m = Material(everything)
         m.boss = x.boss if x else ""
+        m.began, m.health = self._fell
         m.falls, m.won = (len(x.falls), x.win is not None) if x else (0, False)
         m.beside = any(r.layout.beside for r in reels)
         self._facts(m, x, reels)

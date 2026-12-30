@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from sphura.application.filmgather import (
+    LONGEST_FIGHT_S,
     WINS,
     Battle,
     Reel,
@@ -24,6 +25,8 @@ from sphura.application.filmgather import (
     battles,
     believe,
     choose,
+    led_to,
+    only_named,
     order_key,
     series,
     words_of,
@@ -33,7 +36,7 @@ from sphura.domain.models import Clip, TextOverlay, new_id
 from sphura.pipeline import cinescore, film, filmlook
 from sphura.pipeline.film import TONES, Brief, Material, Piece, Treatment
 from sphura.pipeline.stage_layout import StageLayout
-from sphura.pipeline.story import build
+from sphura.pipeline.story import Beat, build
 from sphura.pipeline.tracks import choose_mix_track
 from sphura.ports.ai import LLMProvider
 
@@ -59,9 +62,12 @@ class Plan:
         pieces: list[Piece],
         seed: int,
         by_ai: bool,
+        band: str,
+        tune: int,
     ) -> None:
         self.brief, self.reels, self.m, self.t = brief, reels, m, t
         self.pieces, self.seed, self.by_ai = pieces, seed, by_ai
+        self.band, self.tune = band, tune  # who plays its score, and which tune
 
     @property
     def seconds(self) -> float:
@@ -106,6 +112,8 @@ class FilmService:
         ticked = [s for s in o.get("streams") or [] if s in names]
         if ticked:
             return sorted(dict.fromkeys(ticked), key=lambda s: order_key(names[s]))[:MOST_REELS]
+        if film.time_in(str(o.get("prompt") or "")) is not None:
+            return [project_id]  # a time means this very stream
         key = json.dumps([project_id, o.get("prompt")])
         if key not in self._streams:
             self._streams[key] = self._fitting(project_id, str(o.get("prompt") or ""), names)
@@ -164,10 +172,11 @@ class FilmService:
 
     def waiting_for(self, project_id: str, o: dict[str, Any]) -> tuple[str, str] | None:
         """(stream, "analysis" | "fights") that must be read before this film can be made."""
+        timed = film.time_in(str(o.get("prompt") or ""))  # then only that fight is read
         for s in self.streams(project_id, o):
             if not self._analysed(s):
                 return s, "analysis"
-            if not self._studio.ready(s):
+            if timed is None and not self._studio.ready(s):
                 return s, "fights"
         return None
 
@@ -194,6 +203,42 @@ class FilmService:
             self._stages.of(b.asset_id),
         )
 
+    def _timed(
+        self, project_id: str, reels: list[Reel], prompt: str, at: float, step: Step
+    ) -> Battle:
+        """The fight at the time the request names. It ends at the first win screen from there on;
+        some bosses have none, then where that fight stops without a death."""
+        r = next((q for q in reels if q.project_id == project_id), reels[0])
+        step("finding the fight at that time")
+        name = film.boss_in(prompt)
+        died = [d.t_s for d in r.bible.of("death")]
+        here = [
+            f
+            for f in r.bible.fights
+            if f.start_s - 15 <= at <= f.end_s + 30
+            and not any(f.start_s + 10 < d < f.end_s + 16 for d in died)
+        ]
+        own = max(here, key=lambda f: f.start_s, default=None)
+        last = at + LONGEST_FIGHT_S if own is None else own.end_s + 60
+        t: float | None = None
+        for a in range(int(at) - 15, int(last), 60):
+            if got := self._studio.banners(r.asset.id, max(0.0, a), a + 62.0):
+                t = got[0][0]
+                break
+        if t is None and own is not None:
+            t = own.end_s
+        if t is not None:
+            start = at - 10 if t - at > 20 else t - 100  # the time was that of the win
+            if own is not None:
+                start = min(start, own.start_s)
+            falls = [(r, d) for d in led_to(r.bible, max(0.0, start), name)]
+            return Battle(name, falls, (r, Beat("kill", t, start, t, name, 0.9)), max(0.0, start))
+        raise SphuraError(
+            f"SPHURA finds no won fight at {int(at // 3600)}:"
+            f"{int(at % 3600 // 60):02d}:{int(at % 60):02d}. Check the time, or leave it out and "
+            "SPHURA looks for the fight itself"
+        )
+
     def _judged(self, r: Reel) -> list[dict[str, Any]]:
         found: list[dict[str, Any]] = self._studio.judged(r.project_id, r.asset.id)
         return found
@@ -205,18 +250,42 @@ class FilmService:
         return hashlib.sha1(json.dumps([project_id, o, seed], sort_keys=True).encode()).hexdigest()
 
     def plan(self, project_id: str, o: dict[str, Any], seed: int, step: Step) -> Plan:
-        key = self._key(project_id, o, seed)
+        others = [] if o.get("change") else self._others(project_id, str(o.get("prompt") or ""))
+        key = self._key(project_id, {**o, "made": [x["id"] for x in others]}, seed)
         with self._lock:
             if key in self._plans:
                 return self._plans[key]
-        made = self._plan(project_id, o, seed, step)
+        made = self._plan(project_id, o, seed, others, step)
         with self._lock:
             self._plans[key] = made
             while len(self._plans) > 24:
                 self._plans.pop(next(iter(self._plans)))
         return made
 
-    def _plan(self, project_id: str, o: dict[str, Any], seed: int, step: Step) -> Plan:
+    def _others(self, project_id: str, prompt: str) -> list[dict[str, Any]]:
+        """The versions already made of this wish, newest first, with the footage they show."""
+        out = []
+        for c, _, _ in self._repo.shelf():
+            f = c.publish.get("film")
+            if not isinstance(f, dict) or not f.get("treatment") or f.get("home") != project_id:
+                continue
+            wish = f"{f.get('prompt')} {(f.get('brief') or {}).get('change') or ''}"
+            if wish.split() != prompt.split():
+                continue
+            shown = f.get("shown")
+            if not shown and not f.get("project"):  # cut straight from its stream
+                shown = [[c.project_id, s.start_s, s.end_s] for s in c.segments]
+            out.append({"id": f["id"], "treatment": f["treatment"], "shown": shown})
+        return out
+
+    def _plan(
+        self,
+        project_id: str,
+        o: dict[str, Any],
+        seed: int,
+        others: list[dict[str, Any]],
+        step: Step,
+    ) -> Plan:
         prompt = str(o.get("prompt") or "").strip()
         if len(prompt) < 4:
             raise SphuraError("Describe the video you want first")
@@ -225,6 +294,7 @@ class FilmService:
         b = film.read_brief(prompt, o, change)
         if before and change:
             b.before = before["treatment"]
+        b.others = others
         wait = self.waiting_for(project_id, o)
         if wait is not None:
             name = self._queries.project(wait[0]).name
@@ -234,7 +304,8 @@ class FilmService:
             )
         step("choosing the footage")
         reels = [self._reel(s) for s in self.streams(project_id, o)]
-        found = battles(reels)
+        at = film.time_in(prompt)
+        found = battles(reels) if at is None else [self._timed(project_id, reels, prompt, at, step)]
         if self._llm is not None:
             step("reading your idea")
             try:
@@ -246,6 +317,8 @@ class FilmService:
         if str(o.get("tone") or "") in TONES:
             b.tone = str(o["tone"])
         tone = TONES[b.tone]
+        if at is None:
+            found = only_named(found, b, reels, project_id)
         told = believe(found, reels, b)
         x: Battle | None = choose(found, b)
         m = self._watch.gather(reels, x, b, not tone.serious and not b.best, self._judged, step)
@@ -254,6 +327,7 @@ class FilmService:
         m = film.keep_best(m) if b.best else m
         m = film.keep_count_out(m, b.prompt)
         t, by_ai = self._treat(m, b, seed, step)
+        t = film.vary(film.no_health_cards(t, b), m, b)
         if b.best and not m.best:
             t.why.insert(0, "Too few good moments without the deaths, so they are in it")
         if told and x is not None and x.win is not None:
@@ -266,12 +340,28 @@ class FilmService:
         idle = [r.name for r in reels if all(q.src != r.project_id for q in m.takes)]
         if idle and len(reels) > 1 and not m.best:
             t.why.insert(0, f"Nothing usable for this story was found in {', '.join(idle)}")
-        beat = 60.0 / cinescore.tempo(tone.palette, seed)
-        pieces = film.cut(t, m, b, beat)
+        band, tune = self._music(b, before, change)
+        beat = 60.0 / cinescore.tempo(tone.palette, tune, band)
+        pieces = film.cut(*film.in_order(t, m, b, beat), b, beat)
         if len(pieces) < 3:
             raise SphuraError("This footage doesn't hold together as that video. Try other words")
         used = {p.take.src for p in pieces if p.take}
-        return Plan(b, [r for r in reels if r.project_id in used], m, t, pieces, seed, by_ai)
+        return Plan(
+            b, [r for r in reels if r.project_id in used], m, t, pieces, seed, by_ai, band, tune
+        )
+
+    def _music(self, b: Brief, before: dict[str, Any] | None, change: str) -> tuple[str, int]:
+        """Who plays the score and which tune: new for every video, kept when only the edit of
+        one changes."""
+        if before and not re.search(r"music|song|track|audio|sound|beat|score", change.lower()):
+            return str(before.get("band") or cinescore.ORCHESTRA), int(
+                before.get("tune") or before.get("seed") or 0
+            )
+        films = [c.publish.get("film") for c, _, _ in self._repo.shelf()[:200]]
+        used = [str(f.get("band") or cinescore.ORCHESTRA) for f in films if isinstance(f, dict)]
+        rng = random.Random()
+        words = f"{b.prompt} {change}"
+        return cinescore.pick_band(TONES[b.tone].palette, words, used, rng), rng.randrange(1, 10**6)
 
     def _treat(self, m: Material, b: Brief, seed: int, step: Step) -> tuple[Treatment, bool]:
         rng = random.Random(f"{b.prompt}:{b.change}:{seed}")
@@ -330,6 +420,13 @@ class FilmService:
             "home": project_id,
             "seed": seed,
             "palette": TONES[p.brief.tone].palette,
+            "shown": [
+                [q.take.src, round(q.a, 2), round(q.b, 2)]
+                for q in p.pieces
+                if q.take and q.scene != "black"
+            ],
+            "band": p.band,
+            "tune": p.tune,
             "by_ai": p.by_ai,
             "project": pid if len(p.reels) > 1 else old.get("project"),
         }
@@ -535,7 +632,11 @@ class FilmService:
             )
         total = clip.output_duration_s
         x = cinescore.compose(
-            cues, total, info.get("palette") or "cinematic", int(info.get("seed") or 0)
+            cues,
+            total,
+            info.get("palette") or "cinematic",
+            int(info.get("tune") or info.get("seed") or 0),
+            str(info.get("band") or cinescore.ORCHESTRA),
         )
         path = self._root / "scores" / f"{info['id']}_{new_id()[:6]}.wav"
         cinescore.write_wav(path, x)

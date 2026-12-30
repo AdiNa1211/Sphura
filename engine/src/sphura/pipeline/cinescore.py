@@ -7,6 +7,7 @@ is synthesised here, so it is original music with nothing to license. Numpy only
 from __future__ import annotations
 
 import random
+import re
 import wave
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -15,6 +16,8 @@ from typing import Any
 
 import numpy as np
 import numpy.typing as npt
+
+from sphura.pipeline import score
 
 RATE = 48000
 F = npt.NDArray[np.float64]
@@ -82,7 +85,41 @@ PALETTES: dict[str, Palette] = {
 }
 
 
-def tempo(palette: str, seed: int) -> int:
+ORCHESTRA = "orchestra"
+# The bands that suit each palette: its own orchestra, or one of the styles in `score`
+BANDS: dict[str, tuple[str, ...]] = {
+    "cinematic": (ORCHESTRA, "dark", "trap", "epic", "tension"),
+    "epic": (ORCHESTRA, "phonk", "drill", "epic", "drift", "trap", "rage"),
+    "dark": (ORCHESTRA, "tension", "dark", "drill"),
+    "playful": (ORCHESTRA, "funk", "bounce"),
+}
+ASKED = (
+    ("drift", r"\bdrift"),
+    ("phonk", r"\bphonk"),
+    ("drill", r"\bdrill\b"),
+    ("trap", r"\btrap (?:music|beat|track|song)"),
+    ("rage", r"\bsynth"),
+    ("epic", r"\btaiko|war drums"),
+    ("funk", r"\bfunky?\b"),
+    (ORCHESTRA, r"\borchestra"),
+)
+
+
+def pick_band(palette: str, words: str, used: list[str], rng: random.Random) -> str:
+    """The band for a new video: the one asked for, else one not heard lately (`used` has the
+    newest first)."""
+    for name, said in ASKED:
+        if re.search(said, words.lower()):
+            return name
+    pool = BANDS.get(palette, BANDS["cinematic"])
+    ago = {b: used.index(b) if b in used else len(used) + 1 for b in pool}
+    fresh = sorted(pool, key=lambda b: -ago[b])[: max(len(pool) // 2, 1)]
+    return rng.choice(fresh)
+
+
+def tempo(palette: str, seed: int, band: str = ORCHESTRA) -> int:
+    if band in score.MOODS:
+        return round(score.base_bpm(band, seed))
     p = PALETTES.get(palette, PALETTES["cinematic"])
     return random.Random(f"{seed}:bpm").choice(p.bpm)
 
@@ -256,11 +293,15 @@ class _Mix:
 
 
 class _Writer:
-    def __init__(self, cues: list[Cue], total: float, palette: str, seed: int) -> None:
+    def __init__(self, cues: list[Cue], total: float, palette: str, seed: int, band: str) -> None:
         self.p = PALETTES.get(palette, PALETTES["cinematic"])
         r = random.Random(f"{seed}:score")
         self.cues, self.total = cues, total
-        self.beat = 60.0 / tempo(palette, seed)
+        self.beat = 60.0 / tempo(palette, seed, band)
+        self.mood = score.MOODS.get(band)
+        self.bars = 0  # of the band's rhythm so far
+        scale = score.MINOR_PENTA if self.mood is None or self.mood.minor else score.MAJOR_PENTA
+        self.riff = [r.choice(scale) for _ in range(16)]
         self.key = 38 + r.choice((-2, 0, 0, 1, 3))  # D2 and around
         steps = r.choice(((12, 10, 7), (12, 14, 10), (15, 14, 12), (7, 10, 5), (12, 7, 8)))
         self.motif = [self.key + 24 + s for s in steps]
@@ -348,6 +389,9 @@ class _Writer:
 
     def drive(self, t0: float, t1: float, g: float = 1.0, last: bool = False) -> None:
         """The full rhythm from t0 to t1, on the beat the climb was cut to."""
+        if self.mood is not None:
+            self.m.put(self._band_plays(self.mood, t1 - t0, last), t0, 0.95 * g, 0, 0.12)
+            return
         p, b, m, step = self.p, self.b, self.m, self.beat / 4
         prog = p.last if last else p.chords
         bar = 4 * self.beat
@@ -402,6 +446,38 @@ class _Writer:
                 m.put(b.drum(False), t, 0.42 * g * p.drums, 0.35 * (-1) ** k, 0.25)
             k += 1
 
+    def _band_plays(self, mood: score.Mood, d: float, last: bool) -> F:
+        """The same stretch played by one of the bands of `score`, in this score's key."""
+        out = np.zeros(int((d + 0.05) * score.RATE))
+
+        def add(sig: F, at: float, gain: float = 1.0) -> None:
+            i = int(at * score.RATE)
+            if 0 <= i < len(out):
+                sig = sig[: len(out) - i]
+                out[i : i + len(sig)] += sig * gain
+
+        step, rng = self.beat / 4, np.random.default_rng(len(self.cues))
+        triad = (0, 3, 7) if mood.minor else (0, 4, 7)
+        for k in range(int(np.ceil((d - 0.02) / step))):
+            s, bar = k % 16, self.bars + k // 16
+            root = self.key + mood.prog[bar % len(mood.prog)]
+            if s == 0:
+                notes = [score._hz(root + 24 + n) for n in triad]
+                add(
+                    score._pad(notes, 4 * self.beat),
+                    k * step,
+                    mood.pad_gain * (1.2 if last else 0.8),
+                )
+            if bar % 4 == 3 and s >= 12:  # a fill leads into the next four bars
+                hit = score._taiko(False) if mood.taiko else score._snare()
+                add(hit, k * step, 0.2 + 0.08 * (s - 12))
+            riff = self.riff if bar % 4 < 2 else self.riff[8:] + self.riff[:8]
+            score._drop_step(add, mood, s, k * step, root, self.key, riff, rng, self.beat)
+        self.bars += int(np.ceil(d / (4 * self.beat)))
+        out = np.tanh(1.3 * out)
+        at = np.arange(int(d * RATE)) * (score.RATE / RATE)
+        return np.asarray(np.interp(at, np.arange(len(out)), out))
+
     # ---- the story
 
     def play(self) -> F:
@@ -425,7 +501,7 @@ class _Writer:
     def on_hook(self, g: list[Cue], before: str, after: list[Cue] | None) -> None:
         a, z = g[0].t0, g[-1].t1
         self.hit(a, 1.05, 1.5)
-        if self.p.light:
+        if self.p.light or self.mood is not None:
             self.drive(a + 0.02, z, 0.7)
         else:
             self.bed(a, z)
@@ -594,9 +670,9 @@ class _Writer:
         return np.asarray(x * (0.89 / max(float(np.abs(x).max()), 1e-6)))
 
 
-def compose(cues: list[Cue], total: float, palette: str, seed: int) -> F:
+def compose(cues: list[Cue], total: float, palette: str, seed: int, band: str = ORCHESTRA) -> F:
     """The score for a finished cut, (samples, 2)."""
-    return _Writer(cues, total, palette, seed).play()
+    return _Writer(cues, total, palette, seed, band).play()
 
 
 def write_wav(path: Path, x: F) -> None:

@@ -95,6 +95,8 @@ class Brief:
     avoid: list[str] = field(default_factory=list)
     change: str = ""  # what to do differently from the version before
     before: dict[str, Any] | None = None  # that version's treatment
+    # Versions of the same wish made earlier: {"treatment", "shown": [[stream, from, to]]}
+    others: list[dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -124,6 +126,29 @@ _BEST = (
     r"\b(?:good|best|coolest|cleanest|greatest)\s+(?:\w+\s+)?(?:moments|hits|parts|bits|plays)\b"
     r"|\bhighlights?\b"
 )
+
+
+def time_in(prompt: str) -> float | None:
+    """The second of the recording a request points at: "at 1:09:58", "1hr 9mins", "at 55:36"."""
+    p = prompt.lower()
+    if m := re.search(r"\b(\d{1,2}):([0-5]\d):([0-5]\d)\b", p):
+        return int(m[1]) * 3600.0 + int(m[2]) * 60 + int(m[3])
+    if m := re.search(
+        r"\b(\d{1,2})\s*h(?:rs?|ours?)?\s*(?:and\s*)?(\d{1,2})\s*m(?:ins?|inutes?)?\b", p
+    ):
+        return int(m[1]) * 3600.0 + int(m[2]) * 60
+    if m := re.search(
+        r"\b(?:at|from|around|near)\s+(\d{1,3}):([0-5]\d)\b(?!\s*(?:ratio|format))", p
+    ):
+        return int(m[1]) * 60.0 + int(m[2])
+    return None
+
+
+def boss_in(prompt: str) -> str:
+    """The name a request gives the boss, by its capitals."""
+    name = r"([A-Z][\w'\u2019-]*(?:\s+(?:of\s+|the\s+)?[A-Z][\w'\u2019-]*)*)"
+    m = re.search(r"\b(?:[Mm]y|[Tt]he|against|[Bb]eat|only|with|vs\.?)\s+" + name, prompt)
+    return m[1] if m else ""
 
 
 def read_brief(prompt: str, options: dict[str, Any] | None = None, change: str = "") -> Brief:
@@ -234,6 +259,8 @@ class Material:
     beside: bool = False  # room next to the camera for a number
     best: bool = False  # only what went well is offered
     many: bool = False  # so many falls that the count is kept out of the video
+    began: float = 0.0  # where the winning attempt starts, and its health bar second by second
+    health: list[float] = field(default_factory=list)
 
     def of(self, *kinds: str) -> list[Take]:
         return [t for t in self.takes if t.kind in kinds]
@@ -478,7 +505,7 @@ def write(
     step: Callable[[str], None] = lambda _: None,
 ) -> Treatment | None:
     """The AI's treatment, every claim checked; None when it couldn't write a true one."""
-    head = f"{_asked(b)}\n\n{m.text()}\n\n{CRAFT}\n\n"
+    head = f"{_asked(b)}\n\n{m.text()}\n\n{CRAFT}\n\n{_made_before(m, b)}"
     if b.before and b.change:
         step("reworking the edit")
         plan = head + _change_prompt(b, m)
@@ -538,6 +565,120 @@ def write(
     return t
 
 
+def shown_in(o: dict[str, Any], m: Material) -> list[tuple[str, float, float]]:
+    """The footage an earlier version shows; from its takes when it was not written down."""
+    if o.get("shown"):
+        return [(str(s), float(a), float(e)) for s, a, e in o["shown"]]
+    ids = [i for x in (o.get("treatment") or {}).get("beats") or [] for i in x["takes"]]
+    return [(q.src, q.t - 0.5, q.t + 0.5) for i in ids if (q := m.get(i))]
+
+
+def _seen(t: Take, spans: list[tuple[str, float, float]]) -> bool:
+    return any(s == t.src and a - 0.3 < t.t < e + 0.3 for s, a, e in spans)
+
+
+def _made_before(m: Material, b: Brief) -> str:
+    """What the earlier versions did, so the writer does something else."""
+    if not b.others:
+        return ""
+    out = ["VERSIONS ALREADY MADE OF THIS REQUEST"]
+    spans: list[tuple[str, float, float]] = []
+    for i, o in enumerate(b.others[:4]):
+        spans += shown_in(o, m)
+        t = o.get("treatment") or {}
+        beats = t.get("beats") or []
+        lines = " / ".join(x["text"] for x in beats if x["text"])
+        shape = " > ".join(x["role"] for x in beats)
+        out.append(f"{i + 1}. {t.get('title')}. It hangs on: {t.get('spine')}. {shape}. {lines}")
+    fresh = [t.id for t in m.of("fall", "strike", "danger", "moment") if not _seen(t, spans)]
+    out.append(
+        "Make a clearly different video: another idea, another opening take, another order of "
+        "roles, another title and other words. Keep only what the request itself states, such as "
+        "a text it gives in quotes."
+        + (f" Takes nobody has seen yet, use these first: {', '.join(fresh)}" if fresh else "")
+    )
+    return "\n".join(out) + "\n\n"
+
+
+OPEN_ON_HIT = r"(?:open|start)\w* (?:on|with)[^.]*(?:hit|blow|attack)"
+LAST_WORDS = ("FINALLY.", "STAY DOWN.", "THAT'S HOW IT ENDS.", "NEXT.")
+
+
+def no_health_cards(t: Treatment, b: Brief) -> Treatment:
+    """Never a black screen with the boss's health on it, unless the request gives that text."""
+    asked = b.prompt.lower()
+    return replace(
+        t,
+        beats=[
+            x
+            for x in t.beats
+            if x.role != "number" or "%" not in x.text or x.text.lower().strip(" .!") in asked
+        ],
+    )
+
+
+def vary(t: Treatment, m: Material, b: Brief) -> Treatment:
+    """Another version of a wish: it opens on another blow and shows blows the earlier versions
+    left out, still in the order they happened."""
+    if not b.others:
+        return t
+    spans = [s for o in b.others for s in shown_in(o, m)]
+    opened = [s[:1] for o in b.others if (s := shown_in(o, m))]
+    order = {q.id: i for i, q in enumerate(m.takes)}
+    beats = [replace(x, takes=list(x.takes)) for x in t.beats]
+    hook = beats[0] if beats and beats[0].role == "hook" else None
+    was = m.get(hook.takes[0]) if hook and hook.takes else None
+    if hook and was and not was.quote and any(_seen(was, s) for s in opened):
+        blows = sorted(
+            (q for q in m.of("strike", "danger", "fall", "moment") if not q.quote),
+            key=lambda q: -q.power * (1.6 if q.dealt else 1.0),
+        )[: max(6, len(b.others) + 3)]
+        new = next((q for q in blows if not any(_seen(q, s) for s in opened)), None)
+        if new is not None:
+            hook.takes = [new.id]
+            told = any(was.id in x.takes for x in beats[1:])
+            if was.kind == "fall" and new.kind != "fall" and not told:
+                beats.insert(1, Beat("almost", [was.id]))  # the fall still belongs in the story
+    for kinds in (("strike", "moment"), ("fall",)):
+        spots = [
+            (x, i)
+            for x in beats[1:]
+            if x.role in ("flurry", "climb", "test", "turn", "setup")
+            for i, k in enumerate(x.takes)
+            if (q := m.get(k)) and q.kind in kinds and not q.quote
+        ]
+        have = {i for x in beats for i in x.takes}
+        free = [q for q in m.of(*kinds) if q.id not in have and not _seen(q, spans)]
+        picked = []
+        for x, i in spots:
+            old = m.get(x.takes[i])
+            assert old is not None
+            if free and _seen(old, spans):
+                old = min(free, key=lambda q, at=old: abs(order[q.id] - order[at.id]))  # type: ignore[misc]
+                free.remove(old)
+            picked.append(old)
+        picked.sort(key=lambda q: order[q.id])
+        for (x, i), q in zip(spots, picked, strict=True):
+            x.takes[i] = q.id
+    said = [x for x in beats if x.text]
+    ends = {
+        str(xs[-1]["text"]).upper()
+        for o in b.others
+        if (xs := [x for x in (o.get("treatment") or {}).get("beats") or [] if x["text"]])
+    }
+    last = said[-1] if said else None
+    if last and last is not hook and last.by == "me" and m.won and last.text.upper() in ends:
+        words = [w for w in LAST_WORDS if w not in ends]
+        if words and last.text.lower() not in b.prompt.lower():
+            last.text = words[0]
+    title, had = t.title, {str((o.get("treatment") or {}).get("title")) for o in b.others}
+    if title in had and m.won:
+        who = _name(m) or "This Boss"
+        names = (f"How {who} Fell", f"The Last Hit on {who}", f"{who} Had No Answer")
+        title = next((x for x in names if x not in had), title)
+    return replace(t, beats=beats, title=title)
+
+
 def _near(t: Treatment, m: Material, b: Brief) -> bool:
     """A story that is only somewhat off the length asked for beats one written without the AI.
     Footage often can't fill it."""
@@ -559,6 +700,7 @@ def _plan_prompt(idea: dict[str, Any], m: Material) -> str:
             "- takes: ids from the list. Don't use a take twice unless its return means something.",
             "- text: at most 8 words, or empty. by=them copies a line said on screen, word for word. "  # noqa: E501
             "by=me is the player talking: plain, short, first person.",
+            "- Never a percentage or the boss's health on a black screen (role number).",
             "- Only numbers from the facts. No win unless the facts say so.",
             "- The last beat's text answers the spine. It is the line people remember.",
             "- title: under 60 characters, makes a stranger curious, true.",
@@ -577,7 +719,7 @@ def _change_prompt(b: Brief, m: Material) -> str:
 
 
 def _clean(x: Any, n: int) -> str:
-    s = re.sub(r"[#*_\"“”]|[^\w\s.,!?'\u2019:;…%&-]", "", str(x or "").replace("\u2019", "'"))
+    s = re.sub(r"[#*_\"“”]|[^\w\s.,!?'\u2019:;…%&+-]", "", str(x or "").replace("\u2019", "'"))
     return " ".join(s.split())[:n].strip()
 
 
@@ -1213,10 +1355,18 @@ def cut(t: Treatment, m: Material, b: Brief, beat_s: float = 0.5) -> list[Piece]
             continue
         for k, q in enumerate(takes):
             text = x.text if (k == 0 or x.role == "release") else ""
+            if x.role == "run":
+                e = q.a + max(2, round((q.b - q.a) / beat_s)) * beat_s
+                hit = q.t if q.t < e else None
+                out.append(Piece(q, q.a, e, "climb", "game", text, x.by if text else "", hit=hit))
+                last_game = (q.src, e - 0.05)
+                continue
             a, e = _span(q, x.role, pace, text)
             if x.role == "climb":  # whole or half beats, so cuts land on the music
                 n = max(1, round((e - a) / beat_s))
                 a, e = a, a + n * beat_s
+            if x.role == "climax" and b.others and q.kind == "win":  # seen before: only its end
+                a = max(a, e - 5.0)
             if x.role == "climax":
                 a = e - max(1, round((e - a) / beat_s)) * beat_s
             again = any(i == q.id and a < y - 0.2 and x0 < e - 0.2 for i, x0, y in seen)
@@ -1243,6 +1393,132 @@ def cut(t: Treatment, m: Material, b: Brief, beat_s: float = 0.5) -> list[Piece]
             seen.append((q.id, a, e))
             out.append(p)
     return out
+
+
+SHORT_FIGHT_S = 150.0  # a win up to this long is shown in order, in long shots
+# Shortest and longest of those shots: an even pace, quicker, a few long ones
+RUN_S = ((2.5, 6.0), (2.0, 3.5), (3.0, 7.0))
+G = 2  # places per second where such a shot may start or end
+
+
+def in_order(
+    t: Treatment, m: Material, b: Brief, beat_s: float = 0.5
+) -> tuple[Treatment, Material]:
+    """A short fight as one: long shots from its first blow to its last, so the health falls on
+    screen instead of jumping between cuts. The words and the ending of the edit stay."""
+    win = next(iter(m.of("win")), None)
+    end = next((i for i, x in enumerate(t.beats) if x.role == "climax"), None)
+    if win is None or end is None or len(m.health) < 20 or win.t - m.began > SHORT_FIGHT_S:
+        return t, m
+    if m.get((t.beats[end].takes or [""])[0]) is not win:
+        return t, m
+
+    def told(x: Beat) -> bool:
+        return any((q := m.get(i)) is not None and q.kind == "fall" for i in x.takes)
+
+    n = max((i + 1 for i, x in enumerate(t.beats[:end]) if told(x)), default=0)
+    while 0 < n < end and t.beats[n].role in ("number", "face"):
+        n += 1
+    before, tail = list(t.beats[:n]), list(t.beats[end:])
+    hook = next((x for x in t.beats[:end] if x.role in ("hook", "line") and x.text), None)
+    text, by = (hook.text, hook.by) if hook and hook not in before else ("", "")
+    # Every second version opens on a blow from later in the fight
+    if not n and (len(b.others) % 2 or re.search(OPEN_ON_HIT, b.prompt.lower())):
+        first = next((x for x in t.beats[:end] if x.role == "hook"), None)
+        if first is not None:
+            before, text, by = [replace(first, text=text, by=by)], "", ""
+
+    def cut_s(xs: list[Beat]) -> list[Piece]:
+        return cut(replace(t, beats=xs), m, b, beat_s)
+
+    closing = cut_s(tail)
+    want = sum(b.length) / 2 if b.length else 28.0
+    room = want - sum(p.dur for p in cut_s(before)) - sum(p.dur for p in closing)
+    seen = [s for o in b.others for s in shown_in(o, m) if s[0] == win.src]
+    pace = RUN_S[len(b.others) % len(RUN_S)]
+    spans = _runs(m, closing[0].a - 0.5, max(room, 8.0), pace, seen)
+    if not spans:
+        return t, m
+    shots = []
+    for i, (a, e) in enumerate(spans):
+        hits = [q for q in m.of("strike", "danger") if a + 0.2 < q.t < e - 0.2]
+        top = max(hits, key=lambda q: q.power, default=None)
+        at = top.t if top else e
+        shots.append(Take(f"R{i + 1}", "strike", win.src, at, a, e, "the fight, uncut", hp=None))
+    runs = [Beat("run", [q.id]) for q in shots]
+    runs[0].text, runs[0].by = text, by
+    return replace(t, beats=[*before, *runs, *tail]), replace(m, takes=[*m.takes, *shots])
+
+
+def _runs(
+    m: Material,
+    end: float,
+    room: float,
+    pace: tuple[float, float],
+    seen: list[tuple[str, float, float]],
+) -> list[tuple[float, float]]:
+    """Which stretches to keep: the ones that leave the least lost health in the gaps and that
+    earlier versions (`seen`) didn't show."""
+    size = int((end - m.began) * G)
+    if size <= room * G:
+        return [(m.began, end)] if size > pace[0] * G else []
+
+    def hp(i: int) -> float:
+        x = max(i / G - 2.0, 0.0)  # `bossbar.settle` sees a loss up to two seconds early
+        k = min(int(x), len(m.health) - 1)
+        on = m.health[min(k + 1, len(m.health) - 1)]
+        return float(m.health[k] + (on - m.health[k]) * (x % 1))
+
+    level = [hp(i) for i in range(size + 1)]
+    hits = [(q.t - m.began) * G for q in m.of("strike", "danger")]
+    bad = [any(-0.6 * G < h - i < 0.7 * G for h in hits) for i in range(size + 1)]
+
+    def gap(i: int, j: int) -> float:
+        lost = max(level[i] - level[j], 0.0)
+        idle = 0.05 * float(((j - i) / G) ** 1.5) if i else 0.0  # the walk before the first blow
+        jump = 2000.0 * max(lost - 0.16, 0.0) ** 2  # one the viewer notices
+        return 300.0 * lost * lost + jump + idle + 0.3 * (bad[i] + bad[j])
+
+    lo, hi, total = round(pace[0] * G), round(pace[1] * G), round(room * G)
+
+    old_to = [0]  # how many of the places before each one were shown already
+    for i in range(size):
+        at = m.began + (i + 0.5) / G
+        old_to.append(old_to[-1] + any(a < at < e for _, a, e in seen))
+
+    def dull(a: int, e: int) -> float:  # a new shot, more so when no blow lands in it
+        again = 1.1 * (old_to[e] - old_to[a])
+        return 0.5 + 0.8 * (not any(a < h < e for h in hits)) + again
+
+    # best[used][i]: the cheapest way to have shown `used` places when a shot ends at i
+    best: list[dict[int, tuple[float, int, int, int]]] = [{} for _ in range(total + 1)]
+    for n in range(lo, hi + 1):
+        for a in range(0, min(12 * G, size - n)):
+            opens = 0.0 if any(a < h < a + n for h in hits) else 12.0  # a blow, not walking
+            best[n][a + n] = ((gap(0, a) if a else 0.0) + dull(a, a + n) + opens, a, 0, -1)
+    for used in range(lo, total + 1):
+        for i, (cost, *_) in list(best[used].items()):
+            for a in range(i + G, min(i + 12 * G, size - lo)):
+                skip = cost + gap(i, a)
+                for n in range(lo, min(hi, total - used, size - a) + 1):
+                    c = skip + dull(a, a + n)
+                    known = best[used + n].get(a + n)
+                    if known is None or c < known[0]:
+                        best[used + n][a + n] = (c, a, used, i)
+    ends = [
+        (cost + gap(i, size), used, i)
+        for used in range(max(total - G, lo), total + 1)
+        for i, (cost, *_) in best[used].items()
+    ]
+    if not ends:
+        return []
+    _, used, i = min(ends)
+    out = []
+    while i >= 0:
+        _, a, was, prev = best[used][i]
+        out.append((round(m.began + a / G, 2), round(m.began + i / G, 2)))
+        used, i = was, prev
+    return out[::-1]
 
 
 def length_of(t: Treatment, m: Material, b: Brief) -> float:

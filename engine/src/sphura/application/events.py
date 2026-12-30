@@ -38,6 +38,7 @@ from sphura.pipeline.events import (
     merge_kills,
     strip_level,
 )
+from sphura.pipeline.stage_layout import in_wide
 from sphura.ports.media import MediaDecoder
 from sphura.ports.repositories import MediaAssetRepository
 from sphura.ports.storage import StorageProvider
@@ -454,22 +455,26 @@ class EventService:
                 "parries": float(sum(map(len, parries.values())))}  # fmt: skip
 
     def banners(self, asset_id: str, a: float, b: float) -> list[tuple[float, float]]:
-        """(first, last) time of each boss-defeated banner between a and b. Vertical streams
-        only; a landscape one has no template yet."""
+        """(first, last) time of each boss-defeated banner between a and b."""
         asset = self._assets.get(asset_id)
         v = asset.media_info.primary_video if asset and asset.media_info else None
-        if asset is None or v is None or v.height <= v.width or b - a < 1.0:
+        if asset is None or v is None or b - a < 1.0:
             return []
         n = banner.SIZE
+        crop, rows = banner.CROP, n
+        if v.height <= v.width:  # the square starts above a horizontal picture: that part is black
+            w, h, x0, y0 = in_wide(banner.CROP)
+            crop, rows = (w, h + y0, x0, 0.0), round(n * (h + y0) / h)
         got = [
-            np.frombuffer(x.rgb, np.uint8).reshape(-1, n, n, 3)
+            np.frombuffer(x.rgb, np.uint8).reshape(-1, rows, n, 3)
             for x in self._eyes(asset_id).iter_crop_frames(
-                asset.source_uri, a, b - a, banner.FPS, banner.CROP, n, n, 32
+                asset.source_uri, a, b - a, banner.FPS, crop, n, rows, 32
             )
         ]
         if not got:
             return []
         gray = np.concatenate(got).astype(np.float32) @ np.array([0.299, 0.587, 0.114], np.float32)
+        gray = np.pad(gray, ((0, 0), (n - rows, 0), (0, 0)))
         return banner.runs(a, banner.scores(gray))
 
     def _strip(self, uri: str, a: float, b: float) -> Any:

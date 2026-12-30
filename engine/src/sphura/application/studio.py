@@ -270,6 +270,9 @@ class StudioService:
     def scanning(self, project_id: str) -> str | None:
         return self._events.scanning(project_id)
 
+    def banners(self, asset_id: str, a: float, b: float) -> list[tuple[float, float]]:
+        return self._events.banners(asset_id, a, b)
+
     def ready(self, project_id: str) -> bool:
         return self._events.ready(project_id)
 

@@ -1401,8 +1401,8 @@ async function showNew() {
       <h2>Paste a file path</h2>
       <div class="row"><input type="text" id="path" class="grow" placeholder='D:\\stream\\my recording.mp4'>
         <button class="ghost" onclick="browseVideo(this)">Browse…</button>
-        <button class="primary" onclick="processPath($('#path').value.trim().replace(/^\\"|\\"$/g, ''))">${CF_WORKFLOWS ? "Import" : "Process"}</button>
-        <button onclick="openInEditor($('#path').value.trim().replace(/^\\"|\\"$/g, ''))" title="Skip the analysis and edit this video yourself">${ic("scissors")} Open in Editor</button></div>
+        <button class="primary" onclick="processPath(typedPath())">${CF_WORKFLOWS ? "Import" : "Process"}</button>
+        <button onclick="openInEditor(typedPath())" title="Skip the analysis and edit this video yourself">${ic("scissors")} Open in Editor</button></div>
       ${CF_WORKFLOWS ? `<label class="small" style="display:block;margin-top:10px"><input type="checkbox" id="impmake" ${localStorage.getItem("sphura_impmake") === "1" ? "checked" : ""} onchange="localStorage.setItem('sphura_impmake', this.checked ? 1 : 0)"> Also make the best 4 Shorts right after the analysis</label>` : ""}
     </div>
     ${CF_WORKFLOWS ? `<div class="card">
@@ -1441,6 +1441,8 @@ async function browseVideo(btn) {
 }
 
 const impMake = () => localStorage.getItem("sphura_impmake") === "1";
+// Windows' "Copy as path" puts quotes around the path.
+const typedPath = () => $("#path").value.trim().replace(/^"|"$/g, "");
 async function processPath(path) {
   if (!path) return toast("Enter a file path first");
   try {

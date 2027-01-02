@@ -617,6 +617,17 @@ def no_health_cards(t: Treatment, b: Brief) -> Treatment:
     )
 
 
+def only_text(t: Treatment, b: Brief) -> Treatment:
+    """A request that gives the only text gets that one, on the first shot, and no other."""
+    got = re.search(r"\bonly text\s*(?::|is\b)\s*[\"\u201c]?([^.\"\u201d\n]+)", b.prompt, re.I)
+    if got is None or not b.text:
+        return t
+    beats = [replace(x, text="", by="") for x in t.beats if x.role != "number"]
+    if beats:
+        beats[0] = replace(beats[0], text=got[1].strip(), by="me")
+    return replace(t, beats=beats)
+
+
 def vary(t: Treatment, m: Material, b: Brief) -> Treatment:
     """Another version of a wish: it opens on another blow and shows blows the earlier versions
     left out, still in the order they happened."""
@@ -977,6 +988,21 @@ def keep_best(m: Material) -> Material:
     return replace(m, takes=takes, facts=facts, numbers=health | {1}, falls=0, best=True)
 
 
+WIN_TAIL_S, WIN_SCREEN_S = 0.9, 3.6  # kept after the last blow; the same with the win screen
+
+
+def with_win_screen(m: Material, b: Brief) -> Material:
+    """Holds on the game's own win screen when the request asks for it."""
+    if not re.search(r"\bdefeated\b|\b(?:win|victory) (?:screen|banner)\b", b.prompt, re.I):
+        return m
+    return replace(
+        m,
+        takes=[
+            replace(t, b=max(t.b, t.t + WIN_SCREEN_S)) if t.kind == "win" else t for t in m.takes
+        ],
+    )
+
+
 def title_of(m: Material) -> str:
     who = _name(m) or "This Boss"
     if m.many:
@@ -1296,6 +1322,11 @@ def read_s(text: str) -> float:
     return 0.45 + 0.23 * len(text.split()) if text else 0.0
 
 
+def _after(win: Take) -> float:
+    """How long the win screen is held after the last blow."""
+    return max(0.0, win.b - win.t - WIN_TAIL_S)
+
+
 def _span(t: Take, role: str, pace: float, text: str) -> tuple[float, float]:
     """Where in its recording a take is entered and left for this job."""
     r = ROLES[role]
@@ -1316,7 +1347,7 @@ def _span(t: Take, role: str, pace: float, text: str) -> tuple[float, float]:
         return t.t - 0.7, t.t - 0.7 + need
     if role == "climax":
         if t.kind == "win":
-            return max(t.a, t.b - max(5.0, r.s * pace)), t.b
+            return max(t.a, t.b - max(5.0, r.s * pace) - _after(t)), t.b
         return t.t - 2.2 * pace, t.t + 1.4
     if role == "setup":
         return t.t - need - 0.3, t.t - 0.3
@@ -1329,12 +1360,16 @@ def _span(t: Take, role: str, pace: float, text: str) -> tuple[float, float]:
     return t.t - need * 0.5, t.t + need * 0.5
 
 
+CALM_HOOK_S = 2.0  # the opening blow of a fight told in long shots
+
+
 def cut(t: Treatment, m: Material, b: Brief, beat_s: float = 0.5) -> list[Piece]:
     """The treatment as shots. The climb is laid on the beat of the score."""
     pace = TONES[b.tone].pace * b.stretch
     out: list[Piece] = []
     seen: list[tuple[str, float, float]] = []
     last_game: tuple[str, float] | None = None
+    calm = any(x.role == "run" for x in t.beats)
     for x in t.beats:
         takes = [q for i in x.takes if (q := m.get(i))]
         if x.role == "number":
@@ -1362,11 +1397,13 @@ def cut(t: Treatment, m: Material, b: Brief, beat_s: float = 0.5) -> list[Piece]
                 last_game = (q.src, e - 0.05)
                 continue
             a, e = _span(q, x.role, pace, text)
+            if x.role == "hook" and calm:  # long enough to see what was hit
+                e = max(e, a + CALM_HOOK_S)
             if x.role == "climb":  # whole or half beats, so cuts land on the music
                 n = max(1, round((e - a) / beat_s))
                 a, e = a, a + n * beat_s
             if x.role == "climax" and b.others and q.kind == "win":  # seen before: only its end
-                a = max(a, e - 5.0)
+                a = max(a, e - 5.0 - _after(q))
             if x.role == "climax":
                 a = e - max(1, round((e - a) / beat_s)) * beat_s
             again = any(i == q.id and a < y - 0.2 and x0 < e - 0.2 for i, x0, y in seen)
@@ -1398,6 +1435,7 @@ def cut(t: Treatment, m: Material, b: Brief, beat_s: float = 0.5) -> list[Piece]
 SHORT_FIGHT_S = 150.0  # a win up to this long is shown in order, in long shots
 # Shortest and longest of those shots: an even pace, quicker, a few long ones
 RUN_S = ((2.5, 6.0), (2.0, 3.5), (3.0, 7.0))
+SHORT_ROOM_S = 12.0  # with less time than this the shots may lie anywhere in the fight
 G = 2  # places per second where such a shot may start or end
 
 
@@ -1408,7 +1446,7 @@ def in_order(
     screen instead of jumping between cuts. The words and the ending of the edit stay."""
     win = next(iter(m.of("win")), None)
     end = next((i for i, x in enumerate(t.beats) if x.role == "climax"), None)
-    if win is None or end is None or len(m.health) < 20 or win.t - m.began > SHORT_FIGHT_S:
+    if win is None or end is None or not 20 < win.t - m.began <= SHORT_FIGHT_S:
         return t, m
     if m.get((t.beats[end].takes or [""])[0]) is not win:
         return t, m
@@ -1433,10 +1471,12 @@ def in_order(
 
     closing = cut_s(tail)
     want = sum(b.length) / 2 if b.length else 28.0
-    room = want - sum(p.dur for p in cut_s(before)) - sum(p.dur for p in closing)
+    opening = sum(max(p.dur, CALM_HOOK_S if p.role == "hook" else 0.0) for p in cut_s(before))
+    room = want - opening - sum(p.dur for p in closing)
     seen = [s for o in b.others for s in shown_in(o, m) if s[0] == win.src]
+    seen += [(p.take.src, p.a, p.b) for p in cut_s(before) if p.take and p.role == "hook"]
     pace = RUN_S[len(b.others) % len(RUN_S)]
-    spans = _runs(m, closing[0].a - 0.5, max(room, 8.0), pace, seen)
+    spans = _runs(m, closing[0].a - 0.5, max(room, 5.0 if b.length else 8.0), pace, seen)
     if not spans:
         return t, m
     shots = []
@@ -1460,26 +1500,34 @@ def _runs(
     """Which stretches to keep: the ones that leave the least lost health in the gaps and that
     earlier versions (`seen`) didn't show."""
     size = int((end - m.began) * G)
+    blind = len(m.health) < 20  # won at the first try: the bar is only known from deaths
+    reach = size if blind or room < SHORT_ROOM_S else 12 * G  # the longest jump
     if size <= room * G:
         return [(m.began, end)] if size > pace[0] * G else []
 
     def hp(i: int) -> float:
+        if blind:
+            return 1.0
         x = max(i / G - 2.0, 0.0)  # `bossbar.settle` sees a loss up to two seconds early
         k = min(int(x), len(m.health) - 1)
         on = m.health[min(k + 1, len(m.health) - 1)]
         return float(m.health[k] + (on - m.health[k]) * (x % 1))
 
     level = [hp(i) for i in range(size + 1)]
-    hits = [(q.t - m.began) * G for q in m.of("strike", "danger")]
+    blows = [((q.t - m.began) * G, q.power) for q in m.of("strike", "danger")]
+    hits = [h for h, _ in blows]
     bad = [any(-0.6 * G < h - i < 0.7 * G for h in hits) for i in range(size + 1)]
 
     def gap(i: int, j: int) -> float:
+        if blind:
+            return 0.3 * (bad[i] + bad[j])
         lost = max(level[i] - level[j], 0.0)
         idle = 0.05 * float(((j - i) / G) ** 1.5) if i else 0.0  # the walk before the first blow
         jump = 2000.0 * max(lost - 0.16, 0.0) ** 2  # one the viewer notices
         return 300.0 * lost * lost + jump + idle + 0.3 * (bad[i] + bad[j])
 
-    lo, hi, total = round(pace[0] * G), round(pace[1] * G), round(room * G)
+    lo, total = round(pace[0] * G), round(room * G)
+    hi = min(round(pace[1] * G), total)
 
     old_to = [0]  # how many of the places before each one were shown already
     for i in range(size):
@@ -1488,17 +1536,19 @@ def _runs(
 
     def dull(a: int, e: int) -> float:  # a new shot, more so when no blow lands in it
         again = 1.1 * (old_to[e] - old_to[a])
+        if blind:  # no health to follow: the hardest blows
+            again += 1.2 - 0.3 * max((w for h, w in blows if a + 1 < h < e - 1), default=0.0)
         return 0.5 + 0.8 * (not any(a < h < e for h in hits)) + again
 
     # best[used][i]: the cheapest way to have shown `used` places when a shot ends at i
     best: list[dict[int, tuple[float, int, int, int]]] = [{} for _ in range(total + 1)]
     for n in range(lo, hi + 1):
-        for a in range(0, min(12 * G, size - n)):
+        for a in range(0, min(reach, size - n)):
             opens = 0.0 if any(a < h < a + n for h in hits) else 12.0  # a blow, not walking
             best[n][a + n] = ((gap(0, a) if a else 0.0) + dull(a, a + n) + opens, a, 0, -1)
     for used in range(lo, total + 1):
         for i, (cost, *_) in list(best[used].items()):
-            for a in range(i + G, min(i + 12 * G, size - lo)):
+            for a in range(i + G, min(i + reach, size - lo)):
                 skip = cost + gap(i, a)
                 for n in range(lo, min(hi, total - used, size - a) + 1):
                     c = skip + dull(a, a + n)

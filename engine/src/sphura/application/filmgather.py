@@ -35,6 +35,8 @@ LEFT_FRAME = 1.9  # this far from the usual pose, the face is no longer in the p
 SEE = 12  # pictures the local model reads well at once
 BAR_SIZE = (270, 292)
 PHASE_GAP_S, LONGEST_FIGHT_S = 45.0, 600.0  # a boss's phases are one attempt
+BLACK = 7.0  # brightness below which a screen is a loading screen
+LAST_S, NO_BAR_S = 28.0, 12  # where the bar is learned; a longer time without it ends an attempt
 DEALT = 0.008  # share of the boss's health a blow of the player's takes at least
 SAME_BLOW = 0.86  # how alike two pictures are when it is the same attack
 STOP = {
@@ -315,6 +317,24 @@ class Watcher:
         a = max(0.0, a)
         return impact.look(a, self._frames(r, a, b, impact.FPS, impact.SIZE))
 
+    def began(self, r: Reel, a: float, end: float) -> float:
+        """Where the attempt won at `end` starts, for a stream whose deaths aren't read yet: back
+        along the boss's health bar until it is gone for long, or the picture was black."""
+        g = self._frames(r, a, end, 2.0, (64, 36)).mean(axis=3)
+        dark = np.percentile(g.reshape(len(g), -1), 90, axis=1) < BLACK
+        gone = np.flatnonzero(dark[: max(0, int((end - a - 15) * 2))])
+        if len(gone):
+            a += (int(gone[-1]) + 1) / 2
+        bar = bossbar.learn(self._frames(r, max(a, end - LAST_S), end - 3, 2.0, BAR_SIZE))
+        if bar is None:
+            return a
+        seen = np.isfinite(bossbar.read(self._frames(r, a, end, 1.0, BAR_SIZE), bar))
+        on = np.flatnonzero(seen[:-1] & seen[1:])  # one frame alone is something else
+        if len(on) < 8:
+            return a
+        gaps = np.flatnonzero(np.diff(on) > NO_BAR_S)
+        return a + float(on[int(gaps[-1]) + 1 if len(gaps) else 0])
+
     def _each(self, fn: Callable[[Any], Any], xs: list[Any]) -> list[Any]:
         def safe(x: Any) -> Any:
             try:
@@ -426,6 +446,8 @@ class Watcher:
         raw = hp = np.zeros(0, np.float32)
         if self._bar is None:
             self._bar = bossbar.learn(self._frames(r, a + 3, end - 3, 2.0, BAR_SIZE))
+        if self._bar is None and end - a > LAST_S:
+            self._bar = bossbar.learn(self._frames(r, end - LAST_S, end - 3, 2.0, BAR_SIZE))
         if self._bar is not None:
             raw = bossbar.read(self._frames(r, a, end, 1.0, BAR_SIZE), self._bar)
             hp = bossbar.settle(raw)

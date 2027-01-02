@@ -231,6 +231,8 @@ class FilmService:
             start = at - 10 if t - at > 20 else t - 100  # the time was that of the win
             if own is not None:
                 start = min(start, own.start_s)
+            elif t - at <= 20:
+                start = self._watch.began(r, max(0.0, start), t)
             falls = [(r, d) for d in led_to(r.bible, max(0.0, start), name)]
             return Battle(name, falls, (r, Beat("kill", t, start, t, name, 0.9)), max(0.0, start))
         raise SphuraError(
@@ -325,9 +327,9 @@ class FilmService:
         if len(m.takes) < 3:
             raise SphuraError("There are too few usable moments in this footage for a video")
         m = film.keep_best(m) if b.best else m
-        m = film.keep_count_out(m, b.prompt)
+        m = film.with_win_screen(film.keep_count_out(m, b.prompt), b)
         t, by_ai = self._treat(m, b, seed, step)
-        t = film.vary(film.no_health_cards(t, b), m, b)
+        t = film.only_text(film.vary(film.no_health_cards(t, b), m, b), b)
         if b.best and not m.best:
             t.why.insert(0, "Too few good moments without the deaths, so they are in it")
         if told and x is not None and x.win is not None:

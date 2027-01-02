@@ -26,6 +26,7 @@ from pydantic import BaseModel, Field
 from sphura.application import assistant
 from sphura.application.clips import final_fresh
 from sphura.application.library import recent_videos
+from sphura.application.reactions import FORMAT as REACTION
 from sphura.application.screens import sanitize as sanitize_screens
 from sphura.application.short_formats import Pick
 from sphura.application.shorts_studio import STATES as SHORT_STATES
@@ -117,6 +118,17 @@ class ShortPick(BaseModel):
     title: str = ""
     format_name: str = ""
     options: dict[str, Any] = Field(default_factory=dict)
+
+
+class ReactionPick(BaseModel):
+    project_id: str
+    id: str
+    quote: str = Field(default="", max_length=200)
+
+
+class ReactionsMake(BaseModel):
+    count: int = Field(default=0, ge=0, le=10)  # SPHURA chooses this many
+    picks: list[ReactionPick] = Field(default_factory=list, max_length=40)
 
 
 class WordsIn(BaseModel):
@@ -505,6 +517,67 @@ def build_router(dependencies: list[Any]) -> APIRouter:
     @r.get("/superres.js", include_in_schema=False)
     def superres_js(request: Request) -> Response:
         return _web_file("superres.js", "text/javascript", request)
+
+    @r.get("/boss_videos.js", include_in_schema=False)
+    def boss_videos_js(request: Request) -> Response:
+        return _web_file("boss_videos.js", "text/javascript", request)
+
+    @r.get("/reactions.js", include_in_schema=False)
+    def reactions_js(request: Request) -> Response:
+        return _web_file("reactions.js", "text/javascript", request)
+
+    @r.get("/v1/reactions", dependencies=dependencies)
+    def reactions(engine: Engine) -> dict[str, Any]:
+        found = engine.reactions.everything()
+        found["requests"] = [q for q in engine.shorts.requests() if q["format"] == REACTION]
+        return found
+
+    @r.post("/v1/reactions", dependencies=dependencies)
+    def reactions_make(body: ReactionsMake, engine: Engine) -> dict[str, bool]:
+        if body.picks:
+            assert engine.reactions.submit is not None
+            engine.reactions.submit([(p.project_id, p.id, p.quote) for p in body.picks])
+        else:
+            engine.reactions.best(body.count or 5)
+        return {"ok": True}
+
+    @r.get("/v1/boss-videos", dependencies=dependencies)
+    def boss_videos(engine: Engine) -> dict[str, Any]:
+        return engine.boss_videos.everything()
+
+    @r.post("/v1/boss-videos", dependencies=dependencies)
+    def boss_video_new(body: dict[str, Any], engine: Engine) -> dict[str, Any]:
+        streams = [str(s) for s in body.get("streams") or []]
+        return engine.boss_videos.create(streams, int(body.get("minutes") or 10))
+
+    @r.get("/v1/boss-videos/{vid}", dependencies=dependencies)
+    def boss_video(vid: str, engine: Engine) -> dict[str, Any]:
+        return engine.boss_videos.get(vid)
+
+    @r.patch("/v1/boss-videos/{vid}", dependencies=dependencies)
+    def boss_video_change(vid: str, body: dict[str, Any], engine: Engine) -> dict[str, Any]:
+        return engine.boss_videos.change(vid, body)
+
+    @r.delete("/v1/boss-videos/{vid}", dependencies=dependencies)
+    def boss_video_forget(vid: str, engine: Engine) -> dict[str, bool]:
+        engine.boss_videos.delete(vid)
+        return {"ok": True}
+
+    @r.get("/v1/boss-videos/{vid}/video.mp4", dependencies=dependencies)
+    def boss_video_file(vid: str, engine: Engine) -> FileResponse:
+        return FileResponse(engine.boss_videos.file_of(vid), media_type="video/mp4",
+                            headers={"Cache-Control": "no-store"})  # fmt: skip
+
+    @r.post("/v1/boss-videos/{vid}/{action}", dependencies=dependencies)
+    def boss_video_do(vid: str, action: str, engine: Engine) -> dict[str, Any]:
+        if action == "reveal":
+            _reveal(engine.boss_videos.file_of(vid))
+            return {"ok": True}
+        do = {"make": engine.boss_videos.make, "stop": engine.boss_videos.stop,
+              "again": engine.boss_videos.again}.get(action)  # fmt: skip
+        if do is None:
+            raise HTTPException(404, "unknown action")
+        return do(vid)
 
     @r.get("/phone.js", include_in_schema=False)
     def phone_js(request: Request) -> Response:

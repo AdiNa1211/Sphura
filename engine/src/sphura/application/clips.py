@@ -10,6 +10,7 @@ import re
 import shutil
 import threading
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -887,7 +888,8 @@ class ClipService:
     ) -> None:
         if clip.style == "cinematic":  # music-led: louder, the game sits under it
             m.update(gain_db=-7.0, duck=False, dip=None)
-            clip.audio.game_gain = 0.45
+            # A Short from a prompt has its game sound levelled part by part already
+            clip.audio.game_gain = 1.0 if clip.publish.get("film") else 0.45
         elif clip.style == "meme":
             m.update(gain_db=-16.0, dip=None)
         volume = (clip.publish.get("music") or {}).get("volume_db")
@@ -1060,9 +1062,7 @@ class ClipService:
 
     def set_music(self, clip_id: str, choice: str, volume_db: float | None = None) -> Clip:
         """choice: "none", "score" or the path of a track in the music folder."""
-        clip = self._clips.get(clip_id)
-        if clip is None:
-            raise NotFoundError("clip not found")
+        clip = self._get(clip_id)
         tracks = self._music()
         if choice not in ("auto", "none", "score") and not any(t.path == choice for t in tracks):
             raise NotFoundError("that track isn't in your music folder")
@@ -1793,6 +1793,11 @@ class ClipService:
         if clip.publish.get("opened"):  # your own video: no auto-planned effects
             clip.publish = {k: v for k, v in clip.publish.items() if k != "replan_pending"}
             return False
+        if clip.publish.get("film"):  # made from a prompt: its edit is written, never planned over
+            kept_fx = [e for e in clip.effects if e.get("owner") != "user"]
+            clip.effects = _keep_user_fx(clip, _keep_user_speed(clip, kept_fx))
+            clip.publish = {k: v for k, v in clip.publish.items() if k != "replan_pending"}
+            return False
         moment = next(
             (r.candidate for r in self._queries.highlights(clip.project_id, None)
              if r.candidate.id == clip.candidate_id),
@@ -1919,6 +1924,9 @@ class ClipService:
         clip = self._clips.get(clip_id)
         if clip is None:
             raise NotFoundError("clip not found")
+        if clip.publish.get("film") and _unplan(clip):
+            clip.version += 1  # an open editor page must not write the old effects back
+            self._clips.save(clip)
         return clip
 
     def _export_dir(self, clip: Clip) -> str:
@@ -2389,6 +2397,24 @@ def _clean_audio(a: dict[str, Any]) -> dict[str, Any]:
 
 def _part_audio(clip: Clip, i: int) -> dict[str, Any]:
     return _clean_audio(clip.segment_audio[i] if i < len(clip.segment_audio) else {})
+
+
+def _unplan(clip: Clip) -> bool:
+    """Takes automatic effects off a Short made from a prompt; older versions of SPHURA put them
+    there after a cut or a new song. Yours and the music stay. True when there were any."""
+    if not any(e["type"] == "context" for e in clip.effects):  # only the planner leaves this
+        return False
+    stay = ("style", "music", "voiceover", "subs")
+    clip.effects = [
+        e for e in clip.effects if e["type"] in stay or e.get("owner") == "user" or e.get("lore")
+    ]
+    clip.audio.game_gain = 1.0
+    total = clip.output_duration_s
+    shown = [o for o in clip.overlays if o.start_s < total]
+    clip.overlays = [replace(o, end_s=min(o.end_s, total)) for o in shown]
+    old = ("replan_note", "replan_pending", "fx_removed", "speed_removed")
+    clip.publish = {k: v for k, v in clip.publish.items() if k not in old}
+    return True
 
 
 def _keep_user_speed(clip: Clip, fx: list[dict[str, Any]]) -> list[dict[str, Any]]:

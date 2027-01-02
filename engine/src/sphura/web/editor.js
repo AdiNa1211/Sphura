@@ -2090,6 +2090,7 @@ const edWantBeats = i => !!document.getElementById("edsb" + i)?.checked;
 async function edUseSong(path, i) {
   // Adds the song to the timeline; with the card's box ticked, also snaps the cuts to its beat
   const match = edWantBeats(i);
+  edStopSong(); ed.songMenu = false;
   toast("Adding the song…", 1500);
   await edPickSong(path);
   ed.audio = null; ed.audioKey = null; edLoadAudio();
@@ -2111,17 +2112,31 @@ async function edDownloadSong(id, i) {
   if (!match) return toast("Downloaded. Press Use this song to add it to the timeline");
   await edUseSong(path, i);
 }
-// Play/stop button; starting one stops any other
-function edPlayer(path) {
-  return `<button class="edlisten" aria-label="Play or stop" title="Play / stop" data-src="/v1/music/play?path=${encodeURIComponent(path)}" onclick="edToggle(this)">▶</button>`;
+// The songs to choose from, each with a play button, opened under the song in use
+function edSongMenu() {
+  return `<button class="primary" aria-expanded="${!!ed.songMenu}" onclick="ed.songMenu=!ed.songMenu;edInspector()">${ed.songMenu ? "Close the list" : ed.audio?.music ? "Change song…" : "Choose a song…"}</button>`;
 }
+function edSongList() {
+  if (!ed.songMenu) return "";
+  if (!ed.songs) return `<div class="edempty"><span class="spin"></span> Reading your music folder…</div>`;
+  const cur = ed.audio?.music?.path;
+  return `<div class="edsongs">${ed.songs.map(t => `<div class="row" style="gap:8px">${edPlayer(t.path)}<span class="grow">${esc(t.name)}${t.bpm ? ` <span class="small muted">· ${t.bpm} BPM</span>` : ""}</span>
+    ${t.path === cur ? `<span class="pill ok">In this Short</span>` : `<button onclick="edUseSong(${jq(t.path)})">Use</button>`}</div>`).join("") || `<div class="edempty">No songs in your music folders yet.</div>`}</div>`;
+}
+// Play/stop button; starting one stops any other
+const edPlaying = src => !!edPrevAudio && edPrevAudio.dataset.src === src && !edPrevAudio.paused;
+function edPlayer(path) {
+  const src = `/v1/music/play?path=${encodeURIComponent(path)}`;
+  return `<button class="edlisten" aria-label="Play or stop" title="Play / stop" data-src="${src}" onclick="edToggle(this)">${edPlaying(src) ? "■" : "▶"}</button>`;
+}
+function edStopSong() { edPrevAudio?.pause(); document.querySelectorAll(".edlisten").forEach(b => { b.textContent = "▶"; }); }
 function edToggle(btn) {
-  const was = edPrevAudio && edPrevAudio.dataset.src === btn.dataset.src && !edPrevAudio.paused;
-  if (edPrevAudio) { edPrevAudio.pause(); document.querySelectorAll(".edlisten").forEach(b => { b.textContent = "▶"; }); }
+  const was = edPlaying(btn.dataset.src);
+  edStopSong();
   if (was) return;
   const a = edPrevAudio = new Audio(btn.dataset.src);
   a.dataset.src = btn.dataset.src;
-  a.onended = () => { btn.textContent = "▶"; };
+  a.onended = edStopSong;
   btn.textContent = "■";
   a.play().catch(async () => {
     btn.textContent = "▶";
@@ -2610,7 +2625,7 @@ function edInspector() {
     audio: `<div class="sect"><h2>Mixer</h2>${sl("game_db", "Game", -30, 12)}${ed.audio?.music ? sl("music_db", "Music", -30, 12) : ""}${s.voice ? sl("voice_db", "Voice", -20, 12) : ""}
       <div class="edhint">On top of what the style planned (0 dB = as planned). The export is loudness-matched.</div></div>
       <div class="sect">${ed.audio?.music ? edMusicHtml() : `<h2>Music</h2><div class="edempty">${ed.audio ? "No music on this Short." : "Loading…"}</div>
-        <div class="edrow"><label>Song</label><select aria-label="Add music" onchange="edPickSong(this.value)"><option value="">Add…</option>${(ed.songs || []).map(t => `<option value="${esc(t.path)}">${esc(t.name)}</option>`).join("")}</select></div>`}</div>
+        <div class="edrow"><label>Song</label>${edSongMenu()}</div>${edSongList()}`}</div>
       ${edLibraryHtml()}${edSongsHtml()}
       <div class="sect"><h2>Imported audio</h2>
         <div class="row"><button onclick="edImpChoose()">${ic("plus")} Import audio…</button>
@@ -2796,7 +2811,7 @@ function edMusicHtml() {
       ${m.credit ? `<div class="edrow"><label>Credit</label><span class="small">${esc(m.credit)}</span></div>` : ""}
       <div class="small muted" style="margin-top:8px">The ticks on the track are its beats; cuts and the key hit are lined up with them, and edges snap to them.
         ${ed.dirtyCuts ? "<br><b>Your cut changes re-sync the same song when the preview updates.</b>" : ""}</div>
-      <div class="edrow"><label>Song</label><select id="edsong" aria-label="Change the song" onchange="edPickSong(this.value)"><option value="">Change…</option><option value="none">No music</option>${(ed.songs || []).map(t => `<option value="${esc(t.path)}">${esc(t.name)}</option>`).join("")}</select></div>
+      <div class="edrow"><label>Song</label>${edSongMenu()}${edPlayer(m.path)}<button onclick="edPickSong('none')">No music</button></div>${edSongList()}
       <div class="edrow"><label>Beats</label><button class="primary" onclick="edMatchBeats()" title="Moves each cut by at most half a beat so it lands on the song's beat">Match cuts to the beat</button></div>
       <div class="edrow"><label>Song start</label><button onclick="edShiftSong(-4)" title="One bar earlier in the song">−1 bar</button><button onclick="edShiftSong(-1)">−1 beat</button><button onclick="edShiftSong(1)">+1 beat</button><button onclick="edShiftSong(4)" title="One bar later in the song">+1 bar</button></div>
       <div class="small faint">${s.mix.music_shift_s ? `Song moved ${s.mix.music_shift_s > 0 ? "+" : ""}${s.mix.music_shift_s.toFixed(2)} s; ` : ""}moving by whole beats keeps the cuts on the beat.</div>`;

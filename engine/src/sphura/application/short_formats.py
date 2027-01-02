@@ -23,6 +23,7 @@ from sphura.domain.models import AspectRatio, Clip, HighlightTier
 from sphura.pipeline import concepts
 from sphura.pipeline.planner import FORMATS as PLAN_FORMATS
 from sphura.pipeline.planner import VARIANTS
+from sphura.pipeline.reactions import polite
 from sphura.pipeline.research import appeal
 from sphura.pipeline.scriptwriter import MIN_CLIPS
 from sphura.pipeline.story import Bible
@@ -666,9 +667,33 @@ class PromptSource:
         return Made([self._films.make(p.project_id, p.options, p.seed, step)], folder="Films")
 
 
+class SaidSource:
+    """The streamer's own lines with what the game did to him (see application.reactions)."""
+
+    id = "said"
+
+    def __init__(self, reactions: Any) -> None:
+        self._reactions = reactions
+
+    def formats(self, s: Stream) -> list[Format]:
+        ideas = [Idea(m.id, f"\u201c{polite(m.quote)}\u201d", m.hook, m.b - m.a,
+                      at_s=round(m.turn, 1), score=min(m.score / 4, 1.0))
+                 for m in self._reactions.moments(s.project_id)[:8]]  # fmt: skip
+        return [Format("moment", "funny", "Your reactions",
+                       "What you said and what the game did right after, ending on your face.",
+                       ideas)]  # fmt: skip
+
+    def preview(self, s: Stream, p: Pick) -> Preview:
+        m = self._reactions.moment(s.project_id, p.idea)
+        return Preview([Part(m.a, m.b, polite(m.quote))], "Silences are cut out when it is made.")
+
+    def make(self, p: Pick, step: Step) -> Made:
+        return Made([self._reactions.make(p.project_id, p.idea, step)], folder="Reactions")
+
+
 def all_sources(
     *, radar: Any, studio: Any, clips: Any, queries: Any, research: Any, trending: Any,
-    voiceover: Any, workflow: Any, reels: Any, lore_scripts: Any, films: Any,
+    voiceover: Any, workflow: Any, reels: Any, lore_scripts: Any, films: Any, reactions: Any,
 ) -> list[Source]:  # fmt: skip
     return [
         TrendSource(radar, studio),
@@ -680,6 +705,7 @@ def all_sources(
         BossMontageSource(reels),
         LoreSource(lore_scripts, voiceover),
         PromptSource(films),
+        SaidSource(reactions),
     ]
 
 

@@ -72,6 +72,10 @@ class PhoneService:
     def fights_found(self, project_id: str) -> None:
         self._tell(lambda: ("Boss fights found", self._name(project_id)))
 
+    def video_done(self, title: str, ok: bool) -> None:
+        said = "Boss ranking video ready" if ok else "A boss ranking video couldn't be made"
+        self._tell(lambda: (said, title))
+
     def short_failed(self, title: str) -> None:
         self._tell(lambda: ("A Short couldn't be made", f"{title}. Open SPHURA to see why."))
 

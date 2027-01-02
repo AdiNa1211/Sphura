@@ -9,6 +9,7 @@ from pathlib import Path
 from sphura.application.analytics import AnalyticsService
 from sphura.application.analyze import AnalysisService, AnalyzeHandler
 from sphura.application.automake import AutoMakeService
+from sphura.application.boss_videos import BossVideoService
 from sphura.application.channel_watch import ChannelWatcher
 from sphura.application.clips import ClipService, RenderHandler
 from sphura.application.direction import DirectorService
@@ -25,10 +26,12 @@ from sphura.application.lore_script import LoreScriptService
 from sphura.application.phone import PhoneService
 from sphura.application.publish import PublishService
 from sphura.application.queries import QueryService
+from sphura.application.reactions import FORMAT as REACTION
+from sphura.application.reactions import ReactionService
 from sphura.application.reels import ReelService
 from sphura.application.research import ResearchService
 from sphura.application.screens import ScreenService
-from sphura.application.short_formats import all_sources
+from sphura.application.short_formats import Pick, all_sources
 from sphura.application.shortcheck import ShortCheckService
 from sphura.application.shorts_studio import ShortsStudioService
 from sphura.application.stages import StageService
@@ -60,6 +63,7 @@ from sphura.infrastructure.ai.voice import KokoroVoice
 from sphura.infrastructure.ai.whisper import FasterWhisperProvider
 from sphura.infrastructure.events.bus import InProcessEventBus
 from sphura.infrastructure.media.ffmpeg.audio import FFmpegAudioExtractor
+from sphura.infrastructure.media.ffmpeg.bossvideo import BossVideoFiles
 from sphura.infrastructure.media.ffmpeg.compile import FFmpegReelCompiler
 from sphura.infrastructure.media.ffmpeg.frames import FFmpegFrameDecoder
 from sphura.infrastructure.media.ffmpeg.gray import GrayFrameSampler
@@ -149,6 +153,8 @@ class LocalEngine:
     voice_intel: VoiceIntelService
     voice_qa: VoiceQAService
     voice_bench: VoiceBenchService
+    boss_videos: BossVideoService
+    reactions: ReactionService
     storage_manager: StorageService
     publish: PublishService
     analytics: AnalyticsService
@@ -449,14 +455,25 @@ def build_local_engine(settings: Settings) -> LocalEngine:
         analysis,
         settings.data_dir / "films",
     )  # fmt: skip
+    video_files = BossVideoFiles(toolchain)
+    reactions = ReactionService(
+        settings.data_dir, queries, screen_events, clips, clip_repo, stages, video_files,
+        sampler.sample, llm,
+    )  # fmt: skip
     sources = all_sources(
         radar=radar, studio=studio, clips=clips, queries=queries, research=research,
         trending=trending, voiceover=voiceover, workflow=workflow, reels=reels,
-        lore_scripts=lore_scripts, films=films,
+        lore_scripts=lore_scripts, films=films, reactions=reactions,
     )  # fmt: skip
     shorts = ShortsStudioService(
         sources, studio, queries, clips, clip_repo, review_repo, workflow, reels, films
     )
+
+    def make_reactions(rows: list[tuple[str, str, str]]) -> None:
+        shorts.submit([Pick(pid, REACTION, key) for pid, key, _ in rows],
+                      [(quote, "Your reactions") for _, _, quote in rows])  # fmt: skip
+
+    reactions.submit = make_reactions
 
     phone = PhoneService(
         settings.data_dir,
@@ -467,6 +484,17 @@ def build_local_engine(settings: Settings) -> LocalEngine:
     events.subscribe(phone.on_job)
     screen_events.on_found = phone.fights_found
     shorts.on_failed = phone.short_failed
+    boss_videos = BossVideoService(
+        settings.data_dir / "boss_videos",
+        queries,
+        assets,
+        storage,
+        stages,
+        video_files,
+        sampler.sample,
+        llm,
+    )
+    boss_videos.on_done = phone.video_done
 
     def after_analysis(project_id: str) -> None:
         automake.after_analysis(project_id)
@@ -544,6 +572,8 @@ def build_local_engine(settings: Settings) -> LocalEngine:
             settings.data_dir / "voice_bench",
         ),
         voice_intel=voice_intel,
+        boss_videos=boss_videos,
+        reactions=reactions,
         storage_manager=StorageService(
             settings,
             lambda: [(p, lab) for p, lab, _ in storage_places() if p.is_dir()],
